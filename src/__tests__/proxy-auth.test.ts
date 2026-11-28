@@ -252,6 +252,14 @@ describe('Edge Middleware (proxy.ts) Auth Routing', () => {
             expect(csp).not.toMatch(/'unsafe-eval'/)
         })
 
+        it('leaves CSP to the MCP OAuth consent route, which sends its own', async () => {
+            const own = await proxy(makeReq('/api/mcp/oauth/authorize'))
+            expect(own.headers.get('content-security-policy')).toBeNull()
+            expect(own.headers.get('location')).toBeNull()
+            const other = await proxy(makeReq('/api/mcp/oauth/token'))
+            expect(other.headers.get('content-security-policy')).toBeTruthy()
+        })
+
         it('emits CSP on unauthenticated-redirect responses', async () => {
             const req = makeReq('/setlists')
             const res = await proxy(req)

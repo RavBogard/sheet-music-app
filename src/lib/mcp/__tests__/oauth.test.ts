@@ -94,4 +94,8 @@ describe("authorizationServerMetadata", () => {
         expect(meta.code_challenge_methods_supported).toEqual(["S256"])
         expect(meta.token_endpoint_auth_methods_supported).toEqual(["none"])
     })
+
+    it("advertises the RFC 9207 iss response parameter", () => {
+        expect(meta.authorization_response_iss_parameter_supported).toBe(true)
+    })
 })

@@ -1,9 +1,12 @@
 import { type NextRequest } from "next/server"
 import { initAdmin } from "@/lib/firebase-admin"
-import { getServerUser } from "@/lib/server-auth"
-import { getClient, createAuthCode } from "@/lib/mcp/oauth"
+import { getServerUser, type ServerUser } from "@/lib/server-auth"
+import { getClient, createAuthCode, originFromRequest, type OAuthClient } from "@/lib/mcp/oauth"
+import { isTrustedRedirect } from "@/lib/mcp/oauth-trust"
+import { createConsentToken, consumeConsentToken, type ConsentBinding } from "@/lib/mcp/oauth-consent"
+import { mcpPublicOrigin } from "@/lib/mcp/public-origin"
 import { resolveMintOrg } from "@/lib/org/membership-server"
-import { coerceOrgId } from "@/lib/org/registry"
+import { coerceOrgId, getOrg } from "@/lib/org/registry"
 import { logger } from "@/lib/logger"
 
 /**
@@ -15,118 +18,330 @@ import { logger } from "@/lib/logger"
  * Flow:
  *  1. Validate client_id + redirect_uri against the registered client. If
  *     either is bad we CANNOT safely redirect — show a 400 error page.
- *  2. Validate the remaining params; on failure redirect to the (now trusted)
- *     redirect_uri with ?error=...
+ *  2. Validate the remaining params; on failure redirect to the (now
+ *     registered) redirect_uri with ?error=...
  *  3. Resolve the signed-in user via the __session cookie. If not signed in,
  *     bounce through /login?next=<this url> and come back.
  *  4. Refuse (access_denied) when the user is not an approved member of the
  *     address's tenant (multi-tenant phase 4; platform owner exempt).
- *  5. Auto-approve (no consent screen — confirmed with the owner): mint a
- *     single-use auth code bound to the PKCE challenge and the address's
- *     tenant, and redirect back.
+ *  5. Trusted redirect_uri (Claude's hosted callback, see oauth-trust.ts):
+ *     auto-approve as before (no consent screen — confirmed with the owner).
+ *     Any other redirect_uri, every loopback one included: registration is
+ *     open, so the client proves nothing. Show a consent page and mint NOTHING
+ *     on GET. The code is minted only by the page's POST, which must carry a
+ *     one-time token bound to this user and these exact parameters, come from
+ *     this origin, and pass every GET check again.
+ *
+ * Every redirect back to the client carries `iss` (RFC 9207), the issuer
+ * exactly as the AS metadata publishes it for this address.
  */
 
-function errorPage(message: string): Response {
+const NO_STORE = "no-store"
+
+function escapeHtml(value: string): string {
+    return value
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;")
+}
+
+function errorPage(message: string, status = 400): Response {
     return new Response(
         `<!doctype html><meta charset="utf-8"><title>Authorization error</title>` +
             `<body style="font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem">` +
-            `<h1>Authorization error</h1><p>${message}</p></body>`,
-        { status: 400, headers: { "Content-Type": "text/html; charset=utf-8" } },
+            `<h1>Authorization error</h1><p data-testid="oauth-error">${escapeHtml(message)}</p></body>`,
+        {
+            status,
+            headers: {
+                "Content-Type": "text/html; charset=utf-8",
+                "Cache-Control": NO_STORE,
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                "X-Frame-Options": "DENY",
+            },
+        },
     )
+}
+
+function redirectTo(redirectUri: string, issuer: string, params: Record<string, string | null | undefined>): Response {
+    const u = new URL(redirectUri)
+    for (const [k, v] of Object.entries(params)) {
+        if (v) u.searchParams.set(k, v)
+    }
+    u.searchParams.set("iss", issuer)
+    return new Response(null, { status: 302, headers: { Location: u.toString(), "Cache-Control": NO_STORE } })
 }
 
 function redirectWithError(
     redirectUri: string,
+    issuer: string,
     error: string,
     state: string | null,
     description?: string,
 ): Response {
-    const u = new URL(redirectUri)
-    u.searchParams.set("error", error)
-    if (description) u.searchParams.set("error_description", description)
-    if (state) u.searchParams.set("state", state)
-    return Response.redirect(u.toString(), 302)
+    return redirectTo(redirectUri, issuer, { error, error_description: description, state })
 }
 
-export async function GET(req: NextRequest): Promise<Response> {
-    if (!initAdmin()) return errorPage("Server not ready. Please try again.")
+interface AuthorizeParams {
+    clientId: string
+    redirectUri: string
+    responseType: string | null
+    codeChallenge: string | null
+    codeChallengeMethod: string | null
+    state: string | null
+    scope: string | null
+}
 
-    const params = req.nextUrl.searchParams
-    const clientId = params.get("client_id") ?? ""
-    const redirectUri = params.get("redirect_uri") ?? ""
-    const responseType = params.get("response_type")
-    const codeChallenge = params.get("code_challenge")
-    const codeChallengeMethod = params.get("code_challenge_method")
-    const state = params.get("state")
-    const scope = params.get("scope")
+type Checked =
+    | { ok: false; response: Response }
+    | {
+          ok: true
+          client: OAuthClient
+          issuer: string
+          user: ServerUser
+          orgId: string
+          codeChallenge: string
+      }
 
-    // 1. Client + redirect_uri must be valid before we trust redirect_uri.
-    const client = await getClient(clientId)
+/**
+ * Steps 1–4, shared by GET and POST so the POST never trusts a hidden field
+ * the GET would have refused.
+ */
+async function check(req: NextRequest, p: AuthorizeParams, onSignedOut: () => Response): Promise<Checked> {
+    // 1. Client + redirect_uri must be valid before we redirect anywhere.
+    const client = await getClient(p.clientId)
     if (!client) {
-        return errorPage("Unknown client_id. The application is not registered.")
+        return { ok: false, response: errorPage("Unknown client_id. The application is not registered.") }
     }
-    if (!redirectUri || !client.redirectUris.includes(redirectUri)) {
-        return errorPage("redirect_uri does not match a registered URI for this client.")
-    }
-
-    // 2. redirect_uri is trusted from here — param errors go back to the client.
-    if (responseType !== "code") {
-        return redirectWithError(redirectUri, "unsupported_response_type", state)
-    }
-    if (!codeChallenge) {
-        return redirectWithError(
-            redirectUri,
-            "invalid_request",
-            state,
-            "code_challenge is required",
-        )
-    }
-    if (codeChallengeMethod !== "S256") {
-        return redirectWithError(
-            redirectUri,
-            "invalid_request",
-            state,
-            "code_challenge_method must be S256",
-        )
+    if (!p.redirectUri || !client.redirectUris.includes(p.redirectUri)) {
+        return { ok: false, response: errorPage("redirect_uri does not match a registered URI for this client.") }
     }
 
-    // 3. Require a signed-in user (the __session cookie). Bounce via /login.
+    const issuer = await mcpPublicOrigin(req)
+
+    // 2. Param errors go back to the client.
+    if (p.responseType !== "code") {
+        return { ok: false, response: redirectWithError(p.redirectUri, issuer, "unsupported_response_type", p.state) }
+    }
+    if (!p.codeChallenge) {
+        return {
+            ok: false,
+            response: redirectWithError(p.redirectUri, issuer, "invalid_request", p.state, "code_challenge is required"),
+        }
+    }
+    if (p.codeChallengeMethod !== "S256") {
+        return {
+            ok: false,
+            response: redirectWithError(p.redirectUri, issuer, "invalid_request", p.state, "code_challenge_method must be S256"),
+        }
+    }
+
+    // 3. Require a signed-in user (the __session cookie).
     const user = await getServerUser()
-    if (!user) {
-        const origin = req.nextUrl.origin
-        const next = req.nextUrl.pathname + req.nextUrl.search
-        return Response.redirect(`${origin}/login?next=${encodeURIComponent(next)}`, 302)
-    }
+    if (!user) return { ok: false, response: onSignedOut() }
 
     // 4. Multi-tenant phase 4: the connector belongs to the tenant of THIS
-    // address (proxy-resolved x-org-id). Someone with no approved membership
-    // there is refused here, plainly, instead of being handed a token for
-    // another tenant they do belong to. Platform owner exempt.
+    // address (proxy-resolved x-org-id). Platform owner exempt.
     const orgId = coerceOrgId(req.headers.get("x-org-id"))
     const decision = await resolveMintOrg(user.uid, orgId)
     if (!decision.ok) {
         logger.warn("[mcp-oauth] authorization refused: not a member of the address's tenant", {
-            clientId,
+            clientId: p.clientId,
             uid: user.uid,
             orgId,
         })
-        return redirectWithError(redirectUri, "access_denied", state, decision.message)
+        return { ok: false, response: redirectWithError(p.redirectUri, issuer, "access_denied", p.state, decision.message) }
     }
 
-    // 5. Auto-approve — mint a single-use code bound to the PKCE challenge and
-    // to the address's tenant.
-    const code = await createAuthCode({
-        clientId,
-        uid: user.uid,
-        codeChallenge,
-        redirectUri,
-        scope,
-        orgId: decision.orgId,
-    })
-    logger.info("[mcp-oauth] authorization granted", { clientId, uid: user.uid, orgId: decision.orgId })
+    return { ok: true, client, issuer, user, orgId: decision.orgId, codeChallenge: p.codeChallenge }
+}
 
-    const u = new URL(redirectUri)
-    u.searchParams.set("code", code)
-    if (state) u.searchParams.set("state", state)
-    return Response.redirect(u.toString(), 302)
+async function grant(p: AuthorizeParams, c: Extract<Checked, { ok: true }>): Promise<Response> {
+    const code = await createAuthCode({
+        clientId: p.clientId,
+        uid: c.user.uid,
+        codeChallenge: c.codeChallenge,
+        redirectUri: p.redirectUri,
+        scope: p.scope,
+        orgId: c.orgId,
+    })
+    logger.info("[mcp-oauth] authorization granted", { clientId: p.clientId, uid: c.user.uid, orgId: c.orgId })
+    return redirectTo(p.redirectUri, c.issuer, { code, state: p.state })
+}
+
+function bindingOf(p: AuthorizeParams, c: Extract<Checked, { ok: true }>): ConsentBinding {
+    return {
+        uid: c.user.uid,
+        orgId: c.orgId,
+        clientId: p.clientId,
+        redirectUri: p.redirectUri,
+        codeChallenge: c.codeChallenge,
+        state: p.state,
+        scope: p.scope,
+    }
+}
+
+function isLoopback(u: URL): boolean {
+    return u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]"
+}
+
+/** A CSP source for the callback's origin, or null when it is not a plain one. */
+function cspOriginSource(u: URL): string | null {
+    const origin = u.origin
+    return /^https?:\/\/(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/.test(origin) ? origin : null
+}
+
+function consentPage(p: AuthorizeParams, c: Extract<Checked, { ok: true }>, token: string): Response {
+    const dest = new URL(p.redirectUri)
+    const destHost = dest.host
+    const tenantName = getOrg(c.orgId)?.name ?? c.orgId
+    const account = c.user.displayName?.trim() || "your account"
+    const clientName = c.client.clientName?.trim() || ""
+
+    const hidden: Array<[string, string | null]> = [
+        ["response_type", p.responseType],
+        ["client_id", p.clientId],
+        ["redirect_uri", p.redirectUri],
+        ["code_challenge", p.codeChallenge],
+        ["code_challenge_method", p.codeChallengeMethod],
+        ["state", p.state],
+        ["scope", p.scope],
+        ["consent_token", token],
+    ]
+    const hiddenInputs = hidden
+        .filter(([, v]) => v !== null)
+        .map(([k, v]) => `<input type="hidden" name="${k}" value="${escapeHtml(v as string)}">`)
+        .join("")
+
+    const e = escapeHtml
+    const html =
+        `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
+        `<meta name="viewport" content="width=device-width,initial-scale=1">` +
+        `<title>Connect an app to ${e(tenantName)}</title>` +
+        `<style>body{font-family:system-ui;max-width:34rem;margin:3rem auto;padding:0 1rem;line-height:1.45}` +
+        `dt{font-weight:600;margin-top:.8rem}dd{margin:0}.host{font-family:ui-monospace,monospace;font-size:1.1rem;word-break:break-all}` +
+        `.actions{display:flex;gap:.75rem;margin-top:1.5rem}button{font:inherit;padding:.6rem 1.4rem;min-height:44px}</style>` +
+        `</head><body data-testid="oauth-consent">` +
+        `<h1>Connect an app to ${e(tenantName)}</h1>` +
+        `<p>An app is asking to act as you on ${e(tenantName)}. If you allow it, it can read and change ` +
+        `what your account can, until the connection is removed.</p>` +
+        `<dl>` +
+        `<dt>Name the app gave itself (not checked)</dt>` +
+        `<dd data-testid="oauth-consent-client-name">${clientName ? e(clientName) : "No name given"}</dd>` +
+        `<dt>The approval is sent to</dt>` +
+        `<dd class="host" data-testid="oauth-consent-destination">${e(destHost)}</dd>` +
+        (isLoopback(dest) ? `<dd data-testid="oauth-consent-loopback">A program on this computer</dd>` : "") +
+        `<dt>Congregation or band</dt><dd data-testid="oauth-consent-tenant">${e(tenantName)}</dd>` +
+        `<dt>Signed in as</dt><dd data-testid="oauth-consent-account">${e(account)}</dd>` +
+        `</dl>` +
+        `<p>Allow this only if you started this connection yourself and you recognize ${e(destHost)}.</p>` +
+        `<form method="post" action="/api/mcp/oauth/authorize">${hiddenInputs}` +
+        `<div class="actions">` +
+        `<button type="submit" name="decision" value="allow" data-testid="oauth-consent-allow">Allow</button>` +
+        `<button type="submit" name="decision" value="cancel" data-testid="oauth-consent-cancel">Cancel</button>` +
+        `</div></form></body></html>`
+
+    // form-action names the callback: browsers apply form-action to the
+    // redirect that follows the POST, so 'self' alone would block it.
+    const formSrc = cspOriginSource(dest)
+    const csp =
+        `default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; ` +
+        `form-action 'self'${formSrc ? ` ${formSrc}` : ""}`
+    return new Response(html, {
+        status: 200,
+        headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": NO_STORE,
+            "Content-Security-Policy": csp,
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "no-referrer",
+        },
+    })
+}
+
+export async function GET(req: NextRequest): Promise<Response> {
+    if (!initAdmin()) return errorPage("Server not ready. Please try again.", 503)
+
+    const q = req.nextUrl.searchParams
+    const p: AuthorizeParams = {
+        clientId: q.get("client_id") ?? "",
+        redirectUri: q.get("redirect_uri") ?? "",
+        responseType: q.get("response_type"),
+        codeChallenge: q.get("code_challenge"),
+        codeChallengeMethod: q.get("code_challenge_method"),
+        state: q.get("state"),
+        scope: q.get("scope"),
+    }
+
+    const c = await check(req, p, () => {
+        const origin = req.nextUrl.origin
+        const next = req.nextUrl.pathname + req.nextUrl.search
+        return Response.redirect(`${origin}/login?next=${encodeURIComponent(next)}`, 302)
+    })
+    if (!c.ok) return c.response
+
+    // 5. Claude's hosted callback: auto-approve, as the owner chose.
+    if (isTrustedRedirect(p.redirectUri)) return grant(p, c)
+
+    // Everything else: ask first. Nothing is minted on GET.
+    const token = await createConsentToken(bindingOf(p, c))
+    logger.info("[mcp-oauth] consent page shown", { clientId: p.clientId, uid: c.user.uid, orgId: c.orgId })
+    return consentPage(p, c, token)
+}
+
+/** The Origin header must be this request's own origin. */
+function sameOrigin(req: NextRequest): boolean {
+    const origin = req.headers.get("origin")
+    if (!origin || origin === "null") return false
+    const own = new Set([req.nextUrl.origin])
+    if (req.headers.get("x-forwarded-host") || req.headers.get("host")) own.add(originFromRequest(req))
+    return own.has(origin)
+}
+
+function field(form: FormData, name: string): string | null {
+    const v = form.get(name)
+    return typeof v === "string" ? v : null
+}
+
+export async function POST(req: NextRequest): Promise<Response> {
+    if (!initAdmin()) return errorPage("Server not ready. Please try again.", 503)
+
+    if (!sameOrigin(req)) {
+        logger.warn("[mcp-oauth] consent POST refused: cross-origin", {})
+        return errorPage("This approval did not come from this site.", 403)
+    }
+
+    let form: FormData
+    try {
+        form = await req.formData()
+    } catch {
+        return errorPage("The approval form could not be read.")
+    }
+
+    const p: AuthorizeParams = {
+        clientId: field(form, "client_id") ?? "",
+        redirectUri: field(form, "redirect_uri") ?? "",
+        responseType: field(form, "response_type"),
+        codeChallenge: field(form, "code_challenge"),
+        codeChallengeMethod: field(form, "code_challenge_method"),
+        state: field(form, "state"),
+        scope: field(form, "scope"),
+    }
+    const decision = field(form, "decision")
+
+    const c = await check(req, p, () => errorPage("You are signed out. Start the connection again from the app.", 401))
+    if (!c.ok) return c.response
+
+    // The token is checked (and spent) for Allow and Cancel alike.
+    const result = await consumeConsentToken(field(form, "consent_token"), bindingOf(p, c))
+    if (result !== "ok") {
+        logger.warn("[mcp-oauth] consent POST refused: token", { clientId: p.clientId, uid: c.user.uid, result })
+        return errorPage("This approval has expired or was already used. Start the connection again from the app.", 403)
+    }
+
+    if (decision === "allow") return grant(p, c)
+
+    logger.info("[mcp-oauth] consent cancelled", { clientId: p.clientId, uid: c.user.uid, orgId: c.orgId })
+    return redirectWithError(p.redirectUri, c.issuer, "access_denied", p.state)
 }

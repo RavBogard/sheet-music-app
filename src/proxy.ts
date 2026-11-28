@@ -253,6 +253,14 @@ export async function proxy(request: NextRequest) {
     // CSP still attached so any API route that renders HTML (none today)
     // inherits the policy.
     if (isApiRoute) {
+        // The MCP OAuth consent page sends its own, stricter policy
+        // (frame-ancestors 'none', and a form-action that names the client's
+        // callback so the POST's redirect is not blocked). Next.js keeps a
+        // header the proxy set and drops the route's copy, so the proxy must
+        // not set CSP here or the page's own policy never reaches the browser.
+        if (pathname === '/api/mcp/oauth/authorize') {
+            return NextResponse.next({ request: { headers: requestHeaders } })
+        }
         return nextWithHeaders()
     }
 

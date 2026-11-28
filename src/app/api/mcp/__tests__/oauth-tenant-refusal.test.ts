@@ -67,7 +67,7 @@ const oauth = vi.hoisted(() => ({
     consumed: null as Record<string, unknown> | null,
 }))
 vi.mock("@/lib/mcp/oauth", () => ({
-    getClient: vi.fn(async () => ({ clientId: "c1", clientName: "Claude", redirectUris: ["https://claude.ai/cb"] })),
+    getClient: vi.fn(async () => ({ clientId: "c1", clientName: "Claude", redirectUris: ["https://claude.ai/api/mcp/auth_callback"] })),
     createAuthCode: vi.fn(async (data: Record<string, unknown>) => {
         oauth.created.push(data)
         return "code-123"
@@ -106,7 +106,7 @@ function authorizeReq(orgId: string): NextRequest {
     const q = new URLSearchParams({
         response_type: "code",
         client_id: "c1",
-        redirect_uri: "https://claude.ai/cb",
+        redirect_uri: "https://claude.ai/api/mcp/auth_callback",
         code_challenge: "abc",
         code_challenge_method: "S256",
         state: "st",
@@ -118,7 +118,7 @@ function tokenReq(orgId: string): NextRequest {
     const body = new URLSearchParams({
         grant_type: "authorization_code",
         code: "code-123",
-        redirect_uri: "https://claude.ai/cb",
+        redirect_uri: "https://claude.ai/api/mcp/auth_callback",
         client_id: "c1",
         code_verifier: "v",
     })
@@ -138,7 +138,7 @@ function tokensReq(orgId: string): NextRequest {
 }
 
 function code(uid: string, orgId?: string) {
-    return { clientId: "c1", uid, codeChallenge: "abc", redirectUri: "https://claude.ai/cb", scope: null, orgId: orgId ?? null }
+    return { clientId: "c1", uid, codeChallenge: "abc", redirectUri: "https://claude.ai/api/mcp/auth_callback", scope: null, orgId: orgId ?? null }
 }
 
 beforeEach(() => {
@@ -184,7 +184,7 @@ describe("/api/mcp/oauth/authorize", () => {
         const res = await authorize(authorizeReq("brotherslazaroff"))
         expect(res.status).toBe(302)
         const loc = new URL(res.headers.get("location")!)
-        expect(loc.origin + loc.pathname).toBe("https://claude.ai/cb")
+        expect(loc.origin + loc.pathname).toBe("https://claude.ai/api/mcp/auth_callback")
         expect(loc.searchParams.get("error")).toBe("access_denied")
         expect(loc.searchParams.get("error_description")).toBe(BL_REFUSAL)
         expect(loc.searchParams.get("state")).toBe("st")

@@ -96,6 +96,8 @@ export const env = createEnv({
         ALLOWED_ORIGINS: z.string().optional(),
         /** Origin added to the MCP dropzone's CSP `connect-src`. Unset: only storage.googleapis.com is allowed. */
         MCP_PUBLIC_URL: z.string().optional(),
+        /** Extra exact OAuth redirect URIs the MCP authorize endpoint approves without a consent page (comma-separated, https only). Unset: only Claude's hosted callbacks. */
+        MCP_OAUTH_TRUSTED_REDIRECTS: z.string().optional(),
         /** Local Chrome binary for chart rendering in dev. Unset: the bundled @sparticuz/chromium is used. */
         CHART_RENDER_CHROME_PATH: z.string().optional(),
         /** Which Overlays workspace the cue log must report. Unset: "crc". A mismatch refuses the reconcile. */
@@ -197,6 +199,7 @@ export const env = createEnv({
         BEIT_MITZVAH_SERVICE_TOKEN: process.env.BEIT_MITZVAH_SERVICE_TOKEN,
         ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS,
         MCP_PUBLIC_URL: process.env.MCP_PUBLIC_URL,
+        MCP_OAUTH_TRUSTED_REDIRECTS: process.env.MCP_OAUTH_TRUSTED_REDIRECTS,
         CHART_RENDER_CHROME_PATH: process.env.CHART_RENDER_CHROME_PATH,
         OVERLAYS_WORKSPACE: process.env.OVERLAYS_WORKSPACE,
         OVERLAYS_BASE_URL: process.env.OVERLAYS_BASE_URL,
