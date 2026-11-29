@@ -49,6 +49,37 @@ vi.mock("@/lib/mcp/auth", () => ({
 }))
 vi.mock("@/lib/org/claims", () => ({ readOwners: vi.fn(async () => ["u-val"]) }))
 vi.mock("@/lib/org/access", () => ({ listTenantMembers: vi.fn(async () => []) }))
+// Valid-input parity: the library calls behind a few tools record what they
+// were handed, so old and new pipelines can be compared on the parsed input.
+const seen = vi.hoisted(() => ({ calls: [] as Array<{ fn: string; args: unknown }> }))
+vi.mock("@/lib/mcp/tools/setlists", async (orig) => ({
+    ...(await orig<typeof import("@/lib/mcp/tools/setlists")>()),
+    listSetlists: vi.fn(async (_uid: string, args: unknown, org: string) => {
+        seen.calls.push({ fn: "listSetlists", args: { args, org } })
+        return [{ id: "s1", name: "Shabbat", date: null, eventDate: null, trackCount: 0 }]
+    }),
+    getSetlist: vi.fn(async (_uid: string, args: unknown, org: string) => {
+        seen.calls.push({ fn: "getSetlist", args: { args, org } })
+        return { id: "s1", name: "Shabbat", tracks: [] }
+    }),
+}))
+vi.mock("@/lib/mcp/tools/backfill-heal-metadata", () => ({
+    backfillHealMetadata: vi.fn(async (_uid: string, args: unknown, org: string) => {
+        seen.calls.push({ fn: "backfillHealMetadata", args: { args, org } })
+        return { ok: true, dryRun: true, action: "would-stamp" }
+    }),
+}))
+vi.mock("@/lib/platform/tenants", async (orig) => ({
+    ...(await orig<typeof import("@/lib/platform/tenants")>()),
+    listTenants: vi.fn(async () => {
+        seen.calls.push({ fn: "listTenants", args: null })
+        return [{ orgId: "crc" }]
+    }),
+    getTenant: vi.fn(async (orgId: unknown) => {
+        seen.calls.push({ fn: "getTenant", args: orgId })
+        return { orgId, config: {} }
+    }),
+}))
 vi.mock("@/lib/org/get-org-config", async () => {
     const { codeOrgConfig } = await import("@/lib/org/config-code")
     return { getOrgConfig: vi.fn(async (orgId: string) => codeOrgConfig(orgId)) }
@@ -205,6 +236,121 @@ describe("validation envelopes: old pipeline vs new, byte for byte", () => {
             expect(toolText(out.oldNoRemap[c.label].body).startsWith("MCP error -32602: Input validation error:")).toBe(true)
         })
     }
+})
+
+const VALID: Case[] = [
+    // `junk` is an unknown key: both pipelines must strip it identically.
+    { label: "authoring crc list_setlists", surface: "authoring", path: "/api/mcp", orgId: "crc", kind: null, params: { name: "list_setlists", arguments: { limit: 5, sort: "recent_event", junk: 1 } } },
+    { label: "authoring crc get_setlist", surface: "authoring", path: "/api/mcp", orgId: "crc", kind: null, params: { name: "get_setlist", arguments: { id: "s1", junk: true } } },
+    { label: "authoring brotherslazaroff get_setlist", surface: "authoring", path: "/api/mcp", host: "www.brotherslazaroff.live", orgId: "brotherslazaroff", kind: null, params: { name: "get_setlist", arguments: { id: "s2" } } },
+    { label: "ops backfill_heal_metadata", surface: "ops", path: "/api/ops/mcp", orgId: "crc", kind: null, params: { name: "backfill_heal_metadata", arguments: { fileId: "f1", junk: [1] } } },
+    { label: "platform list_tenants", surface: "platform", path: "/api/platform/mcp", orgId: "crc", kind: "platform", params: { name: "list_tenants", arguments: { junk: 1 } } },
+    { label: "platform get_tenant", surface: "platform", path: "/api/platform/mcp", orgId: "crc", kind: "platform", params: { name: "get_tenant", arguments: { orgId: "crc", junk: 1 } } },
+]
+
+describe("valid input: old pipeline vs new, identical answers and identical parsed input", () => {
+    const out: Record<string, Record<string, { res: Awaited<ReturnType<typeof send>>; calls: unknown[] }>> = {}
+
+    beforeAll(async () => {
+        const variants = {
+            old: await build({ oldValidation: true, remap: true }),
+            neu: await build({ oldValidation: false, remap: true }),
+        }
+        for (const [v, p] of Object.entries(variants)) {
+            out[v] = {}
+            for (const c of VALID) {
+                seen.calls = []
+                const res = await send(p, c)
+                out[v][c.label] = { res, calls: seen.calls }
+            }
+        }
+    }, 60_000)
+
+    for (const c of VALID) {
+        it(`${c.label}: byte-identical response, and the tool got the same parsed input`, () => {
+            const old = out.old[c.label]
+            const neu = out.neu[c.label]
+            expect(neu.res).toEqual(old.res) // status, content type, body bytes
+            expect(neu.calls).toEqual(old.calls)
+            expect(neu.calls).toHaveLength(1) // the tool really ran
+            expect(JSON.stringify(neu.calls)).not.toContain("junk") // unknown keys stripped, as before
+            expect(JSON.parse(toolText2(neu.res.body)).ok).not.toBe(false)
+        })
+    }
+})
+
+function toolText2(body: string): string {
+    const line = body.split("\n").find((l) => l.startsWith("data: "))
+    const msg = JSON.parse(line ? line.slice(6) : body) as { result: { content: Array<{ text: string }> } }
+    return msg.result.content[0].text
+}
+
+describe("withInputValidation: a later RegisteredTool.update() cannot slip past the check", () => {
+    type Reg = { update: (u: Record<string, unknown>) => void; remove: () => void; disable: () => void }
+    type Tools = Record<string, { handler: (...a: unknown[]) => Promise<unknown>; enabled: boolean }>
+    const toolsOf = (raw: McpServer) => (raw as unknown as { _registeredTools: Tools })._registeredTools
+
+    async function setup() {
+        const { withInputValidation, validatesHere } = await import("@/lib/mcp/input-validation")
+        const raw = new McpServer({ name: "t", version: "0" })
+        const first = vi.fn(async () => ({ content: [{ type: "text" as const, text: "first" }] }))
+        const reg = withInputValidation(raw).registerTool("t1", { inputSchema: { a: z.string() } }, first) as unknown as Reg
+        const call = (args: unknown) =>
+            toolsOf(raw)[Object.keys(toolsOf(raw))[0]].handler(args, {}) as Promise<{
+                isError?: boolean
+                content: Array<{ text: string }>
+            }>
+        return { raw, reg, first, call, validatesHere }
+    }
+
+    it("a new callback runs behind the same check: bad input never reaches it", async () => {
+        const { reg, call, first } = await setup()
+        const second = vi.fn(async (args: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(args) }] }))
+        reg.update({ callback: second })
+        const bad = await call({ a: 1 })
+        expect(JSON.parse(bad.content[0].text).error.machine_code).toBe("validation_error")
+        expect(second).not.toHaveBeenCalled()
+        const good = await call({ a: "x", junk: 1 })
+        expect(good.content[0].text).toBe('{"a":"x"}')
+        expect(first).not.toHaveBeenCalled()
+    })
+
+    it("a new paramsSchema is the one validated", async () => {
+        const { reg, call, first } = await setup()
+        reg.update({ paramsSchema: { b: z.number() } })
+        const bad = await call({ a: "x" })
+        const env = JSON.parse(bad.content[0].text)
+        expect(env.error.machine_code).toBe("validation_error")
+        expect(env.issues[0].path).toBe("b")
+        await call({ b: 2 })
+        expect(first).toHaveBeenCalledWith({ b: 2 }, {})
+    })
+
+    it("a schema the wrapper cannot read throws instead of being half-applied", async () => {
+        const { reg, call, first } = await setup()
+        expect(() => reg.update({ paramsSchema: { b: "not a schema" } })).toThrow(/paramsSchema/)
+        expect(() => reg.update({ callback: "nope" })).toThrow(/callback/)
+        // Unchanged: the old schema still holds.
+        expect(JSON.parse((await call({ a: 1 })).content[0].text).error.machine_code).toBe("validation_error")
+        await call({ a: "ok" })
+        expect(first).toHaveBeenCalledTimes(1)
+    })
+
+    it("rename and remove move the skip-the-SDK entry with the tool", async () => {
+        const { raw, reg, validatesHere } = await setup()
+        expect(validatesHere(raw, "t1")).toBe(true)
+        reg.update({ name: "t2" })
+        expect(validatesHere(raw, "t1")).toBe(false)
+        expect(validatesHere(raw, "t2")).toBe(true)
+        reg.remove()
+        expect(validatesHere(raw, "t2")).toBe(false)
+    })
+
+    it("disable/enable still work (they go through update)", async () => {
+        const { raw, reg } = await setup()
+        reg.disable()
+        expect(toolsOf(raw).t1.enabled).toBe(false)
+    })
 })
 
 describe("withInputValidation, unit", () => {

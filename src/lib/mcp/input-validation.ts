@@ -108,6 +108,57 @@ export function validatesHere(server: object, toolName: string): boolean {
     return validatedHere.get(server)?.has(toolName) ?? false
 }
 
+interface ToolState {
+    name: string
+    schema: $ZodType
+    tool: (...a: unknown[]) => unknown
+}
+
+type ToolUpdates = { name?: string | null; paramsSchema?: unknown; callback?: unknown } & Record<string, unknown>
+
+/**
+ * The SDK skips its own input check for a tool validated here, so the tool
+ * must never end up with a handler or schema this wrapper does not check. The
+ * SDK's RegisteredTool.update() can swap both (and its disable/enable/remove
+ * go through update too). So update is replaced on every tool registered here:
+ *   - a new `callback` becomes the tool behind the same validating wrapper;
+ *   - a new `paramsSchema` becomes the schema the wrapper validates against
+ *     (and is still handed to the SDK, so tools/list shows it); a schema this
+ *     wrapper cannot read throws instead of being half-applied;
+ *   - a rename or removal moves the skip-the-SDK entry with the tool.
+ */
+function guardUpdate(registered: unknown, state: ToolState, validated: unknown, ours: Set<string>): void {
+    const reg = registered as { update?: (u: ToolUpdates) => unknown } | null | undefined
+    if (!reg || typeof reg.update !== "function") return
+    const sdkUpdate = reg.update
+    reg.update = function guardedUpdate(this: unknown, updates: ToolUpdates) {
+        const u: ToolUpdates = { ...updates }
+        let nextSchema = state.schema
+        let nextTool = state.tool
+        if (u.paramsSchema !== undefined) {
+            const s = toInputSchema(u.paramsSchema)
+            if (!s) throw new Error(`${state.name}: update({ paramsSchema }) needs a zod shape or schema; this tool's input is validated by input-validation.ts`)
+            nextSchema = s
+        }
+        if (u.callback !== undefined) {
+            if (typeof u.callback !== "function") throw new Error(`${state.name}: update({ callback }) needs a function`)
+            nextTool = u.callback as (...a: unknown[]) => unknown
+            u.callback = validated
+        }
+        const result = sdkUpdate.call(this, u)
+        state.schema = nextSchema
+        state.tool = nextTool
+        if (u.name !== undefined && u.name !== state.name) {
+            ours.delete(state.name)
+            if (typeof u.name === "string" && u.name) {
+                ours.add(u.name)
+                state.name = u.name
+            }
+        }
+        return result
+    }
+}
+
 /**
  * Wrap a RAW McpServer so every tool registered through it validates its own
  * input (see the file comment). Apply it before any other registration
@@ -135,14 +186,16 @@ export function withInputValidation(server: McpServer): McpServer {
                 if (typeof name !== "string" || typeof handler !== "function" || !schema || args.length !== 3) {
                     return original.apply(target, args)
                 }
-                const tool = handler as (...a: unknown[]) => unknown
+                // Mutable on purpose: a later `update()` swaps these (guardUpdate).
+                const state: ToolState = { name, schema, tool: handler as (...a: unknown[]) => unknown }
                 const validated = async function validatedHandler(this: unknown, input: unknown, ...rest: unknown[]) {
-                    const check = await checkToolInput(schema, input, name)
+                    const check = await checkToolInput(state.schema, input, state.name)
                     if (!check.ok) return check.result
-                    return tool.call(this, check.data, ...rest)
+                    return state.tool.call(this, check.data, ...rest)
                 }
                 const registered = original.apply(target, [name, config, validated])
                 ours.add(name)
+                guardUpdate(registered, state, validated, ours)
                 return registered
             }
         },
