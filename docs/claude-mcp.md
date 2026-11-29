@@ -59,7 +59,34 @@ Tools return metadata only — never chart PDF files.
 
 Back in **Settings → Integrations → Claude / MCP Access** you can see every active token (label, when created, when last used) and **revoke** any of them. Revocation is immediate — a revoked token stops working on its next request.
 
-## 5. Security notes
+## 5. Protocol versions and the server stack
+
+Since 2026-11-29 one endpoint serves **MCP revision 2026-07-28** next to the 2025 revisions
+(2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25). A client that speaks 2026-07-28 (Claude Code's
+v2 runtime, and claude.ai connectors where it is switched on) uses it with no handshake: it sends
+`server/discover` or a request directly, with the per-request `_meta` envelope and the
+`MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers. Every other client keeps opening with
+`initialize`, exactly as before. Nothing about connecting changes: the same three addresses
+(`/api/mcp`, `/api/ops/mcp`, `/api/platform/mcp`), the same bearer tokens, the same OAuth sign-in.
+
+What a 2026-07-28 client sees that a 2025 one does not:
+
+- `tools/list` carries `ttlMs: 300000` and `cacheScope: "private"`: a client may keep the list
+  for five minutes, per connection. Lists differ per tenant, per role and per bearer (a
+  `crl_read_` reader sees three tools), so they are never shared between users.
+- Capabilities advertise `listChanged: false`. The server never pushes a "tools changed" notice;
+  a `subscriptions/listen` request is acknowledged with nothing and closed at once.
+- A header that disagrees with the body is refused (`-32020`); an unknown revision is refused
+  with the list of supported ones (`-32022`); `ping` is gone from 2026-07-28 (2025 clients keep it).
+
+The stack, for maintainers: `@modelcontextprotocol/server` 2.4 (`src/lib/mcp/transport.ts`, the
+SDK's own `createMcpHandler`), with the bearer verified in our code in front of it
+(`build-handler.ts`, `platform/handler.ts`, using `mcp-handler` 2.4's `withMcpAuth` for the 401
+challenge) and handed to the SDK explicitly. No sessions are issued (`Mcp-Session-Id` is never
+sent, and a stale one is ignored). Every answer says `Cache-Control: no-store`. The notes and the
+parity record are in `docs/planning/2026-11-29-mcp-transport-swap/`.
+
+## 6. Security notes
 
 - The token is stored hashed — the app never keeps the raw value, which is why you only see it once.
 - Treat the token like a password. If a device is lost or a token leaks, revoke it.
