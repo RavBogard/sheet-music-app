@@ -87,6 +87,24 @@ vi.mock("@/lib/mcp/tokens", () => ({
     }),
     listMcpTokens: vi.fn(async () => []),
 }))
+// OAuth connections mint through oauth-tokens (kind "oauth", with a refresh
+// token); recorded in the same list so the tenant assertions read one place.
+vi.mock("@/lib/mcp/oauth-tokens", () => ({
+    mcpResourceFor: (issuer: string) => `${issuer}/api/mcp`,
+    oauthTokenLabel: () => "label",
+    issueOAuthTokens: vi.fn(async (input: { uid: string; orgId: string }) => {
+        minted.calls.push({ uid: input.uid, orgId: input.orgId })
+        return { accessToken: "crl_live_x", refreshToken: "crl_rt_x", expiresIn: 3600, tokenId: "tok-1" }
+    }),
+    peekRefreshToken: vi.fn(async () => null),
+    rotateRefreshToken: vi.fn(),
+}))
+// This file is about tenants, not consent: every person here has approved the
+// Claude connection before (oauth-consent.test.ts covers the grant itself).
+vi.mock("@/lib/mcp/oauth-grants", () => ({
+    hasGrant: vi.fn(async () => true),
+    recordGrant: vi.fn(async () => {}),
+}))
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: vi.fn(async () => null) }))
 vi.mock("@/lib/api-wrapper", () => ({
     createApiHandler:

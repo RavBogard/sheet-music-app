@@ -88,8 +88,8 @@ describe("authorizationServerMetadata", () => {
         )
     })
 
-    it("supports only the authorization_code grant with PKCE S256", () => {
-        expect(meta.grant_types_supported).toEqual(["authorization_code"])
+    it("supports the authorization_code grant with PKCE S256, and refresh_token", () => {
+        expect(meta.grant_types_supported).toEqual(["authorization_code", "refresh_token"])
         expect(meta.response_types_supported).toEqual(["code"])
         expect(meta.code_challenge_methods_supported).toEqual(["S256"])
         expect(meta.token_endpoint_auth_methods_supported).toEqual(["none"])

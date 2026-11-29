@@ -145,7 +145,8 @@ describe("MCP org-aware minting (emulator)", () => {
     it("end-to-end: broslaz-host mint → token doc orgId=brotherslazaroff → verifyBearer", async () => {
         const d = await resolveMintOrg(MULTI_UID, "brotherslazaroff")
         if (!d.ok) throw new Error("refused")
-        const { id, rawToken } = await createMcpToken(MULTI_UID, "Claude OAuth — broslaz", d.orgId)
+        // Not the legacy OAuth label: those rows are refused after 2026-12-31.
+        const { id, rawToken } = await createMcpToken(MULTI_UID, "Claude Desktop — broslaz", d.orgId)
 
         const doc = await getFirestore(app).collection("mcpTokens").doc(id).get()
         expect(doc.data()?.orgId).toBe("brotherslazaroff")
@@ -157,7 +158,7 @@ describe("MCP org-aware minting (emulator)", () => {
     it("end-to-end: crc-host mint for the same leader → token doc orgId=crc", async () => {
         const d = await resolveMintOrg(MULTI_UID, "crc")
         if (!d.ok) throw new Error("refused")
-        const { id, rawToken } = await createMcpToken(MULTI_UID, "Claude OAuth — crc", d.orgId)
+        const { id, rawToken } = await createMcpToken(MULTI_UID, "Claude Desktop — crc", d.orgId)
 
         const doc = await getFirestore(app).collection("mcpTokens").doc(id).get()
         expect(doc.data()?.orgId).toBe("crc")
