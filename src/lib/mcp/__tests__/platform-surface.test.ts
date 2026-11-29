@@ -35,6 +35,7 @@ import { registerPlatformTools } from "../platform/tools"
 import { buildPlatformMcpHandler, platformGate } from "../platform/handler"
 import { forSurface, PLATFORM_TOOLS } from "../surfaces"
 import { registerReadTools, registerWriteTools } from "../tools"
+import { TOOL_ANNOTATIONS } from "../tool-annotations"
 
 const HANDOFF_17 = [
     "list_tenants",
@@ -171,6 +172,13 @@ describe("platform handler end to end", () => {
         expect(res.status).toBe(200)
         const body = await rpc(res)
         expect(body.result!.tools!.map((t) => t.name).sort()).toEqual([...HANDOFF_17].sort())
+        // Every platform tool reaches the client with its annotations (tool-annotations.ts).
+        const tools = body.result!.tools as Array<{ name: string; title?: string; annotations?: Record<string, unknown> }>
+        for (const t of tools) {
+            expect(t.annotations?.readOnlyHint, t.name).toBe(TOOL_ANNOTATIONS[t.name].readOnlyHint)
+            expect(t.title, t.name).toBeTruthy()
+        }
+        expect(tools.find((t) => t.name === "remove_tenant_member")!.annotations).toMatchObject({ destructiveHint: true })
     })
 
     it("a tenant token never reaches the tools", async () => {

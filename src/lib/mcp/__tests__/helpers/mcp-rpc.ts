@@ -64,10 +64,21 @@ export async function readInitialize(handler: Handler, opts: RpcOpts = {}): Prom
     return readResult(res)
 }
 
-export async function listToolNames(handler: Handler, opts: RpcOpts = {}): Promise<string[]> {
+export interface ListedTool {
+    name: string
+    title?: string
+    annotations?: Record<string, unknown>
+}
+
+/** tools/list; the whole tool entries as the client sees them. */
+export async function listTools(handler: Handler, opts: RpcOpts = {}): Promise<ListedTool[]> {
     const res = await handler(req({ jsonrpc: "2.0", id: 2, method: "tools/list" }, opts))
     const result = await readResult(res)
-    return (result.tools as Array<{ name: string }>).map((t) => t.name)
+    return result.tools as ListedTool[]
+}
+
+export async function listToolNames(handler: Handler, opts: RpcOpts = {}): Promise<string[]> {
+    return (await listTools(handler, opts)).map((t) => t.name)
 }
 
 /** tools/call; returns the tool result (content / isError). */

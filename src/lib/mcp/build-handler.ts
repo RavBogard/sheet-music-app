@@ -23,6 +23,8 @@ import { forSurface, type Surface } from "@/lib/mcp/surfaces"
 import { withFeatureGates, withoutTools } from "@/lib/mcp/tenant-tools"
 import { hasFeature } from "@/lib/org/features"
 import { createTenantDispatcher } from "@/lib/mcp/tenant-dispatch"
+import { titleWordsFor, withAnnotations } from "@/lib/mcp/tool-annotations"
+import type { OrgId } from "@/lib/org/types"
 
 /**
  * The MCP handler, built once per surface — audit item (p).
@@ -100,16 +102,23 @@ async function verifyToken(
  * minus `dropTools` (a tenant's switched-off features; empty for ops).
  * Phase 6: every feature tool's handler also checks the caller's tenant
  * (withFeatureGates), on both surfaces.
+ * Every tool carries its MCP annotations (tool-annotations.ts), its title in
+ * the tenant's words where the surface has a tenant (`orgId`; ops has none).
  */
 function createSurfaceHandler(
     surface: Surface,
     basePath: string,
     instructions: string | undefined,
     dropTools: ReadonlySet<string> = new Set(),
+    orgId?: OrgId,
 ) {
+    const words = titleWordsFor(orgId)
     return createMcpHandler(
         (rawServer) => {
-            const server = withoutTools(withFeatureGates(forSurface(rawServer, surface), hasFeature), dropTools)
+            const server = withoutTools(
+                withFeatureGates(forSurface(withAnnotations(rawServer, words), surface), hasFeature),
+                dropTools,
+            )
             registerReadTools(server)
             registerWriteTools(server)
             registerMonitorTools(server)
@@ -150,7 +159,7 @@ export function buildMcpHandler(surface: Surface, basePath: string) {
     const baseHandler =
         surface === "authoring"
             ? createTenantDispatcher((plan) =>
-                  createSurfaceHandler(surface, basePath, plan.instructions, plan.dropTools),
+                  createSurfaceHandler(surface, basePath, plan.instructions, plan.dropTools, plan.orgId),
               )
             : createSurfaceHandler(surface, basePath, OPS_INSTRUCTIONS)
 
