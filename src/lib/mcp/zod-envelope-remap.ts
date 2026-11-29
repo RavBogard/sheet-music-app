@@ -7,6 +7,12 @@ import { zodFormatterFromSdkProse } from "./error-envelopes"
  * `{ok:false, error:'validation_error', message, issues, hint}` shape
  * every other tool path emits.
  *
+ * NOW A FALLBACK. Every tool registered through build-handler.ts or the
+ * platform handler validates its own input (input-validation.ts) and returns
+ * this envelope itself, so this rewrite no longer fires for them. It stays for
+ * a tool registered any other way. It keys on SDK v1's exact text, which SDK v2
+ * changes, so it is not the path to depend on.
+ *
  * What the SDK actually does (verified via production probe
  * `scripts/probe-f02-shape.mjs` 2026-05-16, with two earlier
  * misdiagnoses behind it):

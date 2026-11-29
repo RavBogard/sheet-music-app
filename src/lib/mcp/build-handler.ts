@@ -18,6 +18,7 @@ import {
     registerCollectionAdminTools,
 } from "@/lib/mcp/tools"
 import { wrapWithValidationRemap } from "@/lib/mcp/zod-envelope-remap"
+import { withInputValidation } from "@/lib/mcp/input-validation"
 import { withScopedBearer } from "@/lib/mcp/scoped-bearer-gate"
 import { forSurface, type Surface } from "@/lib/mcp/surfaces"
 import { withFeatureGates, withoutTools } from "@/lib/mcp/tenant-tools"
@@ -104,6 +105,9 @@ async function verifyToken(
  * (withFeatureGates), on both surfaces.
  * Every tool carries its MCP annotations (tool-annotations.ts), its title in
  * the tenant's words where the surface has a tenant (`orgId`; ops has none).
+ * Every tool validates its own input (input-validation.ts, innermost so it
+ * runs before any gate) and answers a bad call with the validation_error
+ * envelope directly.
  */
 function createSurfaceHandler(
     surface: Surface,
@@ -116,7 +120,7 @@ function createSurfaceHandler(
     return createMcpHandler(
         (rawServer) => {
             const server = withoutTools(
-                withFeatureGates(forSurface(withAnnotations(rawServer, words), surface), hasFeature),
+                withFeatureGates(forSurface(withAnnotations(withInputValidation(rawServer), words), surface), hasFeature),
                 dropTools,
             )
             registerReadTools(server)
@@ -176,11 +180,11 @@ export function buildMcpHandler(surface: Surface, basePath: string) {
     // existing validation-error contract. Non-`crl_read_` bearers pass through.
     const scopedHandler = withScopedBearer(authedHandler)
 
-    // F-02 (2026-05-16 bugstomp) + F-02-regression (v6): Zod validation
-    // failures from inputSchema surface as JSON-RPC `-32602` protocol errors
-    // BEFORE our tool handler runs, so a try/catch inside the handler cannot
-    // translate them. Fix at the Response layer. The wrapper handles both
-    // `application/json` JSON-RPC bodies AND `text/event-stream` SSE-framed
-    // responses, which is what mcp-handler actually returns for tool calls.
+    // F-02 (2026-05-16 bugstomp) + F-02-regression (v6): the validation_error
+    // envelope now comes from the tool's own handler (input-validation.ts).
+    // This Response-layer rewrite of the SDK's "MCP error -32602: Input
+    // validation error:" prose stays only as the fallback for a tool not
+    // registered through that wrapper. It handles both `application/json`
+    // bodies and the `text/event-stream` frames mcp-handler returns.
     return wrapWithValidationRemap(scopedHandler)
 }

@@ -7,6 +7,7 @@ import { mcpPublicOrigin } from "@/lib/mcp/public-origin"
 import { forSurface } from "@/lib/mcp/surfaces"
 import { withAnnotations } from "@/lib/mcp/tool-annotations"
 import { wrapWithValidationRemap } from "@/lib/mcp/zod-envelope-remap"
+import { withInputValidation } from "@/lib/mcp/input-validation"
 import { readOwners } from "@/lib/org/claims"
 import { registerPlatformTools } from "@/lib/mcp/platform/tools"
 import { logger } from "@/lib/logger"
@@ -84,7 +85,7 @@ export async function platformGate(req: Request): Promise<PlatformCaller | Respo
 export function buildPlatformMcpHandler(basePath = "/api/platform") {
     const base = createMcpHandler(
         (raw) => {
-            registerPlatformTools(forSurface(withAnnotations(raw), "platform"))
+            registerPlatformTools(forSurface(withAnnotations(withInputValidation(raw)), "platform"))
         },
         { serverInfo: { name: "centralreform-live-platform", version: "1.0.0" }, instructions: PLATFORM_INSTRUCTIONS },
         { basePath, disableSse: true, verboseLogs: false },
