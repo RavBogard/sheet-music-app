@@ -10,9 +10,12 @@
  * SDK swap) cannot alter what a client is told without this failing and
  * naming the tool.
  *
- * The hash fixture (tool-list-schemas.json) was captured on 91be10a, before
- * input validation moved into the registration wrapper (input-validation.ts),
- * and that change passes it unchanged.
+ * The hash fixture (tool-list-schemas.json) was first captured on 91be10a,
+ * before input validation moved into the registration wrapper
+ * (input-validation.ts), which passed it unchanged. It was re-captured once,
+ * on the SDK v2 transport swap (2026-11), whose ONLY changes to any entry are
+ * the two in ALLOWED_ENTRY_DIFFS below, shown leaf by leaf against the v1
+ * record by the second test.
  *
  * fixtures/tool-list-entries.json records the same entries field by field
  * (every leaf as a path, short values verbatim, long strings hashed; entries
@@ -72,7 +75,25 @@ type EntryRecord = { entries: Record<string, Record<string, unknown>>; surfaces:
  * have, for every tool on every surface. `path` is the leaf path; `from`/`to`
  * are the values (undefined = absent). Nothing else may differ.
  */
-const ALLOWED_ENTRY_DIFFS: Array<{ path: string; from: unknown; to: unknown; why: string }> = []
+const ALLOWED_ENTRY_DIFFS: Array<{ path: string; from: unknown; to: unknown; why: string }> = [
+    {
+        path: "inputSchema/$schema",
+        from: "http://json-schema.org/draft-07/schema#",
+        to: "https://json-schema.org/draft/2020-12/schema",
+        why:
+            "SDK v2 converts every input schema with target draft-2020-12 (the dialect MCP 2026-07-28 defaults to); " +
+            "v1 used draft-07. The same zod schema, the same properties, required list and constraints: only the " +
+            "declared dialect URI changes, and every keyword our schemas use means the same in both drafts.",
+    },
+    {
+        path: "execution/taskSupport",
+        from: "forbidden",
+        to: undefined,
+        why:
+            "SDK v1 stamped `execution: { taskSupport: \"forbidden\" }` on every tool for the 2025-11-25 experimental " +
+            "tasks layer, which SDK v2 removed. Absent means the same thing to a client: the tool does not run as a task.",
+    },
+]
 
 type LeafDiff = { tool: string; path: string; from: unknown; to: unknown }
 

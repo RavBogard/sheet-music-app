@@ -86,9 +86,11 @@ import * as opsRoute from "@/app/api/ops/mcp/route"
 import * as platformRoute from "@/app/api/platform/mcp/route"
 import * as prmRoute from "@/app/.well-known/oauth-protected-resource/route"
 import * as asRoute from "@/app/.well-known/oauth-authorization-server/route"
-import { PARITY_CASES, buildRequest, recordResponse, type ParityCase, type ResponseRecord, type SurfaceKey } from "./helpers/transport-parity"
+import { PARITY_CASES, buildRequest, recordResponse, sha, type ParityCase, type ResponseRecord, type SurfaceKey } from "./helpers/transport-parity"
 
 const FIXTURE = path.join(__dirname, "fixtures", "transport-parity.json")
+/** The committed MCP App bundle the drop-zone resource serves. */
+const DROPZONE_BUNDLE = path.join(__dirname, "..", "..", "..", "mcp-apps", "dist", "chart-dropzone.html")
 
 type RouteModule = { GET: RouteFn; POST: RouteFn; DELETE: RouteFn }
 type RouteFn = (req: Request, ctx?: unknown) => Promise<Response>
@@ -180,10 +182,106 @@ function diff(was: unknown, is: unknown, at: string, out: Diff[] = []): Diff[] {
 
 /**
  * THE ALLOWED DIFFERENCES between the v1 stack's answers and today's, each
- * with its reason. Anything not matched here fails the test. Empty on the v1
- * stack the fixture was captured on.
+ * with its reason. Anything not matched here fails the test.
  */
-const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) => boolean }> = []
+const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) => boolean }> = [
+    {
+        why:
+            "Cache-Control: every MCP response and 401 now says no-store (SSE: no-store, no-transform). v1 sent " +
+            "no-cache on SSE answers and nothing on the rest. Answers are per caller and must not be kept by any cache.",
+        match: (d, _id, field) =>
+            field === "headers/cache-control" &&
+            (d.from === undefined || d.from === "no-cache") &&
+            (d.to === "no-store" || d.to === "no-store, no-transform"),
+    },
+    {
+        why:
+            "initialize advertises listChanged:false (v1: true) for tools and resources. Nothing here ever sends the " +
+            "notice; with it advertised a 2026 client holds subscriptions/listen open to the function limit and " +
+            "reconnects forever (transport.ts).",
+        match: (d, id, field) =>
+            /:(reader-bearer:)?initialize$/.test(id) &&
+            /^body\/result\/capabilities\/(tools|resources)\/listChanged$/.test(field) &&
+            d.from === true &&
+            d.to === false,
+    },
+    {
+        why:
+            "An unknown tool is a JSON-RPC -32602 error (\"Tool X not found\", the spec's answer) where v1 caught the " +
+            "same error into an isError result reading \"MCP error -32602: Tool X not found\". SDK v2 throws it " +
+            "before any tool runs; no tool's own result or validation envelope is involved.",
+        match: (d, _id, field) => {
+            if (field === "body/result") {
+                const r = d.from as { isError?: boolean; content?: Array<{ text?: string }> } | undefined
+                return d.to === undefined && r?.isError === true && /^MCP error -32602: Tool \w+ not found$/.test(r.content?.[0]?.text ?? "")
+            }
+            if (field === "body/error") {
+                const e = d.to as { code?: number; message?: string } | undefined
+                return d.from === undefined && e?.code === -32602 && /^Tool \w+ not found$/.test(e.message ?? "")
+            }
+            return false
+        },
+    },
+    {
+        why:
+            "An unparseable or empty JSON body now gets HTTP 400 + JSON-RPC -32700 Parse error. On v1 mcp-handler " +
+            "1.x threw inside its own handler and never answered (a 60 s function timeout on Vercel).",
+        match: (d, id, field) => {
+            if (!/:(invalid-json|empty-body)$/.test(id)) return false
+            if (field === "status") return d.from === 0 && d.to === 400
+            if (field === "framing") return d.from === "no-response" && d.to === "json"
+            if (field === "headers/content-type") return d.from === undefined && d.to === "application/json"
+            if (field === "body") {
+                const e = d.to as { error?: { code?: number } } | undefined
+                return d.from === null && e?.error?.code === -32700
+            }
+            return false
+        },
+    },
+    {
+        why:
+            "GET and DELETE on the address (405, same JSON-RPC body as v1) now also carry Content-Type: " +
+            "application/json and Allow: POST, which a 405 is meant to carry.",
+        match: (d, id, field) =>
+            /:(GET|DELETE)$/.test(id) &&
+            d.from === undefined &&
+            ((field === "headers/content-type" && d.to === "application/json") || (field === "headers/allow" && d.to === "POST")),
+    },
+    {
+        why:
+            "A tools/list entry's hash: the entry itself is compared field by field against the v1 record in " +
+            "tool-list-schemas.golden.test.ts, which allows exactly two field changes. Here only the name at each " +
+            "position must be unchanged: a name difference is not allowed by anything here.",
+        match: (_d, _id, field) => /^body\/result\/tools\/\d+\/sha$/.test(field),
+    },
+    {
+        why:
+            "The drop-zone resource's HTML is the committed MCP App bundle, rebuilt with ext-apps 2.x " +
+            "(npm run build:mcp-apps; its sources are unchanged, so its src-hash banner is too). The served " +
+            "text must be exactly the committed file; the resource's uri, mimeType and _meta (CSP) are unchanged.",
+        match: (d, id, field) =>
+            /:resources\/read:dropzone$/.test(id) &&
+            field === "body/result/contents/0/text" &&
+            d.to === `sha256:${sha(fs.readFileSync(DROPZONE_BUNDLE, "utf8"))}`,
+    },
+    {
+        why:
+            "A tools/call that leaves out `arguments` entirely: SDK v2 hands the tool `{}` (MCP makes `arguments` " +
+            "optional) where v1 handed it `undefined`. The answer is still the validation_error envelope, same shape " +
+            "and code; its diagnosis now names the missing required field (`id: … expected string, received " +
+            "undefined`) instead of the root (`(root): … expected object, received undefined`). The tool sees the " +
+            "same thing it would for `arguments: {}`, which is unchanged.",
+        match: (d, id, field) =>
+            id === "crc:validation:get_setlist (no arguments)" &&
+            ((field === "body/result/content/0/text/__json/error/message" &&
+                d.from === "Invalid arguments — get_setlist: (root): Invalid input: expected object, received undefined" &&
+                d.to === "Invalid arguments — get_setlist: id: Invalid input: expected string, received undefined") ||
+                (field === "body/result/content/0/text/__json/issues/0/path" && d.from === "" && d.to === "id") ||
+                (field === "body/result/content/0/text/__json/issues/0/message" &&
+                    d.from === "Invalid input: expected object, received undefined" &&
+                    d.to === "Invalid input: expected string, received undefined")),
+    },
+]
 
 function allowed(d: Diff): boolean {
     const i = d.at.indexOf(" | ")
