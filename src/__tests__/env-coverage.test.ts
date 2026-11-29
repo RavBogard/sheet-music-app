@@ -52,6 +52,7 @@ const EXEMPT: Record<string, string> = {
     INNGEST_EVENT_KEY: "test fixture only; no runtime Inngest client",
     P6_WRITE_GOLDEN: "multi-tenant phase 6 golden capture switch, test-only",
     TOOL_SCHEMAS_WRITE_GOLDEN: "MCP tool-list schema golden capture switch, test-only",
+    TRANSPORT_PARITY_WRITE_FIXTURE: "MCP transport parity oracle capture switch, test-only",
 }
 
 /** Anything starting with one of these is platform-supplied. */
