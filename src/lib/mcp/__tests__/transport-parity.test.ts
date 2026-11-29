@@ -249,10 +249,25 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
     },
     {
         why:
-            "A tools/list entry's hash: the entry itself is compared field by field against the v1 record in " +
-            "tool-list-schemas.golden.test.ts, which allows exactly two field changes. Here only the name at each " +
-            "position must be unchanged: a name difference is not allowed by anything here.",
+            "A tools/list entry's hash: the entry itself is compared field by field against the recorded entries in " +
+            "tool-list-schemas.golden.test.ts (the v1 record, re-captured once since, when notify_band and the four " +
+            "deletes became confirmed two-step calls). Here only the name at each position must be unchanged: a name " +
+            "difference is not allowed by anything here.",
         match: (_d, _id, field) => /^body\/result\/tools\/\d+\/sha$/.test(field),
+    },
+    {
+        why:
+            "The agent guide gained its 'Actions that need a yes' section (and, in CRC's guide, one cheat-sheet line) " +
+            "when notify_band and the four deletes became confirmed two-step calls. The guides are pinned byte for " +
+            "byte in tenant-mcp.test.ts; here the instructions must be exactly the v1 text once that section and that " +
+            "line are taken out.",
+        match: (d, id, field) =>
+            /:(reader-bearer:)?initialize$/.test(id) &&
+            field === "body/result/instructions" &&
+            typeof d.from === "string" &&
+            typeof d.to === "string" &&
+            d.to !== d.from &&
+            withoutConfirmGuidance(d.to) === d.from,
     },
     {
         why:
@@ -282,6 +297,16 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
                     d.to === "Invalid input: expected string, received undefined")),
     },
 ]
+
+/** The agent guide as it was before the confirmed tools: their section and cheat-sheet line removed. */
+function withoutConfirmGuidance(text: string): string {
+    return text
+        .replace(/\n## Actions that need a yes\n[\s\S]*?(?=\n## )/, "")
+        .replace(
+            "- Needs a yes (preview first, then `confirmToken`): `notify_band`,\n  `delete_setlist`, `delete_chart`, `delete_template`, `delete_contact`\n",
+            "",
+        )
+}
 
 function allowed(d: Diff): boolean {
     const i = d.at.indexOf(" | ")

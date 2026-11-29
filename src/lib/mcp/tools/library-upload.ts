@@ -820,11 +820,34 @@ export interface DeleteChartArgs {
  * Storage cleanup is best-effort: the library_index doc is the source of
  * truth, so an orphan blob is harmless and shouldn't fail the operation.
  */
+export interface DeleteChartPreview {
+    fileId: string
+    title: string
+    collection: string | null
+    uploadedBy: string | null
+    mimeType: string | null
+    /** Live setlist rows that bond it. Always 0 here: any live bond refuses the delete (chart_in_use). */
+    liveSetlistRows: 0
+    /** Rows whose setlist is gone; they do not hold the chart and are left as they are. */
+    danglingTracksIgnored: number
+    effect: string
+}
+
+export interface DeleteChartOptions {
+    /**
+     * The confirmation preview: every check the delete makes (role, tenant,
+     * existence, curated catalog, other tenants' upcoming uses, live bonds,
+     * the rate limit), then stop before anything is deleted.
+     */
+    preview?: boolean
+}
+
 export async function deleteChart(
     uid: string,
     args: DeleteChartArgs,
     org: OrgId = DEFAULT_ORG_ID,
-): Promise<{ ok: true; deletedTracks: number } | RichErrorEnvelope> {
+    opts: DeleteChartOptions = {},
+): Promise<{ ok: true; deletedTracks: number } | DeleteChartPreview | RichErrorEnvelope> {
     if (!args.fileId?.trim())
         return richError(
             "invalid_argument",
@@ -968,6 +991,7 @@ export async function deleteChart(
         )
     }
 
+    let danglingTracksIgnored = 0
     // chart_in_use guard — count ONLY tracks whose parent setlist still EXISTS.
     // Dangling tracks (parent `setlists/{setlistId}` deleted, or no setlistId)
     // are data-loss orphans that `remove_track` can't clear (it 404s on the
@@ -1010,7 +1034,7 @@ export async function deleteChart(
         const liveTracks = matched.filter(
             (t) => t.setlistId !== null && liveSetlistIds.has(t.setlistId),
         )
-        const danglingTracksIgnored = matched.length - liveTracks.length
+        danglingTracksIgnored = matched.length - liveTracks.length
         if (liveTracks.length > 0) {
             return richError(
                 "chart_in_use",
@@ -1032,11 +1056,25 @@ export async function deleteChart(
         // All matched tracks are dangling (dead/absent parent setlist) — this
         // is a true orphan chart; safe to delete. The dangling track docs are
         // left intact for the separate orphan-sweep (coder-1) — not purged here.
-        if (danglingTracksIgnored > 0) {
+        if (danglingTracksIgnored > 0 && !opts.preview) {
             logger.info(
                 `[delete_chart] ${args.fileId}: ignoring ${danglingTracksIgnored} dangling track(s) ` +
                     `with no live parent setlist; proceeding with delete.`,
             )
+        }
+    }
+
+    if (opts.preview) {
+        return {
+            fileId: args.fileId,
+            title: chartTitle(indexData, args.fileId),
+            collection: typeof collection === "string" ? collection : null,
+            uploadedBy: typeof indexData.uploadedBy === "string" ? indexData.uploadedBy : null,
+            mimeType: typeof indexData.mimeType === "string" ? indexData.mimeType : null,
+            liveSetlistRows: 0,
+            danglingTracksIgnored,
+            effect:
+                "Deletes the chart from the library (its catalog entry and its stored files). No live setlist uses it. It cannot be undone.",
         }
     }
 

@@ -89,6 +89,11 @@ export const ERROR_CODE_MAP: Record<string, number> = {
     // the row IS the fix.
     fuzzy_execution_refused: 400,
     payload_too_large: 413,
+    // The server-enforced yes (confirm-token.ts). A token that is malformed,
+    // tampered with, or issued for another call is the caller's to fix by
+    // asking for a fresh preview; never a retryable server fault.
+    confirm_token_invalid: 400,
+    confirm_token_mismatch: 400,
 
     // 401 — caller is unauthenticated
     unauthenticated: 401,
@@ -143,6 +148,9 @@ export const ERROR_CODE_MAP: Record<string, number> = {
     already_bonded: 409,
     idempotency_key_reused: 409,
     operation_in_progress: 409,
+    // A confirmToken already spent or past its 10 minutes: get a fresh preview.
+    confirm_token_used: 409,
+    confirm_token_expired: 409,
     // N2 of REFUSALS-AND-PAIRS. `mark_chart_status` refuses to hide a row
     // that live, in-tenant setlists still bond (`R-0903-live-cw-8`: a mark is
     // byte-identical AND UNBONDED). A conflict, not a bad argument: the
@@ -168,6 +176,8 @@ export const ERROR_CODE_MAP: Record<string, number> = {
     user_enable_failed: 500,
     server_misconfigured: 500,
     server_not_ready: 503,
+    // The confirmation key is not configured (fail closed): nothing runs.
+    confirm_unavailable: 503,
 
     // packet/storage failures
     packet_too_large: 413,

@@ -32,6 +32,7 @@ import {
     type CopyableTrackField,
 } from "./copyable-track-fields"
 import { createSetlistWithRows } from "@/lib/setlist-ops"
+import { findSetlistsFromTemplate } from "./setlists"
 
 /**
  * Cycle-6 Lane 2 — setlist-template CRUD pack.
@@ -688,11 +689,29 @@ export interface DeleteTemplateResult {
     deleted: boolean
 }
 
+export interface DeleteTemplatePreview {
+    templateId: string
+    name: string | null
+    templateType: string | null
+    trackCount: number
+    /** Setlists cloned from it. They are independent copies and are NOT changed by the delete. */
+    setlistsClonedFromIt: Array<{ setlistId: string; name: string | null; date: unknown }>
+    setlistsClonedTruncated: boolean
+    effect: string
+}
+
+/**
+ * delete_template, or (opts.preview) its confirmation preview: the same
+ * checks, then what would be deleted, writing nothing. An absent template, or
+ * another tenant's, is the same idempotent `{deleted: false}` in both modes:
+ * there is nothing to confirm.
+ */
 export async function deleteTemplate(
     uid: string,
     templateId: string,
     org: OrgId = DEFAULT_ORG_ID,
-): Promise<DeleteTemplateResult | RichErrorEnvelope> {
+    opts: { preview?: boolean } = {},
+): Promise<DeleteTemplateResult | DeleteTemplatePreview | RichErrorEnvelope> {
     if (!templateId?.trim()) {
         return richError(
             "invalid_argument",
@@ -721,6 +740,24 @@ export async function deleteTemplate(
         return { ok: true, templateId, deleted: false }
     }
     if (isProfileDoc(snap.id, existing)) return profileNotATemplate(templateId)
+    if (opts.preview) {
+        const clones = await findSetlistsFromTemplate(uid, { templateId }, org)
+        const cloned = clones.ok ? clones.setlists : []
+        const tracks = Array.isArray(existing.tracks) ? existing.tracks : []
+        return {
+            templateId,
+            name: typeof existing.name === "string" ? existing.name : null,
+            templateType: typeof existing.templateType === "string" ? existing.templateType : null,
+            trackCount: tracks.length,
+            setlistsClonedFromIt: cloned.map((c) => ({
+                setlistId: c.setlistId,
+                name: c.name || null,
+                date: c.eventDate ?? c.date ?? null,
+            })),
+            setlistsClonedTruncated: clones.ok && clones.truncated === true,
+            effect: "Deletes the template. Setlists already made from it keep their rows and are not changed. It cannot be undone.",
+        }
+    }
     await ref.delete()
     logger.info("[mcp] delete_template committed", {
         templateId,

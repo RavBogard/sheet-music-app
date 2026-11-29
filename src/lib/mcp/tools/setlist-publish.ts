@@ -351,6 +351,123 @@ async function resolveOverrideRecipients(
     return resolved
 }
 
+/** What the band would receive, returned by the confirmation preview (previewOnly). */
+export interface NotifyBandOutgoing {
+    inApp: { title: string; body: string; link: string } | null
+    push: { title: string; body: string; link: string } | null
+    email: {
+        recipientCount: number
+        /** null: the standard setlist email subject. */
+        subject: string | null
+        /** The note above the song list (the caller's note, then the setlist's service notes). */
+        note: string | null
+        songs: string[]
+        eventDate: string
+    } | null
+    /** null: no SMS goes out (the band was told before, or nobody opted in). */
+    sms: { recipientCount: number; text: string } | null
+    /** Set when idempotencyKey names a completed send: the second call returns that receipt and sends nothing. */
+    replaysReceiptId?: string
+}
+
+export interface PublishSetlistOptions {
+    /**
+     * The confirmation preview: run EVERY check the real send runs (the
+     * recipients_required refusal, the test-owner gates and the chart-health
+     * refusal included, which dryRun relaxes), then stop before anything is
+     * written or sent and say what would go out. Never combined with dryRun.
+     */
+    previewOnly?: boolean
+}
+
+/** The setlist's date as the email and SMS print it. */
+function eventDateOf(setlist: Record<string, unknown>): { date: Date; label: string } {
+    const eventDateRaw = setlist.eventDate ?? setlist.date
+    const date =
+        eventDateRaw &&
+        typeof eventDateRaw === "object" &&
+        "toDate" in eventDateRaw &&
+        typeof (eventDateRaw as { toDate: unknown }).toDate === "function"
+            ? (eventDateRaw as { toDate(): Date }).toDate()
+            : new Date()
+    const label = date.toLocaleDateString("en-US", {
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+    })
+    return { date, label }
+}
+
+/** The email's note and subject, exactly as the send passes them to emailAllMembers. */
+function emailWording(
+    args: PublishSetlistArgs,
+    setlist: Record<string, unknown>,
+): { note: string | undefined; subject: string | undefined } {
+    const trimmedNote =
+        typeof args.note === "string" ? args.note.trim().slice(0, 2000) : undefined
+    const trimmedSubject =
+        typeof args.subject === "string"
+            ? args.subject.trim().slice(0, 200)
+            : undefined
+    const serviceNotes =
+        typeof setlist.serviceNotes === "string"
+            ? setlist.serviceNotes.trim()
+            : undefined
+    const combinedNote =
+        [trimmedNote, serviceNotes].filter(Boolean).join("\n\n") || undefined
+    return { note: combinedNote, subject: trimmedSubject }
+}
+
+function inAppMessage(setlistId: string, setlistName: string) {
+    return {
+        title: "New setlist published",
+        body: `"${setlistName}" is now available`,
+        link: `/perform/setlist/${setlistId}`,
+    }
+}
+
+function smsText(org: OrgId, setlistId: string, setlistName: string, eventDateStr: string): string {
+    const origin = process.env.NEXT_PUBLIC_BASE_URL || "https://centralreform.live"
+    return `${orgString(org, "sms.publishPrefix")}: "${setlistName}" for ${eventDateStr} has been published. View it at ${origin}/perform/setlist/${setlistId}`
+}
+
+/** The payload an idempotencyKey receipt is bound to. One definition, used by the send and the replay. */
+function notifyInputHash(args: PublishSetlistArgs): string {
+    return writeInputHash({
+        setlistId: args.setlistId,
+        recipients: args.recipients,
+        audience: args.audience,
+        note: args.note,
+        subject: args.subject,
+        force: args.force,
+    })
+}
+
+/**
+ * The completed receipt of a real send made with this idempotencyKey and this
+ * exact payload, as the send returned it (replayed:true), or null. Sends
+ * nothing and writes nothing: a transport retry of a confirmed send whose
+ * token was already spent gets its receipt back this way.
+ */
+export async function replayNotifyBandReceipt(
+    callerUid: string,
+    args: PublishSetlistArgs,
+    org: OrgId = DEFAULT_ORG_ID,
+): Promise<PublishSetlistResult | null> {
+    const idempotencyKey = args.idempotencyKey?.trim()
+    if (!idempotencyKey) return null
+    initAdmin()
+    const db = getFirestore()
+    const receiptId = writeReceiptId("notify_band", callerUid, org, idempotencyKey)
+    const snap = await db.collection(WRITE_RECEIPTS_COLLECTION).doc(receiptId).get()
+    if (!snap.exists) return null
+    const prior = snap.data() as StoredWriteReceipt<PublishSetlistResult>
+    if (prior.tool !== "notify_band" || prior.uid !== callerUid || prior.orgId !== org) return null
+    if (prior.inputHash !== notifyInputHash(args)) return null
+    if (prior.state !== "complete" || !prior.result) return null
+    return { ...prior.result, receiptId, replayed: true }
+}
+
 export async function publishSetlist(
     callerUid: string,
     args: PublishSetlistArgs,
@@ -359,7 +476,20 @@ export async function publishSetlist(
     // wall, as the recipient scope. Defaults crc so internal callers + the
     // emulator suite stay behavior-neutral; the MCP route passes orgFrom(extra).
     org: OrgId = DEFAULT_ORG_ID,
-): Promise<PublishSetlistResult | RichErrorEnvelope | StaleVersionEnvelope> {
+    opts: PublishSetlistOptions = {},
+): Promise<
+    | PublishSetlistResult
+    | (PublishSetlistResult & { outgoing: NotifyBandOutgoing })
+    | RichErrorEnvelope
+    | StaleVersionEnvelope
+> {
+    const previewOnly = opts.previewOnly === true
+    if (previewOnly && args.dryRun)
+        return richError(
+            "invalid_argument",
+            "A confirmation preview runs the real send's checks; it cannot also be a dryRun.",
+            { field: "dryRun" },
+        )
     if (!args.setlistId?.trim())
         return richError(
             "invalid_argument",
@@ -387,16 +517,7 @@ export async function publishSetlist(
     const receiptRef = receiptId
         ? db.collection(WRITE_RECEIPTS_COLLECTION).doc(receiptId)
         : undefined
-    const inputHash = idempotencyKey
-        ? writeInputHash({
-              setlistId: args.setlistId,
-              recipients: args.recipients,
-              audience: args.audience,
-              note: args.note,
-              subject: args.subject,
-              force: args.force,
-          })
-        : undefined
+    const inputHash = idempotencyKey ? notifyInputHash(args) : undefined
 
     // A completed receipt is authoritative even though publish advanced the
     // setlist version: a transport retry with the old lastSeenVersion must
@@ -414,6 +535,15 @@ export async function publishSetlist(
                 )
             }
             if (prior.state === "complete" && prior.result) {
+                // The real call would hand this receipt back and send nothing,
+                // so that is what the preview says, before any later check.
+                if (previewOnly)
+                    return {
+                        ...prior.result,
+                        receiptId,
+                        replayed: true,
+                        outgoing: { inApp: null, push: null, email: null, sms: null, replaysReceiptId: receiptId },
+                    }
                 return { ...prior.result, receiptId, replayed: true }
             }
             return richError(
@@ -777,6 +907,40 @@ export async function publishSetlist(
             : {}),
     }
 
+    if (previewOnly) {
+        // Everything the real send checks has passed. Say what it would send,
+        // and stop: nothing below this line runs for a preview.
+        const { label: eventDateStr } = eventDateOf(setlist)
+        const wording = emailWording(args, setlist)
+        const uidCount = recipients.filter((r) => r.uid).length
+        const emailCount = recipients.filter((r) => r.email).length
+        const smsCount = wasNotifiedBefore ? 0 : recipients.filter((r) => r.smsOptIn && r.phone).length
+        const message = inAppMessage(args.setlistId, setlistName)
+        const { receiptId: _r, replayed: _p, ...plain } = result
+        return {
+            ...plain,
+            dryRun: true,
+            outgoing: {
+                inApp: uidCount > 0 ? message : null,
+                push: uidCount > 0 ? message : null,
+                email:
+                    emailCount > 0
+                        ? {
+                              recipientCount: emailCount,
+                              subject: wording.subject ?? null,
+                              note: wording.note ?? null,
+                              songs: songTracks.map((t) => t.title ?? ""),
+                              eventDate: eventDateStr,
+                          }
+                        : null,
+                sms:
+                    smsCount > 0
+                        ? { recipientCount: smsCount, text: smsText(setlistOrg, args.setlistId, setlistName, eventDateStr) }
+                        : null,
+            },
+        }
+    }
+
     if (args.dryRun) {
         logger.info("[mcp] notify_band dry-run", {
             setlistId: args.setlistId,
@@ -920,19 +1084,7 @@ export async function publishSetlist(
     // user action was only a way for the two to disagree.
 
     // Song-usage record — fire-and-forget; never fail publish on its account.
-    const eventDateRaw = setlist.eventDate ?? setlist.date
-    const eventDate =
-        eventDateRaw &&
-        typeof eventDateRaw === "object" &&
-        "toDate" in eventDateRaw &&
-        typeof (eventDateRaw as { toDate: unknown }).toDate === "function"
-            ? (eventDateRaw as { toDate(): Date }).toDate()
-            : new Date()
-    const eventDateStr = eventDate.toLocaleDateString("en-US", {
-        month: "long",
-        day: "numeric",
-        year: "numeric",
-    })
+    const { date: eventDate, label: eventDateStr } = eventDateOf(setlist)
     // recordSongUsage's track contract requires `title` to be a defined string;
     // our raw tracks come back as `title?: string` from Firestore. Normalize
     // before handing off so the type narrows without an `as` cast.
@@ -961,9 +1113,7 @@ export async function publishSetlist(
                     .doc()
                 batch.set(ref, {
                     type: "setlist_published",
-                    title: "New setlist published",
-                    body: `"${setlistName}" is now available`,
-                    link: `/perform/setlist/${args.setlistId}`,
+                    ...inAppMessage(args.setlistId, setlistName),
                     entityId: args.setlistId,
                     read: false,
                     createdAt: FieldValue.serverTimestamp(),
@@ -981,11 +1131,7 @@ export async function publishSetlist(
         try {
             const pushResult = await sendPushToUsers(
                 uidRecipients.map((r) => r.uid!),
-                {
-                    title: "New setlist published",
-                    body: `"${setlistName}" is now available`,
-                    link: `/perform/setlist/${args.setlistId}`,
-                },
+                inAppMessage(args.setlistId, setlistName),
             )
             result.delivery.push.sent = pushResult?.sent ?? 0
             result.delivery.push.failed = pushResult?.failed ?? 0
@@ -1021,18 +1167,7 @@ export async function publishSetlist(
             // ignore — fall back to default
         }
         const songNames = songTracks.map((t) => t.title ?? "")
-        const trimmedNote =
-            typeof args.note === "string" ? args.note.trim().slice(0, 2000) : undefined
-        const trimmedSubject =
-            typeof args.subject === "string"
-                ? args.subject.trim().slice(0, 200)
-                : undefined
-        const serviceNotes =
-            typeof setlist.serviceNotes === "string"
-                ? setlist.serviceNotes.trim()
-                : undefined
-        const combinedNote =
-            [trimmedNote, serviceNotes].filter(Boolean).join("\n\n") || undefined
+        const { note: combinedNote, subject: trimmedSubject } = emailWording(args, setlist)
         try {
             const emailResult = await emailAllMembers(
                 emailTargets,
@@ -1058,14 +1193,12 @@ export async function publishSetlist(
 
     // SMS — first-publish only, opt-in users only, matches HTTP route policy.
     if (!result.wasNotifiedBefore) {
-        const origin =
-            process.env.NEXT_PUBLIC_BASE_URL || "https://centralreform.live"
         for (const r of recipients) {
             if (!r.smsOptIn || !r.phone) continue
             try {
                 await sendSMS(
                     r.phone,
-                    `${orgString(setlistOrg, "sms.publishPrefix")}: "${setlistName}" for ${eventDateStr} has been published. View it at ${origin}/perform/setlist/${args.setlistId}`,
+                    smsText(setlistOrg, args.setlistId, setlistName, eventDateStr),
                 )
                 result.delivery.sms.sent++
             } catch (err) {

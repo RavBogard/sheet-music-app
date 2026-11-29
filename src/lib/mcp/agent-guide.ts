@@ -110,6 +110,23 @@ Nothing needs publishing. A setlist is live as soon as it exists, and
 everything downstream selects by date. Never tell the author a setlist needs
 publishing.
 
+## Actions that need a yes
+
+Telling the band and deleting things take two calls, and the server enforces
+it: \`notify_band\`, \`delete_setlist\`, \`delete_chart\`, \`delete_template\`,
+\`delete_contact\`.
+
+1. Call the tool without \`confirmToken\`. Nothing happens yet. It makes every
+   check the real call makes and returns a preview of exactly what would
+   happen (for \`notify_band\`: who would be told and what; for a delete: what
+   goes and what refers to it) plus a \`confirmToken\`.
+2. Show the author the preview, short, and ask.
+3. Only after they say yes, call again with the same arguments plus
+   \`confirmToken\`. The token lasts 10 minutes and works once. If it is
+   refused, call again without it for a fresh preview and ask again.
+
+Never pass a token the author has not agreed to.
+
 ## Charts
 
 - A chart you wrote in this chat: \`create_chart\` with mode 'preview' (shows

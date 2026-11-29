@@ -24,6 +24,14 @@
  * fields, from what to what. The comparison allows only the per-field
  * differences listed in ALLOWED_ENTRY_DIFFS, each justified there.
  *
+ * Re-captured (both files, with TOOL_SCHEMAS_WRITE_GOLDEN=entries) when
+ * notify_band, delete_setlist, delete_chart, delete_template and delete_contact
+ * became confirmed two-step calls: on both authoring surfaces those five tools
+ * gained the optional `confirmToken` property and a new description, and
+ * preview_notify_band a new description; nothing else changed on any surface.
+ * The entries record is therefore the SDK v2 stack from that commit on, and the
+ * two ALLOWED_ENTRY_DIFFS below are kept as the record of the v1 -> v2 swap.
+ *
  * Regenerate the hashes (only when a tool's advertised shape is MEANT to change):
  *   TOOL_SCHEMAS_WRITE_GOLDEN=1 npx vitest run <this file>
  * and the field-by-field record too (it then becomes the new baseline):

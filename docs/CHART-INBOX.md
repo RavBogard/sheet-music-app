@@ -88,7 +88,9 @@ also be allowed to upload (admin / band_leader / musician role, or `canUpload`).
 
 ### Cleaning up a test file
 
-`delete_chart` removes the library row only. To remove the Drive file the
+`delete_chart` removes the library row only (it takes two calls: the first
+previews and returns a `confirmToken`, the second, with it, deletes). To
+remove the Drive file the
 service account must **trash** it (`files.update {trashed:true}`,
 `supportsAllDrives:true`) — a fileOrganizer on a shared drive cannot
 hard-delete, and Drive answers that attempt with a misleading 404.

@@ -224,11 +224,21 @@ export async function createContact(
     }
 }
 
+export interface DeleteContactPreview {
+    contact: ContactView
+    effect: string
+}
+
+/**
+ * delete_contact, or (opts.preview) its confirmation preview: the same checks,
+ * then the contact that would be deleted, writing nothing.
+ */
 export async function deleteContact(
     callerUid: string,
     args: DeleteContactArgs,
     org: OrgId = DEFAULT_ORG_ID,
-): Promise<DeleteContactResult | RichErrorEnvelope> {
+    opts: { preview?: boolean } = {},
+): Promise<DeleteContactResult | DeleteContactPreview | RichErrorEnvelope> {
     initAdmin()
     const db = getFirestore()
     const editor = await assertEditor(db, callerUid, org)
@@ -254,6 +264,12 @@ export async function deleteContact(
             { contactId: id },
             "Verify the id via list_contacts.",
         )
+    }
+    if (opts.preview) {
+        return {
+            contact: toView(id, snap.data() as Record<string, unknown>),
+            effect: "Deletes this saved contact from your address book. Nothing is sent to them. It cannot be undone.",
+        }
     }
     await ref.delete()
     return { ok: true, deletedId: id }

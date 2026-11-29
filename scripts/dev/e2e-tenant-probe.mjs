@@ -412,7 +412,12 @@ async function main() {
     for (const t of tenants) {
         const S = state[t.orgId]
         if (!S.setlistId) continue
-        await callTool(S.endpoint, S.bearer, "delete_setlist", { id: S.setlistId })
+        // delete_setlist is a confirmed two-step call: the first call previews
+        // and returns a confirmToken, the second (with it) deletes.
+        const preview = await callTool(S.endpoint, S.bearer, "delete_setlist", { id: S.setlistId })
+        if (preview?.confirmToken) {
+            await callTool(S.endpoint, S.bearer, "delete_setlist", { id: S.setlistId, confirmToken: preview.confirmToken })
+        }
         const gone = await callTool(S.endpoint, S.bearer, "get_setlist", { id: S.setlistId })
         check(`${t.orgId} probe setlist deleted`, isDenied(gone))
     }

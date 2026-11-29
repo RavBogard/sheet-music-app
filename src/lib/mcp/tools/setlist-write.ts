@@ -1409,6 +1409,61 @@ export interface DeleteSetlistArgs {
  * Admin keeps the override so stuck artifacts (e.g. stress-test setlists) can
  * still be cleaned up.
  */
+/**
+ * The refusals delete_setlist makes on what it read, shared by the delete and
+ * its confirmation preview so the two cannot drift: absent and another
+ * tenant's look the same (no existence leak), then owner-or-admin, then the
+ * optional version gate.
+ */
+function deleteSetlistRefusal(
+    setlistId: string,
+    setlistData: Record<string, unknown> | undefined,
+    args: DeleteSetlistArgs,
+    uid: string,
+    role: string | null,
+    org: OrgId,
+): RichErrorEnvelope | StaleVersionEnvelope | null {
+    // v11-02-03: cross-tenant write wall — a caller may not delete another
+    // org's setlist. Return setlist_not_found (not forbidden) BEFORE the
+    // owner check so a cross-tenant caller never learns the doc exists or
+    // who owns it. (delete_setlist doesn't use loadEditableSetlist — it owns
+    // its transaction — so the guard is replicated here.)
+    if (!setlistData || rowOrg(setlistData.orgId) !== org) {
+        return richError(
+            "setlist_not_found",
+            `Setlist '${setlistId}' was not found.`,
+            { setlistId },
+            "Verify the id via list_setlists.",
+        )
+    }
+    const ownerId = setlistData.ownerId
+    if (role !== "admin" && ownerId !== uid) {
+        return richError(
+            "forbidden_owner",
+            "Only the setlist owner or an admin may delete a setlist. band_leader can edit but not delete others' setlists by design.",
+            {
+                callerRole: role ?? null,
+                setlistId,
+                ownerId: typeof ownerId === "string" ? ownerId : null,
+            },
+            "Ask the setlist owner (or an admin) to delete it.",
+        )
+    }
+    if (args.lastSeenVersion !== undefined) {
+        const currentVersion = readVersion(setlistData)
+        if (currentVersion !== args.lastSeenVersion) {
+            return staleVersionEnvelope({
+                resource: "setlist",
+                currentVersion,
+                lastSeenVersion: args.lastSeenVersion,
+                lastModifiedBy: setlistData.lastModifiedBy as string | undefined,
+                lastModifiedAt: readLastModifiedAt(setlistData),
+            })
+        }
+    }
+    return null
+}
+
 export async function deleteSetlist(
     uid: string,
     args: DeleteSetlistArgs,
@@ -1427,72 +1482,18 @@ export async function deleteSetlist(
 
     type TxResult =
         | { ok: true; tracksDeleted: number }
-        | { ok: false; envelope: RichErrorEnvelope }
-        | { ok: false; envelope: StaleVersionEnvelope }
+        | { ok: false; envelope: RichErrorEnvelope | StaleVersionEnvelope }
     const result = await runSetlistTransaction<TxResult>(db, async (tx, w) => {
         const setlistSnap = await tx.get(setlistRef)
-        if (!setlistSnap.exists) {
-            return {
-                ok: false,
-                envelope: richError(
-                    "setlist_not_found",
-                    `Setlist '${args.id}' was not found.`,
-                    { setlistId: args.id },
-                    "Verify the id via list_setlists.",
-                ),
-            }
-        }
-        const setlistData = setlistSnap.data() as Record<string, unknown>
-        // v11-02-03: cross-tenant write wall — a caller may not delete another
-        // org's setlist. Return setlist_not_found (not forbidden) BEFORE the
-        // owner check so a cross-tenant caller never learns the doc exists or
-        // who owns it. (delete_setlist doesn't use loadEditableSetlist — it owns
-        // this transaction — so the guard is replicated here.)
-        if (rowOrg(setlistData.orgId) !== org) {
-            return {
-                ok: false,
-                envelope: richError(
-                    "setlist_not_found",
-                    `Setlist '${args.id}' was not found.`,
-                    { setlistId: args.id },
-                    "Verify the id via list_setlists.",
-                ),
-            }
-        }
-        const ownerId = setlistData.ownerId
-        if (role !== "admin" && ownerId !== uid) {
-            return {
-                ok: false,
-                envelope: richError(
-                    "forbidden_owner",
-                    "Only the setlist owner or an admin may delete a setlist. band_leader can edit but not delete others' setlists by design.",
-                    {
-                        callerRole: role ?? null,
-                        setlistId: args.id,
-                        ownerId:
-                            typeof ownerId === "string" ? ownerId : null,
-                    },
-                    "Ask the setlist owner (or an admin) to delete it.",
-                ),
-            }
-        }
-        if (args.lastSeenVersion !== undefined) {
-            const currentVersion = readVersion(setlistData)
-            if (currentVersion !== args.lastSeenVersion) {
-                return {
-                    ok: false,
-                    envelope: staleVersionEnvelope({
-                        resource: "setlist",
-                        currentVersion,
-                        lastSeenVersion: args.lastSeenVersion,
-                        lastModifiedBy: setlistData.lastModifiedBy as
-                            | string
-                            | undefined,
-                        lastModifiedAt: readLastModifiedAt(setlistData),
-                    }),
-                }
-            }
-        }
+        const refusal = deleteSetlistRefusal(
+            args.id,
+            setlistSnap.exists ? (setlistSnap.data() as Record<string, unknown>) : undefined,
+            args,
+            uid,
+            role ?? null,
+            org,
+        )
+        if (refusal) return { ok: false, envelope: refusal }
         const tracksSnap = await tx.get(
             db.collection("tracks").where("setlistId", "==", args.id),
         )
@@ -1503,6 +1504,71 @@ export async function deleteSetlist(
 
     if (result.ok) return { ok: true, tracksDeleted: result.tracksDeleted }
     return result.envelope
+}
+
+export interface DeleteSetlistPreview {
+    setlistId: string
+    name: string | null
+    eventDate: unknown
+    serviceType: string | null
+    ownerId: string | null
+    version: number
+    /** The band was told about this setlist before; they may have it open. */
+    bandWasNotified: boolean
+    tracksDeleted: number
+    tracks: Array<{ order: number | null; type: string; title: string }>
+    tracksTruncated: boolean
+    effect: string
+}
+
+const DELETE_PREVIEW_TRACK_CAP = 100
+
+/**
+ * The confirmation preview for delete_setlist: the same checks, in the same
+ * order, as deleteSetlist, then what the delete would take with it. Reads
+ * only; writes nothing.
+ */
+export async function previewDeleteSetlist(
+    uid: string,
+    args: DeleteSetlistArgs,
+    org: OrgId = DEFAULT_ORG_ID,
+): Promise<DeleteSetlistPreview | RichErrorEnvelope | ToolEnvelopeError> {
+    initAdmin()
+    const db = getFirestore()
+
+    const editor = await assertEditor(db, uid, org)
+    if (!editor.ok) return editor
+    const role = await readTenantRole(db, uid, org)
+
+    const snap = await db.collection("setlists").doc(args.id).get()
+    const data = snap.exists ? (snap.data() as Record<string, unknown>) : undefined
+    const refusal = deleteSetlistRefusal(args.id, data, args, uid, role ?? null, org)
+    if (refusal) return refusal
+    const setlist = data as Record<string, unknown>
+
+    const tracksSnap = await db.collection("tracks").where("setlistId", "==", args.id).get()
+    const tracks = tracksSnap.docs
+        .map((d) => d.data() as Record<string, unknown>)
+        .map((t) => ({
+            order: typeof t.order === "number" ? t.order : null,
+            type: typeof t.type === "string" && t.type ? t.type : "song",
+            title: typeof t.title === "string" ? t.title : "",
+        }))
+        .sort((a, b) => (a.order ?? Number.MAX_SAFE_INTEGER) - (b.order ?? Number.MAX_SAFE_INTEGER))
+    const n = tracksSnap.size
+    return {
+        setlistId: args.id,
+        name: typeof setlist.name === "string" ? setlist.name : null,
+        eventDate: setlist.eventDate ?? setlist.date ?? null,
+        serviceType: typeof setlist.serviceType === "string" ? setlist.serviceType : null,
+        ownerId: typeof setlist.ownerId === "string" ? setlist.ownerId : null,
+        version: readVersion(setlist),
+        bandWasNotified: !!setlist.lastNotifiedAt,
+        tracksDeleted: n,
+        tracks: tracks.slice(0, DELETE_PREVIEW_TRACK_CAP),
+        tracksTruncated: n > DELETE_PREVIEW_TRACK_CAP,
+        effect: `Deletes the setlist and all ${n} of its row${n === 1 ? "" : "s"}. It cannot be undone, and it disappears for the band at once.`,
+    }
 }
 
 // ─── recompute_setlist_track_count ──────────────────────────────────────────

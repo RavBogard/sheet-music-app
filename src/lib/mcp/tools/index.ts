@@ -57,7 +57,6 @@ import {
     addTrackToSetlist,
     reorderSetlist,
     removeSetlistTrack,
-    deleteSetlist,
     updateSetlistTrack,
     bulkUpdateSetlistTracks,
     bulkAddSetlistTracks,
@@ -73,7 +72,6 @@ import {
     createTemplate,
     createTemplateFromSetlist,
     updateTemplate,
-    deleteTemplate,
     cloneSetlistFromTemplate,
 } from "./templates"
 import { proposeLiturgyBindings } from "./liturgy-bindings"
@@ -111,12 +109,10 @@ import {
     uploadChart,
     scrapeChartFromUrl,
     saveScrapedChart,
-    deleteChart,
     importChartFromDrive,
 } from "./library-upload"
 import { downloadChart, generateGigPacket } from "./library-download"
 import { generateServiceSheet } from "./service-sheet"
-import { publishSetlist } from "./setlist-publish"
 import { getChartStatus, verifySetlistCharts } from "./library-verify"
 import { reviewChartBonds } from "./chart-bond-audit"
 import {
@@ -137,7 +133,7 @@ import {
     commitStagedChanges,
 } from "./propose-changes"
 import { previewPublish } from "./preview-publish"
-import { listContacts, createContact, deleteContact, findContact } from "./contacts"
+import { listContacts, createContact, findContact } from "./contacts"
 import {
     flagBond,
     reviewFlaggedBonds,
@@ -179,7 +175,33 @@ export { registerAuthoredChartTools } from "./register-authored-chart"
 // site they use for uid. Imported locally too (a bare re-export isn't in-scope).
 import { orgFrom } from "@/lib/mcp/org-context"
 import { MCP_INLINE_FILE_MAX_LABEL } from "@/lib/mcp/tools/inline-file-limit"
+import { CONFIRM_TOKEN_MAX_LENGTH } from "@/lib/mcp/confirm-token"
+import {
+    confirmedNotifyBand,
+    confirmedDeleteSetlist,
+    confirmedDeleteChart,
+    confirmedDeleteTemplate,
+    confirmedDeleteContact,
+} from "./confirm-actions"
 export { orgFrom }
+
+/**
+ * The server-enforced yes (confirm-actions.ts). Every tool that reaches other
+ * people or cannot be undone takes this argument and says the same thing about
+ * it in its description, in plain words.
+ */
+const confirmTokenSchema = z
+    .string()
+    .min(1)
+    .max(CONFIRM_TOKEN_MAX_LENGTH)
+    .optional()
+    .describe(
+        "Leave this out on the first call: that call only previews. After the person has seen the preview and said yes, call again with the same arguments plus the confirmToken the preview returned.",
+    )
+
+function twoStepText(nothing: string): string {
+    return ` TWO STEPS, enforced by the server. The first call (without confirmToken) ${nothing}: it makes every check the real call makes and returns a preview of exactly what would happen, a confirmToken and when it expires (10 minutes). Show the person the preview and ask. Only after they say yes, call again with the same arguments plus confirmToken. A token works once, and only for the same person, organization, tool and arguments; any other use is refused, and the refusal says to call again without the token for a fresh preview.`
+}
 
 /**
  * Validate that an `eventDate` string is parseable as a date. Previously the
@@ -1670,16 +1692,19 @@ export function registerWriteTools(server: McpServer): void {
         "delete_template",
         {
             description:
-                "Delete a setlist template. Idempotent — `{templateId, deleted: false}` if the template was already gone, `{templateId, deleted: true}` on a real deletion. Does NOT touch any setlists previously cloned from this template (they carry a `sourceTemplateId` snapshot; downstream setlists are independent). Admin + band_leader only.",
+                "Delete a setlist template. It cannot be undone." +
+                twoStepText("deletes nothing") +
+                " The preview names the template, its row count and the setlists made from it (find_setlists_from_template), which are NOT changed: they carry a `sourceTemplateId` snapshot and are independent. Idempotent: a template that is already gone answers `{templateId, deleted: false}` straight away, with no token, because there is nothing to confirm; the confirmed call answers `{templateId, deleted: true}`. Admin + band_leader only.",
             inputSchema: {
                 templateId: z
                     .string()
                     .min(1)
                     .describe("Template id to delete."),
+                confirmToken: confirmTokenSchema,
             },
         },
         async (args, extra) =>
-            jsonResult(await deleteTemplate(uidFrom(extra), args.templateId, orgFrom(extra))),
+            jsonResult(await confirmedDeleteTemplate(uidFrom(extra), args, orgFrom(extra))),
     )
 
     server.registerTool(
@@ -1996,15 +2021,18 @@ export function registerWriteTools(server: McpServer): void {
         "delete_setlist",
         {
             description:
-                "Delete a setlist and all of its tracks. Only the setlist's owner or an admin may delete it — band_leader can update/add tracks on others' setlists (see update_setlist, add_track_to_setlist) but cannot delete them. This asymmetry is intentional: delete is destructive and irreversible, so it's narrower than the collaboration-friendly editing surface. Use with care — cascades to every track on the setlist. Pass `lastSeenVersion` (from get_setlist) to reject with `{error: 'stale_version', ...}` when another writer has changed the setlist since you read it.",
+                "Delete a setlist and all of its tracks. It cannot be undone." +
+                twoStepText("deletes nothing") +
+                " The preview names the setlist, its date, every row it would take with it, and whether the band was told about it. The delete is held to the setlist the preview showed: if it changes before the yes, the confirmed call is refused as stale_version; preview again. Only the setlist's owner or an admin may delete it — band_leader can update/add tracks on others' setlists (see update_setlist, add_track_to_setlist) but cannot delete them; delete is narrower than the collaboration-friendly editing surface on purpose. Pass `lastSeenVersion` (from get_setlist) to reject with `{error: 'stale_version', ...}` when another writer has changed the setlist since you read it; pass the same value on both calls. The confirmed call returns `{ok: true, tracksDeleted}`.",
             inputSchema: {
                 id: z.string().min(1).describe("Setlist id"),
                 lastSeenVersion: lastSeenVersionSchema.describe(
                     "Optional setlist-level optimistic-concurrency gate. Pass the `version` from get_setlist; rejects with `{error: 'stale_version', ...}` on mismatch.",
                 ),
+                confirmToken: confirmTokenSchema,
             },
         },
-        async (args, extra) => jsonResult(await deleteSetlist(uidFrom(extra), args, orgFrom(extra))),
+        async (args, extra) => jsonResult(await confirmedDeleteSetlist(uidFrom(extra), args, orgFrom(extra))),
     )
 
     server.registerTool(
@@ -2103,7 +2131,9 @@ export function registerWriteTools(server: McpServer): void {
         "notify_band",
         {
             description:
-                "Tell the band about a setlist — fans out notifications across in-app, FCM push, email and SMS (SMS the first time only, opt-in users only). This does NOT change who can see the setlist: every setlist is already visible to the band the moment it exists. Publishing was retired 2026-09-19 (R-0919-audit-3) and this tool is what is left of it, named for what it does. Use when the user says \"send the setlist to the band\", \"tell everyone about tonight's service\", \"notify the band\". By default, recipients are every active admin / band_leader / musician account (excluding the publisher); pass `audience: 'all'` to include `member` accounts, or pass an explicit `recipients` array to override entirely. A `recipients` entry is one of two kinds: an account holder (`uid` → in-app + push + SMS) or an ad-hoc person with no app account (`name` + `email` → email only); reuse a leader's remembered ad-hoc people via their saved contacts (`list_contacts` / `create_contact`, surfaced as `preview_notify_band.savedContacts`). `note` adds a free-text message above the song list in the email; `subject` overrides the email subject. `dryRun: true` returns the would-notify recipient set + snapshot without writing or sending — preview the blast before pulling the trigger. Notifying a band that was already told refreshes the snapshot and re-fans-out in-app/push/email but skips SMS (cost control). For a transport retry of a REAL send, reuse the same caller-minted `idempotencyKey`; omit or use a new key for a deliberate second send. Admins and band leaders only.",
+                "Tell the band about a setlist: in-app notifications, push, email and SMS (SMS the first time only, opt-in users only). It reaches other people and cannot be taken back." +
+                twoStepText("sends nothing and writes nothing") +
+                " The preview says who would be told (each recipient, and which of them get push, email or SMS) and what (the in-app and push text, the email's subject, note and song list, the SMS text), with the chart-health report. The send is held to the setlist the preview showed: if it changes before the yes, the confirmed call is refused as stale_version and nothing is sent; preview again. This does NOT change who can see the setlist: every setlist is already visible to the band the moment it exists. Publishing was retired 2026-09-19 (R-0919-audit-3) and this tool is what is left of it, named for what it does. Use when the user says \"send the setlist to the band\", \"tell everyone about tonight's service\", \"notify the band\". A send names its recipients: pass `recipients` explicitly (a call without them is refused). To see the default audience first (every active admin / band_leader / musician account, excluding you; `audience: 'all'` adds `member` accounts), call preview_notify_band or this tool with `dryRun: true`. A `recipients` entry is one of two kinds: an account holder (`uid` → in-app + push + SMS) or an ad-hoc person with no app account (`name` + `email` → email only); reuse a leader's remembered ad-hoc people via their saved contacts (`list_contacts` / `create_contact`, surfaced as `preview_notify_band.savedContacts`). `note` adds a free-text message above the song list in the email; `subject` overrides the email subject. `dryRun: true` is unchanged: it reports the would-notify recipient set + snapshot + chart health, writes and sends nothing, never needs a token and never returns one. Notifying a band that was already told refreshes the snapshot and re-fans-out in-app/push/email but skips SMS (cost control). For a transport retry of a CONFIRMED send, repeat the same call with the same `idempotencyKey` and token: it returns the original receipt and sends nothing. Admins and band leaders only.",
             inputSchema: {
                 setlistId: z.string().min(1).describe("Setlist id"),
                 recipients: z
@@ -2161,10 +2191,11 @@ export function registerWriteTools(server: McpServer): void {
                     .describe(
                         "Optional real-publish retry key. Same key + payload returns the original delivery receipt; a new/omitted key remains a distinct fan-out action. Ignored by dryRun.",
                     ),
+                confirmToken: confirmTokenSchema,
             },
         },
         async (args, extra) =>
-            jsonResult(await publishSetlist(uidFrom(extra), args, orgFrom(extra))),
+            jsonResult(await confirmedNotifyBand(uidFrom(extra), args, orgFrom(extra))),
     )
 
     server.registerTool(
@@ -2278,7 +2309,7 @@ export function registerWriteTools(server: McpServer): void {
         "preview_notify_band",
         {
             description:
-                "PREVIEW a band notification before sending it. Wraps notify_band({dryRun: true}) and reformats the response into the four signals needed for a chat-native confirm: chartHealth (`{bondedCount, okCount, missingCount, unreachableCount, unhealthy[]}` — same shape notify_band returns), audience (recipient count + role breakdown across admin/band_leader/musician/member), snapshotDiff against what the band was last told (added / removed / modified track rows), flaggedBonds (count of open bond_flags awaiting review via review_flagged_bonds), and `recommendation`: 'hard_block' if any chart status is 'missing' (the band would 404), 'review_first' if flaggedBonds > 0 (walk them first via review_flagged_bonds), 'send' otherwise. Use this between the propose→commit cycle and the actual notify_band call. Read-only — no writes, no notifications, no rate-limited charge.",
+                "PREVIEW a band notification before sending it. Wraps notify_band({dryRun: true}) and reformats the response into the four signals needed for a chat-native confirm: chartHealth (`{bondedCount, okCount, missingCount, unreachableCount, unhealthy[]}` — same shape notify_band returns), audience (recipient count + role breakdown across admin/band_leader/musician/member), snapshotDiff against what the band was last told (added / removed / modified track rows), flaggedBonds (count of open bond_flags awaiting review via review_flagged_bonds), and `recommendation`: 'hard_block' if any chart status is 'missing' (the band would 404), 'review_first' if flaggedBonds > 0 (walk them first via review_flagged_bonds), 'send' otherwise. Use this between the propose→commit cycle and notify_band. Read-only — no writes, no notifications, no rate-limited charge, and no confirmToken: notify_band's own first call (with the recipients you settle on) returns the preview to show the person and the token that sends.",
             inputSchema: {
                 setlistId: z.string().min(1).describe("Setlist id"),
                 audience: z
@@ -2361,13 +2392,16 @@ export function registerWriteTools(server: McpServer): void {
         "delete_contact",
         {
             description:
-                "Delete a saved contact by id (from list_contacts). Scoped to your org — a contact in another tenant returns contact_not_found.",
+                "Delete a saved contact by id (from list_contacts). It cannot be undone." +
+                twoStepText("deletes nothing") +
+                " The preview shows the contact. Scoped to your org — a contact in another tenant returns contact_not_found. The confirmed call returns `{ok: true, deletedId}`.",
             inputSchema: {
                 id: z.string().min(1).describe("Contact id from list_contacts"),
+                confirmToken: confirmTokenSchema,
             },
         },
         async (args, extra) =>
-            jsonResult(await deleteContact(uidFrom(extra), args, orgFrom(extra))),
+            jsonResult(await confirmedDeleteContact(uidFrom(extra), args, orgFrom(extra))),
     )
 
     server.registerTool(
@@ -4152,7 +4186,9 @@ export function registerChartUploadTools(server: McpServer): void {
         "delete_chart",
         {
             description:
-                "Delete a chart from the library. Only the chart's uploader or an admin may delete. Deleting from 'core', 'supplemental' or 'nava' (curated catalogs) requires admin. Will REFUSE if any setlist track still references the chart — remove the tracks first via remove_track, then retry. Best-effort Storage cleanup. This action is irreversible.",
+                "Delete a chart from the library. This action is irreversible." +
+                twoStepText("deletes nothing") +
+                " The preview names the chart, its collection and uploader. Only the chart's uploader or an admin may delete. Deleting from 'core', 'supplemental' or 'nava' (curated catalogs) requires admin. Will REFUSE, on the preview as on the real call, if any live setlist track still references the chart — find_setlists_referencing_chart lists them; remove the tracks first via remove_track, then retry. Best-effort Storage cleanup.",
             inputSchema: {
                 fileId: z
                     .string()
@@ -4160,10 +4196,11 @@ export function registerChartUploadTools(server: McpServer): void {
                     .describe(
                         "Chart fileId (the upload-{uuid} id returned by upload_chart, or another library_index doc id)",
                     ),
+                confirmToken: confirmTokenSchema,
             },
         },
         async (args, extra) =>
-            jsonResult(await deleteChart(uidFrom(extra), args, orgFrom(extra))),
+            jsonResult(await confirmedDeleteChart(uidFrom(extra), args, orgFrom(extra))),
     )
 
     server.registerTool(

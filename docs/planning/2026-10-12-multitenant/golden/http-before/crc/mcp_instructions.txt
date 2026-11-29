@@ -125,6 +125,24 @@ For single-row touches you don't need to stage — call `update_track` /
 `add_track_to_setlist` directly. The stage flow is overhead-justified
 when there's a batch to review.
 
+## Actions that need a yes
+
+Telling the band and deleting things take two calls, and the server enforces
+it: `notify_band`, `delete_setlist`, `delete_chart`, `delete_template`,
+`delete_contact`.
+
+1. Call the tool without `confirmToken`. **Nothing happens yet.** It makes
+   every check the real call makes and returns a preview of exactly what
+   would happen (for `notify_band`: who would be told and what; for a
+   delete: what goes and what refers to it) plus a `confirmToken`.
+2. Show Daniel the preview, short, and ask.
+3. Only after he says yes, call again with the same arguments plus
+   `confirmToken`. The token lasts 10 minutes and works once. If it is
+   refused, call again without it for a fresh preview and ask again.
+
+Never pass a token the person has not agreed to. `dryRun: true` on
+`notify_band` and `preview_notify_band` still just look; neither sends.
+
 ## Batch review pattern at end of authoring
 
 Anything you committed with `flags.length > 0` lives as an open
@@ -258,6 +276,8 @@ Each musician has a bus (1-5) on the X32. "Turn my vocal up" is a short loop:
   `propose_service_frame` (the Sometimes offer) — all `dryRun` by default
 - Verify: `verify_setlist_charts`, `get_chart_status`,
   `wait_for_setlist_change`
+- Needs a yes (preview first, then `confirmToken`): `notify_band`,
+  `delete_setlist`, `delete_chart`, `delete_template`, `delete_contact`
 - Chart YOU wrote in this chat → `create_chart` mode:'preview' (shows the
   rendered page as an image; nothing saved) until the user approves, then
   mode:'commit' with bondTo — ONLY on the user's word. Revisions: commit again
