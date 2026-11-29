@@ -4,6 +4,8 @@ import { randomBytes, createHash } from "crypto"
 import { logger } from "@/lib/logger"
 import { DEFAULT_ORG_ID } from "@/lib/org/registry"
 import type { OrgId } from "@/lib/org/types"
+import { OAUTH_ACCESS_KIND, LEGACY_OAUTH_TOKEN_CUTOFF_MS, isLegacyOAuthToken } from "@/lib/mcp/oauth-legacy"
+import { deleteGrantsForClient } from "@/lib/mcp/oauth-grants"
 
 /**
  * MCP token storage. Per-user bearer tokens that let Claude (Desktop / web /
@@ -29,6 +31,13 @@ export interface McpTokenSummary {
     label: string
     createdAt: number | null
     lastUsedAt: number | null
+    /**
+     * OAuth connections only (kind "oauth", or the legacy OAuth shape): true
+     * when the connection can no longer be used — its refresh family is past
+     * its last expiry or the 180-day cap, or a legacy token is past its
+     * cutoff. Absent on every other token.
+     */
+    expired?: boolean
 }
 
 /**
@@ -86,9 +95,25 @@ export async function listMcpTokens(uid: string): Promise<McpTokenSummary[]> {
             label: (data.label as string) ?? "",
             createdAt: tsToMillis(data.createdAt),
             lastUsedAt: tsToMillis(data.lastUsedAt),
+            ...oauthExpiry(data),
         })
     }
     return out.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+}
+
+/**
+ * `expired` for OAuth rows, from fields already on the row (no extra reads):
+ * `familyExpiresAt` is the latest refresh token's expiry, already capped at
+ * the family's 180 days. Nothing for any other kind.
+ */
+function oauthExpiry(data: Record<string, unknown>): { expired?: boolean } {
+    const now = Date.now()
+    if (data.kind === OAUTH_ACCESS_KIND) {
+        const until = tsToMillis(data.familyExpiresAt)
+        return { expired: until === null || now >= until }
+    }
+    if (isLegacyOAuthToken(data, null)) return { expired: now >= LEGACY_OAUTH_TOKEN_CUTOFF_MS }
+    return {}
 }
 
 /**
@@ -100,9 +125,16 @@ export async function revokeMcpToken(uid: string, tokenId: string): Promise<bool
     const ref = db.collection(COLLECTION).doc(tokenId)
     const snap = await ref.get()
     if (!snap.exists) return false
-    if (snap.data()?.uid !== uid) return false
+    const data = snap.data() ?? {}
+    if (data.uid !== uid) return false
     await ref.update({ revokedAt: FieldValue.serverTimestamp() })
     logger.info("[mcp] token revoked", { tokenId, uid })
+    // An OAuth connection: also forget the remembered consent for its client,
+    // so reconnecting that client asks again. (Refresh already stops: a
+    // refresh finds this row revoked.)
+    if (data.kind === OAUTH_ACCESS_KIND && typeof data.oauthClientId === "string" && data.oauthClientId) {
+        await deleteGrantsForClient(uid, data.oauthClientId)
+    }
     return true
 }
 

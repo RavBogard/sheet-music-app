@@ -8,6 +8,7 @@ import {
     VIEW_AS_KIND,
     VIEW_AS_PREFIX,
 } from "@/lib/mcp/tokens"
+import { findOAuthPredecessor, isOAuthBearerDoc, oauthBearerRefusal } from "@/lib/mcp/oauth-tokens"
 import { logger } from "@/lib/logger"
 import { noteRateLimitIdentity } from "@/lib/rate-limit-identity"
 import { DEFAULT_ORG_ID } from "@/lib/org/registry"
@@ -135,7 +136,14 @@ async function verifyBearerUncached(req: Request, opts: VerifyBearerOptions): Pr
         .limit(1)
         .get()
 
-    if (snap.empty) {
+    // An OAuth connection's PREVIOUS access token stays valid for 60 s after a
+    // refresh (oauth-tokens.ts, ACCESS_PREDECESSOR_GRACE_MS). Asked only when
+    // the ordinary lookup missed and only for the crl_live_ shape OAuth uses;
+    // it returns nothing but a live kind-"oauth" row, so any other miss still
+    // ends in the 401 below.
+    const predecessor = snap.empty && raw.startsWith("crl_live_") ? await findOAuthPredecessor(db, hashToken(raw)) : null
+
+    if (snap.empty && !predecessor) {
         // Cycle-7-fixes Lane 4 sub-task C (C7I1-011): every 401 path now
         // logs a structured `[mcp-auth]` warn so the next premature-401
         // repro is diagnosable. We log only the SHA-256 hash prefix of the
@@ -147,7 +155,7 @@ async function verifyBearerUncached(req: Request, opts: VerifyBearerOptions): Pr
         return unauthorized()
     }
 
-    const doc = snap.docs[0]
+    const doc = predecessor ?? snap.docs[0]
     const data = doc.data()
     if (data.revokedAt) {
         logger.warn("[mcp-auth] bearer rejected: revokedAt set", {
@@ -202,6 +210,18 @@ async function verifyBearerUncached(req: Request, opts: VerifyBearerOptions): Pr
                 parentRevoked: !!parent?.revokedAt,
                 parentExpired,
             })
+            return unauthorized()
+        }
+    }
+
+    // OAuth access tokens only (kind "oauth", and the kind-less OAuth tokens
+    // minted before expiry existed): expiry, tenant and resource binding, and
+    // the legacy cutoff (oauth-tokens.ts). isOAuthBearerDoc is false for every
+    // other credential kind, which therefore skips this block entirely.
+    if (isOAuthBearerDoc(data, raw)) {
+        const refusal = await oauthBearerRefusal(req, data, raw)
+        if (refusal) {
+            logger.warn("[mcp-auth] bearer rejected: oauth token refused", { tokenId: doc.id, reason: refusal })
             return unauthorized()
         }
     }

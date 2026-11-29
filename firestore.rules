@@ -562,6 +562,8 @@ service cloud.firestore {
     match /mcpOAuthClients/{clientId}    { allow read, write: if false; }
     match /mcpOAuthCodes/{codeHash}      { allow read, write: if false; }
     match /mcpOAuthConsents/{tokenHash}  { allow read, write: if false; }
+    match /mcpOAuthGrants/{grantId}      { allow read, write: if false; }
+    match /mcpOAuthRefreshTokens/{tokenHash} { allow read, write: if false; }
     match /mcpTestUsers/{testUid}        { allow read, write: if false; }
     match /upload_batches/{batchId}      { allow read, write: if false; }
     match /aiEnrichmentCache/{h}         { allow read, write: if false; }

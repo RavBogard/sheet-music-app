@@ -7,6 +7,7 @@ import { auth } from "@/lib/firebase"
 import { syncSessionCookie } from "@/lib/session-cookie"
 import { Loader2, AlertCircle } from "lucide-react"
 import { logger } from "@/lib/logger"
+import { safeNextPath } from "@/app/login/safe-next"
 
 type State = "loading" | "failed"
 
@@ -56,12 +57,8 @@ export default function TestLoginClient() {
                 // request (no /login bounce from middleware).
                 await syncSessionCookie(cred.user)
 
-                const next = params.get("next")
-                const dest =
-                    next && next.startsWith("/") && !next.startsWith("//")
-                        ? next
-                        : "/setlists"
-                router.replace(dest)
+                // Same same-origin rule as /login (safeNextPath).
+                router.replace(safeNextPath(params.get("next"), window.location.origin))
             } catch (err) {
                 logger.error("[test-login] sign-in failed", err)
                 setState("failed")

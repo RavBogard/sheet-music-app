@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Loader2, Smartphone, ChevronDown } from "lucide-react"
 import dynamic from "next/dynamic"
 import { useT } from "@/i18n/client"
+import { safeNextPath } from "./safe-next"
 
 /** Inline Google logo — avoids DNS+TLS to svgrepo.com. Used in the SSR'd
  * button shell AND the live hydrated button, so it must produce identical
@@ -74,11 +75,11 @@ export default function LoginClient() {
 
     useEffect(() => {
         if (!loading && user) {
-            // Honor ?next= (e.g. the MCP OAuth /authorize bounce). Only allow
-            // same-origin paths — never an absolute or protocol-relative URL.
+            // Honor ?next= (e.g. the MCP OAuth /authorize bounce). Only a path
+            // on this site: safeNextPath refuses absolute, protocol-relative
+            // and backslash forms (`/\evil.example`) and control characters.
             const next = new URLSearchParams(window.location.search).get("next")
-            const dest = next && next.startsWith("/") && !next.startsWith("//") ? next : "/setlists"
-            router.replace(dest)
+            router.replace(safeNextPath(next, window.location.origin))
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.uid, loading, router])

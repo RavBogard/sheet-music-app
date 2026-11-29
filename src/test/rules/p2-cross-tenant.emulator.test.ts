@@ -64,6 +64,10 @@ const aMeCases: Case[] = [
     ["get setlists/sB/emailEvents/e1", "aMe", get("setlists/sB/emailEvents/e1")],
     ["get mcpTokens/t1", "aMe", get("mcpTokens/t1")],
     ["get mcpOAuthCodes/c1", "aMe", get("mcpOAuthCodes/c1")],
+    // Server-only even for the person they belong to.
+    ["get own mcpOAuthGrants/g1", "aMe", get("mcpOAuthGrants/g1")],
+    ["get own mcpOAuthRefreshTokens/r1", "aMe", get("mcpOAuthRefreshTokens/r1")],
+    ["write mcpOAuthGrants", "aMe", (db) => db.doc("mcpOAuthGrants/g2").set({ uid: "aMe" })],
     ["get platform/owners", "aMe", get("platform/owners")],
     ["get B's membership (bBL)", "aMe", get(`memberships/${B}__bBL`)],
     ["list memberships where tenantId==B", "aMe", (db) => db.collection("memberships").where("tenantId", "==", B).get()],

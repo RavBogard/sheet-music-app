@@ -11,6 +11,7 @@ import {
 } from "../oauth"
 import { verifyBearer } from "../auth"
 import { createMcpToken } from "../tokens"
+import { issueOAuthTokens, oauthTokenLabel } from "../oauth-tokens"
 
 /**
  * MCP OAuth — full front-door flow against the Firebase emulator.
@@ -39,7 +40,7 @@ describe("MCP OAuth flow (emulator)", () => {
 
     beforeEach(async () => {
         const db = getFirestore(app)
-        for (const col of ["mcpOAuthClients", "mcpOAuthCodes", "mcpTokens"]) {
+        for (const col of ["mcpOAuthClients", "mcpOAuthCodes", "mcpTokens", "mcpOAuthRefreshTokens"]) {
             const snap = await db.collection(col).get()
             await Promise.all(snap.docs.map((d) => d.ref.delete()))
         }
@@ -125,7 +126,7 @@ describe("MCP OAuth flow (emulator)", () => {
         expect(await consumeAuthCode(randomBytes(32).toString("hex"))).toBeNull()
     })
 
-    it("full flow: register → code → token mints a working crl_live_ bearer", async () => {
+    it("full flow: register → code → token mints a working crl_live_ bearer of kind oauth", async () => {
         // 1. Client registers.
         const client = await registerClient({
             redirectUris: ["https://claude.ai/cb"],
@@ -142,17 +143,38 @@ describe("MCP OAuth flow (emulator)", () => {
             scope: null,
         })
 
-        // 3. /token consumes the code, verifies PKCE, mints a crl_live_ token.
+        // 3. /token consumes the code, verifies PKCE, mints an hour-long
+        //    crl_live_ access token (kind "oauth") and a refresh token.
         const grant = await consumeAuthCode(code)
         expect(grant).not.toBeNull()
-        const { rawToken } = await createMcpToken(
-            grant!.uid,
-            `Claude OAuth — ${client.clientName}`,
-        )
-        expect(rawToken).toMatch(/^crl_live_/)
+        const issued = await issueOAuthTokens({
+            uid: grant!.uid,
+            orgId: "crc",
+            clientId: client.clientId,
+            resource: "https://www.centralreform.live/api/mcp",
+            scope: null,
+            label: oauthTokenLabel(client.clientName, "https://claude.ai/cb"),
+        })
+        expect(issued.accessToken).toMatch(/^crl_live_/)
+        expect(issued.refreshToken).toMatch(/^crl_rt_/)
+        expect(issued.expiresIn).toBe(3600)
 
-        // 4. The OAuth access_token IS an ordinary MCP bearer — verifyBearer
-        //    accepts it and resolves the same uid, with zero changes to auth.ts.
+        // 4. The access token is an MCP bearer on this tenant's address.
+        const req = new Request("https://www.centralreform.live/api/mcp", {
+            headers: { authorization: `Bearer ${issued.accessToken}`, "x-org-id": "crc", host: "www.centralreform.live" },
+        })
+        expect(await verifyBearer(req)).toEqual({
+            uid: "rabbi-daniel",
+            tokenId: issued.tokenId,
+            parentTokenId: null,
+            orgId: "crc",
+            kind: "oauth",
+            allowedTools: null,
+        })
+    })
+
+    it("a hand-minted crl_live_ bearer still verifies exactly as before (no tenant header needed)", async () => {
+        const { rawToken } = await createMcpToken("rabbi-daniel", "Claude Desktop")
         const req = new Request("http://localhost/api/mcp", {
             headers: { authorization: `Bearer ${rawToken}` },
         })
@@ -160,10 +182,7 @@ describe("MCP OAuth flow (emulator)", () => {
             uid: "rabbi-daniel",
             tokenId: expect.any(String),
             parentTokenId: null,
-            // v11-02-01: createMcpToken stamps orgId; OAuth tokens default crc.
             orgId: "crc",
-            // setlist_reader work: verifyBearer now also reports the token
-            // doc's `kind` + `allowedTools` (null on unscoped credentials).
             kind: null,
             allowedTools: null,
         })

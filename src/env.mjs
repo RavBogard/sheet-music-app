@@ -96,7 +96,7 @@ export const env = createEnv({
         ALLOWED_ORIGINS: z.string().optional(),
         /** Origin added to the MCP dropzone's CSP `connect-src`. Unset: only storage.googleapis.com is allowed. */
         MCP_PUBLIC_URL: z.string().optional(),
-        /** Extra exact OAuth redirect URIs the MCP authorize endpoint approves without a consent page (comma-separated, https only). Unset: only Claude's hosted callbacks. */
+        /** Extra exact OAuth redirect URIs the MCP consent page labels as Claude's own callback (comma-separated, https only). Labelling only: nothing is approved without a remembered Allow. Unset: only Claude's hosted callbacks. */
         MCP_OAUTH_TRUSTED_REDIRECTS: z.string().optional(),
         /** Local Chrome binary for chart rendering in dev. Unset: the bundled @sparticuz/chromium is used. */
         CHART_RENDER_CHROME_PATH: z.string().optional(),

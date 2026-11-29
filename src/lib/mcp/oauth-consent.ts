@@ -5,12 +5,12 @@ import { randomBytes, createHash, timingSafeEqual } from "crypto"
 /**
  * One-time approval tokens for the MCP OAuth consent page.
  *
- * When /authorize shows a consent page (any redirect_uri not on the trusted
- * list), the page carries one of these. The POST that mints the code must
- * present it. A token is:
+ * When /authorize shows a consent page (no remembered grant for this person,
+ * client and callback), the page carries one of these. The POST that mints
+ * the code must present it. A token is:
  *
  *   - BOUND to the signed-in uid, the address's tenant, and the exact
- *     client_id, redirect_uri, code_challenge, state and scope being approved
+ *     client_id, redirect_uri, code_challenge, state, scope and resource being approved
  *     (stored as one sha256 digest, compared in constant time);
  *   - SHORT-LIVED (10 minutes, like an auth code);
  *   - SINGLE-USE: consumed in a transaction and deleted whatever the outcome,
@@ -33,6 +33,8 @@ export interface ConsentBinding {
     codeChallenge: string
     state: string | null
     scope: string | null
+    /** RFC 8707 resource as the client sent it (null when it sent none). */
+    resource: string | null
 }
 
 function sha256Hex(value: string): string {
@@ -43,7 +45,7 @@ function sha256Hex(value: string): string {
 export function bindingDigest(b: ConsentBinding): string {
     return sha256Hex(
         JSON.stringify([
-            "mcp-oauth-consent-v1",
+            "mcp-oauth-consent-v2",
             b.uid,
             b.orgId,
             b.clientId,
@@ -51,6 +53,7 @@ export function bindingDigest(b: ConsentBinding): string {
             b.codeChallenge,
             b.state ?? null,
             b.scope ?? null,
+            b.resource ?? null,
         ]),
     )
 }

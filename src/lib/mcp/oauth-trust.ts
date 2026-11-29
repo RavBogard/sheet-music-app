@@ -1,16 +1,18 @@
 /**
- * Which OAuth redirect URIs the authorize endpoint may approve WITHOUT asking.
+ * Which OAuth redirect URIs are Claude's own hosted callback.
  *
- * Registration is open (RFC 7591 Dynamic Client Registration), so a client and
- * its redirect_uri prove nothing about who is on the other end. The owner chose
- * no consent screen for the normal Claude connection; that experience is kept
- * only for Claude's own hosted callback. Every other redirect_uri, including
- * every loopback URI, gets a consent page and a POST before a code is minted.
+ * LABELLING ONLY. The list no longer approves anything: /authorize approves
+ * without asking only when this person has pressed Allow before for the exact
+ * tenant, client_id and redirect_uri (oauth-grants.ts). An attacker can start a
+ * connector in their own Claude account and send the link to someone else, so
+ * Claude's callback proves nothing about who started the connection. A
+ * trusted callback only changes the consent page's wording ("this request
+ * comes through Claude"); every other one keeps the "not checked" wording.
  *
  * The match is EXACT on the whole URI string: no prefix, no wildcard, no host
  * match, no normalisation. A look-alike (another host, a trailing slash, an
  * added query, a dot segment, a different case) is simply not on the list and
- * falls to the consent page, which is the safe direction.
+ * gets the "not checked" wording, which is the safe direction.
  *
  * Pure: no Firestore, no request.
  */
