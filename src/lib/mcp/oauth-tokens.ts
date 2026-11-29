@@ -40,8 +40,10 @@ export { OAUTH_ACCESS_KIND, LEGACY_OAUTH_LABEL_PREFIX, LEGACY_OAUTH_TOKEN_CUTOFF
  * spends the presented token and issues a new one.
  *   - Presenting a spent token again within REFRESH_REUSE_GRACE_MS, by the same
  *     client, while the connection is live, rotates again (a lost response or
- *     two refreshes in parallel). Each response's refresh token stays usable;
- *     the first one used afterwards revokes its unused siblings.
+ *     two refreshes in parallel), but only while no token issued from it has
+ *     been used yet. Each response's refresh token stays usable; the first one
+ *     used afterwards revokes its unused siblings, and presenting one of those
+ *     superseded siblings later revokes the family (two holders).
  *   - Presenting a spent token after the grace is treated as theft: every
  *     refresh token of the family and the access row are revoked.
  *
@@ -213,9 +215,11 @@ export type RefreshOutcome =
  * Spend a refresh token and issue the next pair, in one transaction:
  *   - unknown, wrong client, revoked, expired, past the family's 180 days, or
  *     a `resource` other than the bound one → refused, nothing written;
- *   - spent, and presented again within the grace by the same client while the
- *     connection is live → rotated again (see REFRESH_REUSE_GRACE_MS);
- *   - spent, after the grace → REUSE: every refresh token of the family and the
+ *   - spent, presented again within the grace by the same client while the
+ *     connection is live and before any child of it was used → rotated again
+ *     (see REFRESH_REUSE_GRACE_MS);
+ *   - spent otherwise (after the grace, or a child already used), or a
+ *     superseded sibling → REUSE: every refresh token of the family and the
  *     access row are revoked;
  *   - the access row was revoked (the person removed the connection), is gone,
  *     or is not an OAuth row → refused, and this refresh token is revoked;
@@ -251,16 +255,29 @@ export async function rotateRefreshToken(input: {
             const a = access?.exists ? (access.data() ?? {}) : null
             const connectionLive = !!a && !a.revokedAt && a.kind === OAUTH_ACCESS_KIND
 
-            if (d.revokedAt) return { ok: false, reason: "revoked" }
+            // A superseded sibling presented again means two parties each held a
+            // token issued from the same parent (one used its copy first):
+            // theft, same as reuse. Any other revoked token is just refused.
+            const supersededSibling = !!d.revokedAt && d.revokedReason === "superseded_sibling"
+            if (d.revokedAt && !supersededSibling) return { ok: false, reason: "revoked" }
 
             const usedAt = ms(d.usedAt)
+            // Grace only while no child of this token has been used. Once one
+            // has, the chain moved on, and a second branch from this spent
+            // token would be an independent, undetected chain.
+            const children =
+                usedAt !== null && !supersededSibling
+                    ? await tx.get(db.collection(REFRESH).where("parentId", "==", ref.id))
+                    : null
+            const childUsed = children?.docs.some((c) => !!c.data().usedAt) ?? false
             const inGrace =
                 usedAt !== null &&
+                !childUsed &&
                 now - usedAt <= REFRESH_REUSE_GRACE_MS &&
                 connectionLive &&
                 (typeof d.graceReissues === "number" ? d.graceReissues : 0) < REFRESH_REUSE_GRACE_MAX
 
-            if (usedAt !== null && !inGrace) {
+            if (supersededSibling || (usedAt !== null && !inGrace)) {
                 const family = accessTokenId
                     ? await tx.get(db.collection(REFRESH).where("accessTokenId", "==", accessTokenId))
                     : null
@@ -268,7 +285,7 @@ export async function rotateRefreshToken(input: {
                 for (const doc of family?.docs ?? []) {
                     if (!doc.data().revokedAt) tx.update(doc.ref, { revokedAt, revokedReason: "refresh_token_reuse" })
                 }
-                if (!family?.docs.some((x) => x.ref.path === ref.path)) {
+                if (!family?.docs.some((x) => x.ref.path === ref.path) && !d.revokedAt) {
                     tx.update(ref, { revokedAt, revokedReason: "refresh_token_reuse" })
                 }
                 if (accessRef && a && !a.revokedAt) {
@@ -327,7 +344,11 @@ export async function rotateRefreshToken(input: {
             tx.update(accessRef, {
                 tokenHash: hashToken(accessToken),
                 prevTokenHash: typeof a.tokenHash === "string" ? a.tokenHash : null,
-                prevValidUntil: Timestamp.fromMillis(now + ACCESS_PREDECESSOR_GRACE_MS),
+                // Never past the old token's own hour: a refresh must not
+                // revive an access token that had already expired.
+                prevValidUntil: Timestamp.fromMillis(
+                    Math.min(now + ACCESS_PREDECESSOR_GRACE_MS, ms(a.oauthExpiresAt) ?? now),
+                ),
                 oauthExpiresAt: Timestamp.fromMillis(now + ACCESS_TOKEN_TTL_SEC * 1000),
                 familyExpiresAt: nextExpiresAt,
                 refreshedAt: FieldValue.serverTimestamp(),

@@ -135,12 +135,73 @@ describe("MCP OAuth tokens (emulator)", () => {
         // The retry's access token is current; the first one's is its predecessor (60 s).
         expect(await verifies(CRC, retry.accessToken)).toBe(true)
         expect(await verifies(CRC, first.accessToken)).toBe(true)
-        // A client that kept the FIRST response refreshes with it...
+        // A client that kept the FIRST response refreshes with it and stays connected.
         const cont = await rotate(first.refreshToken)
-        expect(cont.ok).toBe(true)
-        // ...and that supersedes the unused sibling.
-        expect(await rotate(retry.refreshToken)).toEqual({ ok: false, reason: "revoked" })
+        if (!cont.ok) throw new Error("continue failed")
         expect((await accessRow(t.tokenId)).revokedAt).toBeFalsy()
+        expect(await verifies(CRC, cont.accessToken)).toBe(true)
+        // A sloppy client that later presents the OTHER response's token (now a
+        // superseded sibling) looks like two holders: the family is revoked.
+        expect(await rotate(retry.refreshToken)).toEqual({ ok: false, reason: "reused" })
+        expect((await accessRow(t.tokenId)).revokedAt).toBeTruthy()
+    })
+
+    it("theft 1: a spent token graced after its child was already used revokes the family; neither chain refreshes", async () => {
+        const base = Date.now()
+        const t = await issue(CRC, base)
+        const r1 = await rotate(t.refreshToken, { now: base + 1_000 })
+        if (!r1.ok) throw new Error("r1")
+        const r2 = await rotate(r1.refreshToken, { now: base + 11_000 })
+        if (!r2.ok) throw new Error("r2")
+        // R0 again, 20 s after its use, but its child R1 has been used.
+        expect(await rotate(t.refreshToken, { now: base + 21_000 })).toEqual({ ok: false, reason: "reused" })
+        expect((await accessRow(t.tokenId)).revokedAt).toBeTruthy()
+        expect((await rotate(r2.refreshToken, { now: base + 31_000 })).ok).toBe(false)
+        expect(await verifies(CRC, r2.accessToken)).toBe(false)
+    })
+
+    it("theft 2: a thief graces R0 and uses its copy first; the victim's superseded token then revokes the family", async () => {
+        const base = Date.now()
+        const t = await issue(CRC, base)
+        const victim = await rotate(t.refreshToken, { now: base + 1_000 })
+        const thief = await rotate(t.refreshToken, { now: base + 5_000 })
+        if (!victim.ok || !thief.ok) throw new Error("setup")
+        const thiefNext = await rotate(thief.refreshToken, { now: base + 10_000 })
+        if (!thiefNext.ok) throw new Error("thief continue")
+        // The victim's next refresh: its token was superseded → family revoked.
+        expect(await rotate(victim.refreshToken, { now: base + 20_000 })).toEqual({ ok: false, reason: "reused" })
+        expect((await accessRow(t.tokenId)).revokedAt).toBeTruthy()
+        expect((await rotate(thiefNext.refreshToken, { now: base + 30_000 })).ok).toBe(false)
+        expect(await verifies(CRC, thiefNext.accessToken)).toBe(false)
+    })
+
+    it("a refresh never revives an access token whose own hour had already ended", async () => {
+        // Issued 70 minutes ago: the access token expired 10 minutes ago.
+        const t = await issue(CRC, Date.now() - 70 * 60 * 1000)
+        expect(await verifies(CRC, t.accessToken)).toBe(false)
+        const r = await rotate(t.refreshToken)
+        if (!r.ok) throw new Error(`rotation failed: ${r.reason}`)
+        expect(await verifies(CRC, t.accessToken)).toBe(false)
+        expect(await verifies(CRC, r.accessToken)).toBe(true)
+    })
+
+    it("in flight: the old token is accepted for at most 60 s and never past its own expiry", async () => {
+        const now = Date.now()
+        // 20 s left on the old token.
+        const t = await issue(CRC, now - 3600 * 1000 + 20_000)
+        const oldExpiry = ((await accessRow(t.tokenId)).oauthExpiresAt as Timestamp).toMillis()
+        const r = await rotate(t.refreshToken, { now })
+        if (!r.ok) throw new Error("rotation failed")
+        const until = ((await accessRow(t.tokenId)).prevValidUntil as Timestamp).toMillis()
+        expect(until).toBe(oldExpiry)
+        expect(until).toBeLessThanOrEqual(now + 60_000)
+        expect(await verifies(CRC, t.accessToken)).toBe(true)
+        // A fresh token: capped at 60 s.
+        const f = await issue(CRC, now)
+        const fr = await rotate(f.refreshToken, { now })
+        if (!fr.ok) throw new Error("rotation failed")
+        expect(((await accessRow(f.tokenId)).prevValidUntil as Timestamp).toMillis()).toBe(now + 60_000)
+        expect(await verifies(CRC, f.accessToken)).toBe(true)
     })
 
     it("grace: a client that kept the LAST response can continue too", async () => {
@@ -178,9 +239,11 @@ describe("MCP OAuth tokens (emulator)", () => {
         let working = 0
         for (const r of oks) if (await verifies(CRC, r.accessToken)) working++
         expect(working).toBeGreaterThanOrEqual(1)
-        // Every returned refresh token can still continue (the first one used supersedes the rest).
+        // The client keeps exactly one response and continues with it: still connected.
         const cont = await rotate(oks[oks.length - 1].refreshToken)
-        expect(cont.ok).toBe(true)
+        if (!cont.ok) throw new Error(`continue failed: ${cont.reason}`)
+        expect((await accessRow(t.tokenId)).revokedAt).toBeFalsy()
+        expect(await verifies(CRC, cont.accessToken)).toBe(true)
     })
 
     it("the family cannot be extended past 180 days from the authorization (injected clock)", async () => {
