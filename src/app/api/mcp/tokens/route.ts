@@ -5,6 +5,7 @@ import { checkRateLimit } from "@/lib/rate-limit"
 import { createMcpToken, listMcpTokens } from "@/lib/mcp/tokens"
 import { resolveMintOrg } from "@/lib/org/membership-server"
 import { coerceOrgId } from "@/lib/org/registry"
+import { isReservedOAuthLabel } from "@/lib/mcp/oauth-legacy"
 
 /**
  * MCP token management — a user's own `crl_live_` tokens for connecting Claude
@@ -23,7 +24,14 @@ export const GET = createApiHandler(async (ctx) => {
 })
 
 const createSchema = z.object({
-    label: z.string().trim().min(1).max(80),
+    // "Claude OAuth…" is reserved: it is how OAuth tokens minted before
+    // expiry are recognised, and those are refused after their cutoff.
+    label: z
+        .string()
+        .trim()
+        .min(1)
+        .max(80)
+        .refine((l) => !isReservedOAuthLabel(l), { message: 'A token label may not start with "Claude OAuth".' }),
 })
 
 export const POST = createApiHandler(

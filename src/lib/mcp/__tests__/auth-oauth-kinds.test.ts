@@ -27,13 +27,15 @@ vi.mock("@/lib/mcp/public-origin", () => ({
 }))
 
 const mockGet = vi.fn()
+const mockPrevGet = vi.fn()
 const mockParentGet = vi.fn()
 const mockUpdate = vi.fn().mockResolvedValue(undefined)
 vi.mock("@/lib/firebase-admin", () => ({
     initAdmin: vi.fn(() => true),
     getFirestore: vi.fn(() => ({
         collection: () => ({
-            where: () => ({ limit: () => ({ get: mockGet }) }),
+            // tokenHash → the ordinary lookup; prevTokenHash → the OAuth predecessor lookup.
+            where: (field: string) => ({ limit: () => ({ get: field === "prevTokenHash" ? mockPrevGet : mockGet }) }),
             doc: () => ({ get: mockParentGet }),
         }),
     })),
@@ -56,6 +58,7 @@ beforeEach(() => {
     origin.value = "https://www.centralreform.live"
     origin.calls = 0
     mockUpdate.mockResolvedValue(undefined)
+    mockPrevGet.mockResolvedValue({ empty: true, docs: [] })
     mockParentGet.mockResolvedValue({ exists: true, data: () => ({ revokedAt: null }) })
 })
 afterEach(() => {
@@ -164,5 +167,68 @@ describe("kind oauth: expiry, tenant and resource", () => {
     it("stays off the platform surface like every tenant token", async () => {
         mockGet.mockResolvedValue(docWith(oauthDoc()))
         expect(((await verifyBearer(crcReq(), { surface: "platform" })) as Response).status).toBe(403)
+    })
+})
+
+describe("an OAuth connection's previous access token (60 s after a refresh)", () => {
+    const now = Date.UTC(2026, 11, 1)
+    const row = (over: Record<string, unknown> = {}) => ({
+        uid: "u1",
+        orgId: "crc",
+        kind: "oauth",
+        resource: "https://www.centralreform.live/api/mcp",
+        oauthExpiresAt: Timestamp.fromMillis(now + 3_600_000),
+        prevTokenHash: "h",
+        prevValidUntil: Timestamp.fromMillis(now + 30_000),
+        ...over,
+    })
+    const miss = { empty: true, docs: [] }
+
+    beforeEach(() => {
+        vi.spyOn(Date, "now").mockReturnValue(now)
+        mockGet.mockResolvedValue(miss)
+    })
+
+    it("verifies while prevValidUntil is in the future", async () => {
+        mockPrevGet.mockResolvedValue(docWith(row()))
+        expect(await verifyBearer(req("crl_live_old", { "x-org-id": "crc" }))).toMatchObject({ uid: "u1", kind: "oauth" })
+    })
+
+    it("is refused once prevValidUntil has passed", async () => {
+        mockPrevGet.mockResolvedValue(docWith(row({ prevValidUntil: Timestamp.fromMillis(now) })))
+        expect(((await verifyBearer(req("crl_live_old", { "x-org-id": "crc" }))) as Response).status).toBe(401)
+    })
+
+    it("still gets every OAuth check (wrong tenant refused), and a revoked row refuses it", async () => {
+        mockPrevGet.mockResolvedValue(docWith(row()))
+        expect(((await verifyBearer(req("crl_live_old", { "x-org-id": "brotherslazaroff" }))) as Response).status).toBe(401)
+        mockPrevGet.mockResolvedValue(docWith(row({ revokedAt: Timestamp.fromMillis(now - 1) })))
+        expect(((await verifyBearer(req("crl_live_old", { "x-org-id": "crc" }))) as Response).status).toBe(401)
+    })
+
+    it("a non-oauth row carrying a prevTokenHash is never accepted through it", async () => {
+        mockPrevGet.mockResolvedValue(docWith(row({ kind: null })))
+        expect(((await verifyBearer(req("crl_live_old", { "x-org-id": "crc" }))) as Response).status).toBe(401)
+    })
+
+    it("only crl_live_ misses look for a predecessor", async () => {
+        for (const raw of ["crl_read_x", "crl_view_x", "crl_plat_x"]) {
+            expect(((await verifyBearer(req(raw))) as Response).status).toBe(401)
+        }
+        expect(mockPrevGet).not.toHaveBeenCalled()
+    })
+})
+
+describe("reserved token labels", () => {
+    it.each(["Claude OAuth — x", "claude oauth", "CLAUDE-OAUTH", "Claude_OAuth x", "  Claude OAuth – y", "Claude—OAuth"])(
+        "%s is reserved",
+        async (l) => {
+            const { isReservedOAuthLabel } = await import("../oauth-legacy")
+            expect(isReservedOAuthLabel(l)).toBe(true)
+        },
+    )
+    it.each(["Claude Desktop", "OAuth app", "My Claude oauth laptop", "Claudette OAuth"])("%s is allowed", async (l) => {
+        const { isReservedOAuthLabel } = await import("../oauth-legacy")
+        expect(isReservedOAuthLabel(l)).toBe(false)
     })
 })

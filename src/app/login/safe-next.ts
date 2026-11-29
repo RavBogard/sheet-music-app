@@ -35,5 +35,17 @@ export function safeNextPath(next: string | null | undefined, origin: string, fa
         return fallback
     }
     if (resolved.origin !== base.origin) return fallback
-    return resolved.pathname + resolved.search + resolved.hash
+    // Dot segments collapse during resolution: `/..//evil.example`,
+    // `/%2e%2e//evil.example` resolve to the pathname `//evil.example`, which
+    // as a returned string is protocol-relative. Refuse that, then check the
+    // final string itself and that it resolves back to this origin.
+    if (resolved.pathname.startsWith("//")) return fallback
+    const out = resolved.pathname + resolved.search + resolved.hash
+    if (!out.startsWith("/") || out.startsWith("//") || out.includes("\\") || hasControlChar(out)) return fallback
+    try {
+        if (new URL(out, base).origin !== base.origin) return fallback
+    } catch {
+        return fallback
+    }
+    return out
 }

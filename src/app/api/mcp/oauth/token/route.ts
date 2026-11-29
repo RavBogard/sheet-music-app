@@ -200,6 +200,13 @@ async function refreshTokenGrant(req: NextRequest, p: Record<string, string>, re
         if (outcome.reason === "resource_mismatch") {
             return oauthError("invalid_target", 400, "resource is not the one this connection is for")
         }
+        if (outcome.reason === "busy") {
+            // Nothing changed; the same refresh token may be sent again.
+            return new Response(JSON.stringify({ error: "temporarily_unavailable", error_description: "try again" }), {
+                status: 503,
+                headers: { ...CORS, "Content-Type": "application/json", "Cache-Control": "no-store", "Retry-After": "1" },
+            })
+        }
         return oauthError("invalid_grant", 400, "refresh token is invalid or expired")
     }
     logger.info("[mcp-oauth] access token refreshed", { clientId, uid: owner.uid, tokenId: outcome.tokenId })

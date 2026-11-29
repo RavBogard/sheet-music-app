@@ -4,6 +4,15 @@ import { randomBytes } from "crypto"
 import { generateRawToken, hashToken } from "@/lib/mcp/tokens"
 import { coerceOrgId } from "@/lib/org/registry"
 import { logger } from "@/lib/logger"
+import {
+    OAUTH_ACCESS_KIND,
+    LEGACY_OAUTH_LABEL_PREFIX,
+    LEGACY_OAUTH_TOKEN_CUTOFF_MS,
+    isLegacyOAuthToken,
+    isReservedOAuthLabel,
+} from "@/lib/mcp/oauth-legacy"
+
+export { OAUTH_ACCESS_KIND, LEGACY_OAUTH_LABEL_PREFIX, LEGACY_OAUTH_TOKEN_CUTOFF_MS, isLegacyOAuthToken, isReservedOAuthLabel }
 
 /**
  * OAuth access and refresh tokens for the MCP server.
@@ -18,45 +27,59 @@ import { logger } from "@/lib/logger"
  *   - `orgId` and `resource` (RFC 8707): the tenant and the MCP resource the
  *     code was approved for. verifyBearer refuses the token on any other
  *     tenant's address.
- * One document is one connection. A refresh replaces its `tokenHash` and
- * `oauthExpiresAt` in place, so the person's list of connections shows one
- * row per connection, the previous access token stops working at once, and
- * revoking that row in the app also ends the refresh family (a refresh finds
- * the row revoked and is refused).
+ * One document is one connection. A refresh replaces its `tokenHash` in place
+ * and moves the previous hash to `prevTokenHash`, which verifyBearer still
+ * accepts until `prevValidUntil` (60 seconds), so tool calls already in flight
+ * with the old token do not fail at every hourly rotation. Revoking the row in
+ * the app ends the connection, refresh included.
  *
  * REFRESH TOKEN. `crl_rt_` + 32 random bytes, stored only as sha256 in
  * `mcpOAuthRefreshTokens` (server-only), bound to the client_id, uid, tenant,
- * resource and the access row (its family). 30 days, sliding: every refresh
- * spends the presented token and issues a new one with a fresh 30 days.
- * Presenting a SPENT refresh token again is treated as theft: the whole family
- * is revoked (every refresh token in it, and the access row).
+ * resource and the access row (its family). 30 days, sliding, and never past
+ * 180 days from the original authorization (`familyStartedAt`). Every refresh
+ * spends the presented token and issues a new one.
+ *   - Presenting a spent token again within REFRESH_REUSE_GRACE_MS, by the same
+ *     client, while the connection is live, rotates again (a lost response or
+ *     two refreshes in parallel). Each response's refresh token stays usable;
+ *     the first one used afterwards revokes its unused siblings.
+ *   - Presenting a spent token after the grace is treated as theft: every
+ *     refresh token of the family and the access row are revoked.
  *
- * LEGACY. OAuth tokens minted before this change are kind-less `crl_live_`
- * rows whose label starts "Claude OAuth — " and that never expire. They keep
- * working until LEGACY_OAUTH_TOKEN_CUTOFF_MS and are refused after it.
+ * LEGACY. See oauth-legacy.ts.
  */
 
 const TOKENS = "mcpTokens"
 const REFRESH = "mcpOAuthRefreshTokens"
 
-export const OAUTH_ACCESS_KIND = "oauth"
 export const ACCESS_TOKEN_TTL_SEC = 60 * 60
 export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000
 export const REFRESH_TOKEN_PREFIX = "crl_rt_"
 
-/** The label every OAuth token minted before this change carries. */
-export const LEGACY_OAUTH_LABEL_PREFIX = "Claude OAuth — "
+/**
+ * A refresh family (one connection) can be extended by refreshes for at most
+ * this long after the person approved it. After that the client must send the
+ * person through /authorize again.
+ */
+export const REFRESH_FAMILY_MAX_MS = 180 * 24 * 60 * 60 * 1000
 
 /**
- * OAuth access tokens minted before access tokens expired have no expiry.
- * They are honoured until this instant (2026-12-31T00:00:00Z, about 30 days
- * after the change shipped) so that no connection breaks on deploy, and are
- * refused from then on; the client then reconnects and receives an expiring
- * token with a refresh token. Only that legacy kind is affected (see
- * isLegacyOAuthToken). Remove this constant and the legacy branch after the
- * cutoff has passed.
+ * A spent refresh token presented again this soon after it was spent, by the
+ * same client, rotates again instead of revoking the connection. Two real
+ * causes: a refresh response lost on the way back (the client retries with the
+ * token it still holds), and a client refreshing from two places at once.
+ * RFC 9700 (OAuth 2.0 Security BCP, section 4.14.2) allows refresh-token
+ * rotation with such a grace interval. After it, reuse revokes the family.
  */
-export const LEGACY_OAUTH_TOKEN_CUTOFF_MS = Date.UTC(2026, 11, 31, 0, 0, 0)
+export const REFRESH_REUSE_GRACE_MS = 60 * 1000
+
+/** How many extra rotations one spent token may produce inside the grace. */
+export const REFRESH_REUSE_GRACE_MAX = 5
+
+/**
+ * After a refresh, the previous access token keeps working this long, so a
+ * tool call that started with it is not refused mid-flight.
+ */
+export const ACCESS_PREDECESSOR_GRACE_MS = 60 * 1000
 
 /** This tenant's MCP resource, exactly as the protected-resource metadata publishes it. */
 export function mcpResourceFor(issuer: string): string {
@@ -92,6 +115,10 @@ function generateRefreshToken(): string {
     return REFRESH_TOKEN_PREFIX + randomBytes(32).toString("hex")
 }
 
+function refreshExpiry(now: number, familyStartMs: number): number {
+    return Math.min(now + REFRESH_TOKEN_TTL_MS, familyStartMs + REFRESH_FAMILY_MAX_MS)
+}
+
 /** Mint a new connection: one access row and the first refresh token of its family. */
 export async function issueOAuthTokens(input: {
     uid: string
@@ -100,16 +127,20 @@ export async function issueOAuthTokens(input: {
     resource: string
     scope: string | null
     label: string
+    now?: number
 }): Promise<IssuedTokens> {
     const db = getFirestore()
     const accessToken = generateRawToken()
     const refreshToken = generateRefreshToken()
-    const now = Date.now()
+    const now = input.now ?? Date.now()
+    const refreshExpiresAt = Timestamp.fromMillis(refreshExpiry(now, now))
     const accessRef = db.collection(TOKENS).doc()
     const refreshRef = db.collection(REFRESH).doc(hashToken(refreshToken))
     const batch = db.batch()
     batch.set(accessRef, {
         tokenHash: hashToken(accessToken),
+        prevTokenHash: null,
+        prevValidUntil: null,
         uid: input.uid,
         label: input.label,
         orgId: input.orgId,
@@ -118,19 +149,24 @@ export async function issueOAuthTokens(input: {
         resource: input.resource,
         scope: input.scope,
         oauthExpiresAt: Timestamp.fromMillis(now + ACCESS_TOKEN_TTL_SEC * 1000),
+        // The latest refresh token's expiry: past it, the connection cannot
+        // continue (listMcpTokens reports it as expired).
+        familyExpiresAt: refreshExpiresAt,
         createdAt: FieldValue.serverTimestamp(),
         lastUsedAt: null,
         revokedAt: null,
     })
     batch.set(refreshRef, {
         accessTokenId: accessRef.id,
+        parentId: null,
         clientId: input.clientId,
         uid: input.uid,
         orgId: input.orgId,
         resource: input.resource,
         scope: input.scope,
+        familyStartedAt: Timestamp.fromMillis(now),
         createdAt: FieldValue.serverTimestamp(),
-        expiresAt: Timestamp.fromMillis(now + REFRESH_TOKEN_TTL_MS),
+        expiresAt: refreshExpiresAt,
         usedAt: null,
         revokedAt: null,
     })
@@ -153,14 +189,21 @@ function validRefreshShape(raw: unknown): raw is string {
     return typeof raw === "string" && raw.startsWith(REFRESH_TOKEN_PREFIX) && raw.length <= 200
 }
 
+function ms(v: unknown): number | null {
+    return v instanceof Timestamp ? v.toMillis() : null
+}
+
 export type RefreshRefusal =
     | "unknown"
     | "client_mismatch"
     | "reused"
     | "revoked"
     | "expired"
+    | "family_expired"
     | "resource_mismatch"
     | "connection_removed"
+    /** Transaction contention: nothing changed; the client may retry. */
+    | "busy"
 
 export type RefreshOutcome =
     | { ok: true; accessToken: string; refreshToken: string; expiresIn: number; scope: string | null; tokenId: string }
@@ -168,98 +211,149 @@ export type RefreshOutcome =
 
 /**
  * Spend a refresh token and issue the next pair, in one transaction:
- *   - unknown, wrong client, expired, or a `resource` other than the bound one
- *     → refused, nothing written;
- *   - already spent → REUSE: every refresh token of the family and the access
- *     row are revoked;
- *   - the access row was revoked (the person removed the connection) or is
- *     gone → refused, and this refresh token is revoked;
- *   - otherwise this token is marked spent, a new one (fresh 30 days) is
- *     written, and the access row gets a new hash and a new hour.
- * Two concurrent refreshes with one token: Firestore serialises them, the
- * second sees the token spent, and the family is revoked.
+ *   - unknown, wrong client, revoked, expired, past the family's 180 days, or
+ *     a `resource` other than the bound one → refused, nothing written;
+ *   - spent, and presented again within the grace by the same client while the
+ *     connection is live → rotated again (see REFRESH_REUSE_GRACE_MS);
+ *   - spent, after the grace → REUSE: every refresh token of the family and the
+ *     access row are revoked;
+ *   - the access row was revoked (the person removed the connection), is gone,
+ *     or is not an OAuth row → refused, and this refresh token is revoked;
+ *   - otherwise this token is marked spent, its unused siblings (extra tokens
+ *     a grace rotation issued from the same parent) are revoked, a new token is
+ *     written, and the access row gets a new hash and a new hour, keeping the
+ *     previous hash valid for ACCESS_PREDECESSOR_GRACE_MS.
+ * `now` is injectable for tests; production passes nothing.
  */
 export async function rotateRefreshToken(input: {
     refreshToken: string
     clientId: string
     resource: string | null
+    now?: number
 }): Promise<RefreshOutcome> {
     if (!validRefreshShape(input.refreshToken)) return { ok: false, reason: "unknown" }
     const db = getFirestore()
     const ref = db.collection(REFRESH).doc(hashToken(input.refreshToken))
 
-    const outcome = await db.runTransaction(async (tx): Promise<RefreshOutcome> => {
-        const snap = await tx.get(ref)
-        if (!snap.exists) return { ok: false, reason: "unknown" }
-        const d = snap.data() ?? {}
-        if (d.clientId !== input.clientId) return { ok: false, reason: "client_mismatch" }
+    let outcome: RefreshOutcome
+    try {
+        outcome = await db.runTransaction(async (tx): Promise<RefreshOutcome> => {
+            const now = input.now ?? Date.now()
+            // All reads first: a transaction may not read after it writes.
+            const snap = await tx.get(ref)
+            if (!snap.exists) return { ok: false, reason: "unknown" }
+            const d = snap.data() ?? {}
+            if (d.clientId !== input.clientId) return { ok: false, reason: "client_mismatch" }
 
-        const accessTokenId = typeof d.accessTokenId === "string" ? d.accessTokenId : ""
-        const accessRef = accessTokenId ? db.collection(TOKENS).doc(accessTokenId) : null
-
-        if (d.usedAt) {
-            // Reads first (a transaction may not read after writing).
-            const family = accessTokenId
-                ? await tx.get(db.collection(REFRESH).where("accessTokenId", "==", accessTokenId))
-                : null
+            const accessTokenId = typeof d.accessTokenId === "string" ? d.accessTokenId : ""
+            const accessRef = accessTokenId ? db.collection(TOKENS).doc(accessTokenId) : null
             const access = accessRef ? await tx.get(accessRef) : null
-            const revokedAt = FieldValue.serverTimestamp()
-            for (const doc of family?.docs ?? []) {
-                if (!doc.data().revokedAt) tx.update(doc.ref, { revokedAt, revokedReason: "refresh_token_reuse" })
-            }
-            if (!family?.docs.some((x) => x.ref.path === ref.path) && !d.revokedAt) {
-                tx.update(ref, { revokedAt, revokedReason: "refresh_token_reuse" })
-            }
-            if (accessRef && access?.exists && !access.data()?.revokedAt) {
-                tx.update(accessRef, { revokedAt, revokedReason: "refresh_token_reuse" })
-            }
-            return { ok: false, reason: "reused" }
-        }
-        if (d.revokedAt) return { ok: false, reason: "revoked" }
-        const expiresAt = d.expiresAt instanceof Timestamp ? d.expiresAt.toMillis() : 0
-        if (Date.now() >= expiresAt) return { ok: false, reason: "expired" }
-        if (input.resource !== null && input.resource !== d.resource) return { ok: false, reason: "resource_mismatch" }
+            const a = access?.exists ? (access.data() ?? {}) : null
+            const connectionLive = !!a && !a.revokedAt && a.kind === OAUTH_ACCESS_KIND
 
-        const access = accessRef ? await tx.get(accessRef) : null
-        if (!accessRef || !access?.exists || access.data()?.revokedAt || access.data()?.kind !== OAUTH_ACCESS_KIND) {
-            tx.update(ref, { revokedAt: FieldValue.serverTimestamp(), revokedReason: "connection_removed" })
-            return { ok: false, reason: "connection_removed" }
-        }
+            if (d.revokedAt) return { ok: false, reason: "revoked" }
 
-        const accessToken = generateRawToken()
-        const refreshToken = generateRefreshToken()
-        const now = Date.now()
-        const nextRef = db.collection(REFRESH).doc(hashToken(refreshToken))
-        tx.update(ref, { usedAt: FieldValue.serverTimestamp(), replacedBy: nextRef.id })
-        tx.set(nextRef, {
-            accessTokenId,
-            clientId: d.clientId,
-            uid: d.uid,
-            orgId: d.orgId,
-            resource: d.resource ?? null,
-            scope: d.scope ?? null,
-            createdAt: FieldValue.serverTimestamp(),
-            expiresAt: Timestamp.fromMillis(now + REFRESH_TOKEN_TTL_MS),
-            usedAt: null,
-            revokedAt: null,
+            const usedAt = ms(d.usedAt)
+            const inGrace =
+                usedAt !== null &&
+                now - usedAt <= REFRESH_REUSE_GRACE_MS &&
+                connectionLive &&
+                (typeof d.graceReissues === "number" ? d.graceReissues : 0) < REFRESH_REUSE_GRACE_MAX
+
+            if (usedAt !== null && !inGrace) {
+                const family = accessTokenId
+                    ? await tx.get(db.collection(REFRESH).where("accessTokenId", "==", accessTokenId))
+                    : null
+                const revokedAt = Timestamp.fromMillis(now)
+                for (const doc of family?.docs ?? []) {
+                    if (!doc.data().revokedAt) tx.update(doc.ref, { revokedAt, revokedReason: "refresh_token_reuse" })
+                }
+                if (!family?.docs.some((x) => x.ref.path === ref.path)) {
+                    tx.update(ref, { revokedAt, revokedReason: "refresh_token_reuse" })
+                }
+                if (accessRef && a && !a.revokedAt) {
+                    tx.update(accessRef, { revokedAt, revokedReason: "refresh_token_reuse" })
+                }
+                return { ok: false, reason: "reused" }
+            }
+
+            const expiresAt = ms(d.expiresAt) ?? 0
+            if (now >= expiresAt) return { ok: false, reason: "expired" }
+            const familyStart = ms(d.familyStartedAt)
+            if (familyStart === null || now >= familyStart + REFRESH_FAMILY_MAX_MS) return { ok: false, reason: "family_expired" }
+            if (input.resource !== null && input.resource !== d.resource) return { ok: false, reason: "resource_mismatch" }
+
+            if (!accessRef || !a || !connectionLive) {
+                tx.update(ref, { revokedAt: Timestamp.fromMillis(now), revokedReason: "connection_removed" })
+                return { ok: false, reason: "connection_removed" }
+            }
+
+            // Unused siblings: tokens a grace rotation issued from the same parent.
+            const parentId = typeof d.parentId === "string" && d.parentId ? d.parentId : null
+            const siblings =
+                usedAt === null && parentId ? await tx.get(db.collection(REFRESH).where("parentId", "==", parentId)) : null
+
+            const accessToken = generateRawToken()
+            const refreshToken = generateRefreshToken()
+            const nextRef = db.collection(REFRESH).doc(hashToken(refreshToken))
+            const nextExpiresAt = Timestamp.fromMillis(refreshExpiry(now, familyStart))
+
+            if (usedAt === null) {
+                tx.update(ref, { usedAt: Timestamp.fromMillis(now), replacedBy: nextRef.id })
+                for (const s of siblings?.docs ?? []) {
+                    const sd = s.data()
+                    if (s.ref.path !== ref.path && !sd.usedAt && !sd.revokedAt) {
+                        tx.update(s.ref, { revokedAt: Timestamp.fromMillis(now), revokedReason: "superseded_sibling" })
+                    }
+                }
+            } else {
+                // Grace: usedAt stays where it was, so the window does not slide.
+                tx.update(ref, { graceReissues: FieldValue.increment(1) })
+            }
+            tx.set(nextRef, {
+                accessTokenId,
+                parentId: ref.id,
+                clientId: d.clientId,
+                uid: d.uid,
+                orgId: d.orgId,
+                resource: d.resource ?? null,
+                scope: d.scope ?? null,
+                familyStartedAt: Timestamp.fromMillis(familyStart),
+                createdAt: FieldValue.serverTimestamp(),
+                expiresAt: nextExpiresAt,
+                usedAt: null,
+                revokedAt: null,
+            })
+            tx.update(accessRef, {
+                tokenHash: hashToken(accessToken),
+                prevTokenHash: typeof a.tokenHash === "string" ? a.tokenHash : null,
+                prevValidUntil: Timestamp.fromMillis(now + ACCESS_PREDECESSOR_GRACE_MS),
+                oauthExpiresAt: Timestamp.fromMillis(now + ACCESS_TOKEN_TTL_SEC * 1000),
+                familyExpiresAt: nextExpiresAt,
+                refreshedAt: FieldValue.serverTimestamp(),
+            })
+            return {
+                ok: true,
+                accessToken,
+                refreshToken,
+                expiresIn: ACCESS_TOKEN_TTL_SEC,
+                scope: typeof d.scope === "string" ? d.scope : null,
+                tokenId: accessTokenId,
+            }
         })
-        tx.update(accessRef, {
-            tokenHash: hashToken(accessToken),
-            oauthExpiresAt: Timestamp.fromMillis(now + ACCESS_TOKEN_TTL_SEC * 1000),
-            refreshedAt: FieldValue.serverTimestamp(),
-        })
-        return {
-            ok: true,
-            accessToken,
-            refreshToken,
-            expiresIn: ACCESS_TOKEN_TTL_SEC,
-            scope: typeof d.scope === "string" ? d.scope : null,
-            tokenId: accessTokenId,
+    } catch (e) {
+        // Firestore gives up on a transaction that keeps colliding (ABORTED,
+        // gRPC code 10). Nothing was written; the client can retry.
+        const code = (e as { code?: unknown })?.code
+        if (code === 10 || code === "aborted" || /contention|aborted/i.test(String((e as Error)?.message ?? ""))) {
+            logger.warn("[mcp-oauth] refresh busy: transaction contention", { clientId: input.clientId })
+            return { ok: false, reason: "busy" }
         }
-    })
+        throw e
+    }
 
     if (!outcome.ok && outcome.reason === "reused") {
-        logger.warn("[mcp-oauth] refresh token reused: family revoked", { clientId: input.clientId })
+        logger.warn("[mcp-oauth] refresh token reused after the grace: family revoked", { clientId: input.clientId })
     }
     return outcome
 }
@@ -269,18 +363,24 @@ export async function rotateRefreshToken(input: {
 type TokenDoc = Record<string, unknown>
 
 /**
- * An OAuth access token minted before this change: a kind-less `crl_live_` row
- * carrying the label the old token endpoint always wrote, no parent and no TTL.
+ * The OAuth row whose PREVIOUS access token this is, while that token is
+ * still inside ACCESS_PREDECESSOR_GRACE_MS. verifyBearer asks this only after
+ * the ordinary `tokenHash` lookup found nothing; it returns null for anything
+ * that is not a live kind-"oauth" predecessor, so every other kind's miss
+ * still ends in the same 401.
  */
-export function isLegacyOAuthToken(data: TokenDoc, raw: string): boolean {
-    return (
-        (data.kind === undefined || data.kind === null || data.kind === "") &&
-        raw.startsWith("crl_live_") &&
-        typeof data.label === "string" &&
-        data.label.startsWith(LEGACY_OAUTH_LABEL_PREFIX) &&
-        !data.parentTokenId &&
-        data.ttlExpiresAt === undefined
-    )
+export async function findOAuthPredecessor(
+    db: FirebaseFirestore.Firestore,
+    tokenHash: string,
+): Promise<FirebaseFirestore.QueryDocumentSnapshot | null> {
+    const snap = await db.collection(TOKENS).where("prevTokenHash", "==", tokenHash).limit(1).get()
+    if (snap.empty) return null
+    const doc = snap.docs[0]
+    const d = doc.data()
+    if (d.kind !== OAUTH_ACCESS_KIND) return null
+    const until = ms(d.prevValidUntil)
+    if (until === null || Date.now() >= until) return null
+    return doc
 }
 
 /** Only these two kinds get the OAuth checks; verifyBearer skips them for everything else. */

@@ -230,6 +230,15 @@ describe("GET /authorize: silent approval only for a remembered grant", () => {
         expect(oauth.created).toHaveLength(0)
     })
 
+    it("a grant older than 30 days no longer approves: the consent page shows again", async () => {
+        await recordGrant({ uid: "alice", orgId: "crc", clientId: "claude", redirectUri: TRUSTED }, Date.now() - 30 * 24 * 3600 * 1000 - 1000)
+        const res = await GET(getReq(claudeParams()))
+        expect(res.status).toBe(200)
+        expect(oauth.created).toHaveLength(0)
+        await recordGrant({ uid: "alice", orgId: "crc", clientId: "claude", redirectUri: TRUSTED }, Date.now() - 29 * 24 * 3600 * 1000)
+        expect((await GET(getReq(claudeParams()))).status).toBe(302)
+    })
+
     it("a grant belongs to one uid, one tenant and one callback", async () => {
         await grantOf("bob", "claude", TRUSTED)
         expect((await GET(getReq(claudeParams()))).status).toBe(200)

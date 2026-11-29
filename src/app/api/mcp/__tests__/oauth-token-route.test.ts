@@ -211,12 +211,21 @@ describe("refresh_token grant", () => {
         ["client_mismatch", "invalid_grant"],
         ["connection_removed", "invalid_grant"],
         ["unknown", "invalid_grant"],
+        ["family_expired", "invalid_grant"],
         ["resource_mismatch", "invalid_target"],
     ])("rotation refused (%s) → %s", async (reason, error) => {
         state.rotate = { ok: false, reason }
         const res = await POST(tokenReq(refreshBody()))
         expect(res.status).toBe(400)
         expect((await res.json()).error).toBe(error)
+    })
+
+    it("transaction contention (busy) → 503 temporarily_unavailable, retryable", async () => {
+        state.rotate = { ok: false, reason: "busy" }
+        const res = await POST(tokenReq(refreshBody()))
+        expect(res.status).toBe(503)
+        expect(res.headers.get("retry-after")).toBe("1")
+        expect((await res.json()).error).toBe("temporarily_unavailable")
     })
 })
 

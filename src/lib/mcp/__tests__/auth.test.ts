@@ -153,10 +153,14 @@ describe("verifyBearer", () => {
         const req = makeReq("crl_live_bad")
         const a = (await verifyBearer(req)) as Response
         await a.text()
+        // A crl_live_ miss reads twice: the tokenHash lookup, then the OAuth
+        // predecessor lookup (oauth-tokens.ts). The replay reads nothing more.
+        const readsForFirst = mockGet.mock.calls.length
+        expect(readsForFirst).toBe(2)
         const b = (await verifyBearer(req)) as Response
         expect(b.status).toBe(401)
         expect(await b.text()).toBe("Unauthorized")
-        expect(mockGet).toHaveBeenCalledTimes(1)
+        expect(mockGet).toHaveBeenCalledTimes(readsForFirst)
         const { notedRateLimitIdentity } = await import("@/lib/rate-limit-identity")
         expect(notedRateLimitIdentity(req)).toBeNull()
     })
