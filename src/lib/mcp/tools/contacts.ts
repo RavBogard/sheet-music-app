@@ -2,6 +2,7 @@ import { FieldValue } from "firebase-admin/firestore"
 import { initAdmin, getFirestore } from "@/lib/firebase-admin"
 import { assertEditor } from "@/lib/mcp/server-tracks-write"
 import { richError, type RichErrorEnvelope } from "@/lib/mcp/error-envelopes"
+import { previewDigest } from "@/lib/mcp/confirm-token"
 import { rowOrg } from "@/lib/mcp/org-context"
 import { DEFAULT_ORG_ID } from "@/lib/org/registry"
 import type { OrgId } from "@/lib/org/types"
@@ -227,6 +228,12 @@ export async function createContact(
 export interface DeleteContactPreview {
     contact: ContactView
     effect: string
+    /** Pinned into the confirmation token; the confirmed delete refuses if the contact differs. */
+    digest: string
+}
+
+function contactDigest(id: string, data: Record<string, unknown>): string {
+    return previewDigest({ ...toView(id, data), orgId: data.orgId ?? null })
 }
 
 /**
@@ -237,7 +244,7 @@ export async function deleteContact(
     callerUid: string,
     args: DeleteContactArgs,
     org: OrgId = DEFAULT_ORG_ID,
-    opts: { preview?: boolean } = {},
+    opts: { preview?: boolean; expectDigest?: string } = {},
 ): Promise<DeleteContactResult | DeleteContactPreview | RichErrorEnvelope> {
     initAdmin()
     const db = getFirestore()
@@ -265,11 +272,21 @@ export async function deleteContact(
             "Verify the id via list_contacts.",
         )
     }
+    const data = snap.data() as Record<string, unknown>
     if (opts.preview) {
         return {
-            contact: toView(id, snap.data() as Record<string, unknown>),
+            contact: toView(id, data),
             effect: "Deletes this saved contact from your address book. Nothing is sent to them. It cannot be undone.",
+            digest: contactDigest(id, data),
         }
+    }
+    if (opts.expectDigest !== undefined && contactDigest(id, data) !== opts.expectDigest) {
+        return richError(
+            "changed_since_preview",
+            `Contact '${id}' has changed since the preview. Nothing was deleted.`,
+            { contactId: id },
+            "Call delete_contact again without confirmToken for a fresh preview, show it to the person, and confirm again.",
+        )
     }
     await ref.delete()
     return { ok: true, deletedId: id }

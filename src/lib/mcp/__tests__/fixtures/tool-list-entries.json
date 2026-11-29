@@ -925,10 +925,10 @@
    "annotations/openWorldHint": false,
    "annotations/idempotentHint": true
   },
-  "2f96cdd03b272efd7d2e752390bd331d4f803b190b9283b1cb882f93942b8521": {
+  "562ec9d23137ba65fa61d3bf186337920a494c2c9c9ae2e2611dc3da8444a308": {
    "name": "delete_template",
    "title": "Delete a template",
-   "description": "sha256:d76edeb0d061960c",
+   "description": "sha256:d0a01617d9c5ad26",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/templateId/type": "string",
@@ -1351,10 +1351,10 @@
    "annotations/openWorldHint": false,
    "annotations/idempotentHint": true
   },
-  "cf09b9c6cd3f5c94ebf6bb132151126145074696821dea16ff7c19b51b38aba7": {
+  "fc7c7e96912a611eda1e56e08564aac67254c4c37898589bc56d4cc1e0c7c897": {
    "name": "delete_setlist",
    "title": "Delete a setlist",
-   "description": "sha256:20a4ec883d822354",
+   "description": "sha256:f5ce566c47ef2a1d",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/id/type": "string",
@@ -1619,10 +1619,10 @@
    "annotations/destructiveHint": false,
    "annotations/openWorldHint": false
   },
-  "723a53b412ad928e4e5e3dd255f9b7065b60473febe6c3a5150a3e9a0711b838": {
+  "83ad1fca8b0861dd751edea922302f68e9c95657d417d9427b1bf1fe4bbbec94": {
    "name": "notify_band",
    "title": "Notify the band",
-   "description": "sha256:0fe37d2c1fcb6470",
+   "description": "sha256:d6eda766e763350d",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/setlistId/type": "string",
@@ -1893,10 +1893,10 @@
    "annotations/openWorldHint": false,
    "annotations/idempotentHint": true
   },
-  "ea774d1274b8c3a1bb9b61e8a463df08127bf2a9fe6c246ccd876b95e88add87": {
+  "00ecbd4fdd62ef98a1a2ee6641546f79f116c997c8d3dea03760b56725644a66": {
    "name": "delete_contact",
    "title": "Delete a contact",
-   "description": "sha256:eebb3ba6dff92847",
+   "description": "sha256:0809079b7002d545",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/id/type": "string",
@@ -2646,10 +2646,10 @@
    "annotations/openWorldHint": false,
    "annotations/idempotentHint": true
   },
-  "3a97d742adb9483ce01e04971506a4aa1a8a6c27befe668047cb6ed19c17f0fd": {
+  "61c6f4a0b60f6accf21d7fdb61dc634b85f9ff001103c5681f08e43252e49b75": {
    "name": "delete_chart",
    "title": "Delete a chart",
-   "description": "sha256:f2a61e177d537cd3",
+   "description": "sha256:f84e21adf54f65f7",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/fileId/type": "string",
@@ -3884,10 +3884,10 @@
    "annotations/destructiveHint": false,
    "annotations/openWorldHint": false
   },
-  "723e915373a4a585a48601ef8c531b65fe386df59717011feae38330d316cff1": {
+  "b88d91b0708e756d4e2a2a23a998b98f26a0e8b894b9e04bbd52339ae22ac89c": {
    "name": "delete_setlist",
    "title": "Delete a set",
-   "description": "sha256:20a4ec883d822354",
+   "description": "sha256:f5ce566c47ef2a1d",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/id/type": "string",
@@ -5554,7 +5554,7 @@
    },
    {
     "name": "delete_template",
-    "sha": "2f96cdd03b272efd7d2e752390bd331d4f803b190b9283b1cb882f93942b8521"
+    "sha": "562ec9d23137ba65fa61d3bf186337920a494c2c9c9ae2e2611dc3da8444a308"
    },
    {
     "name": "reconcile_service",
@@ -5594,7 +5594,7 @@
    },
    {
     "name": "delete_setlist",
-    "sha": "cf09b9c6cd3f5c94ebf6bb132151126145074696821dea16ff7c19b51b38aba7"
+    "sha": "fc7c7e96912a611eda1e56e08564aac67254c4c37898589bc56d4cc1e0c7c897"
    },
    {
     "name": "recompute_setlist_track_count",
@@ -5614,7 +5614,7 @@
    },
    {
     "name": "notify_band",
-    "sha": "723a53b412ad928e4e5e3dd255f9b7065b60473febe6c3a5150a3e9a0711b838"
+    "sha": "83ad1fca8b0861dd751edea922302f68e9c95657d417d9427b1bf1fe4bbbec94"
    },
    {
     "name": "get_chart_status",
@@ -5650,7 +5650,7 @@
    },
    {
     "name": "delete_contact",
-    "sha": "ea774d1274b8c3a1bb9b61e8a463df08127bf2a9fe6c246ccd876b95e88add87"
+    "sha": "00ecbd4fdd62ef98a1a2ee6641546f79f116c997c8d3dea03760b56725644a66"
    },
    {
     "name": "verify_setlist_charts",
@@ -5770,7 +5770,7 @@
    },
    {
     "name": "delete_chart",
-    "sha": "3a97d742adb9483ce01e04971506a4aa1a8a6c27befe668047cb6ed19c17f0fd"
+    "sha": "61c6f4a0b60f6accf21d7fdb61dc634b85f9ff001103c5681f08e43252e49b75"
    },
    {
     "name": "download_chart",
@@ -6036,7 +6036,7 @@
    },
    {
     "name": "delete_template",
-    "sha": "2f96cdd03b272efd7d2e752390bd331d4f803b190b9283b1cb882f93942b8521"
+    "sha": "562ec9d23137ba65fa61d3bf186337920a494c2c9c9ae2e2611dc3da8444a308"
    },
    {
     "name": "reconcile_service",
@@ -6076,7 +6076,7 @@
    },
    {
     "name": "delete_setlist",
-    "sha": "723e915373a4a585a48601ef8c531b65fe386df59717011feae38330d316cff1"
+    "sha": "b88d91b0708e756d4e2a2a23a998b98f26a0e8b894b9e04bbd52339ae22ac89c"
    },
    {
     "name": "recompute_setlist_track_count",
@@ -6096,7 +6096,7 @@
    },
    {
     "name": "notify_band",
-    "sha": "723a53b412ad928e4e5e3dd255f9b7065b60473febe6c3a5150a3e9a0711b838"
+    "sha": "83ad1fca8b0861dd751edea922302f68e9c95657d417d9427b1bf1fe4bbbec94"
    },
    {
     "name": "get_chart_status",
@@ -6132,7 +6132,7 @@
    },
    {
     "name": "delete_contact",
-    "sha": "ea774d1274b8c3a1bb9b61e8a463df08127bf2a9fe6c246ccd876b95e88add87"
+    "sha": "00ecbd4fdd62ef98a1a2ee6641546f79f116c997c8d3dea03760b56725644a66"
    },
    {
     "name": "verify_setlist_charts",
@@ -6188,7 +6188,7 @@
    },
    {
     "name": "delete_chart",
-    "sha": "3a97d742adb9483ce01e04971506a4aa1a8a6c27befe668047cb6ed19c17f0fd"
+    "sha": "61c6f4a0b60f6accf21d7fdb61dc634b85f9ff001103c5681f08e43252e49b75"
    },
    {
     "name": "download_chart",

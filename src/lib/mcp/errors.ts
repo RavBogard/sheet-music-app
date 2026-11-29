@@ -89,11 +89,15 @@ export const ERROR_CODE_MAP: Record<string, number> = {
     // the row IS the fix.
     fuzzy_execution_refused: 400,
     payload_too_large: 413,
-    // The server-enforced yes (confirm-token.ts). A token that is malformed,
+    // The two-call confirmation (confirm-token.ts). A token that is malformed,
     // tampered with, or issued for another call is the caller's to fix by
     // asking for a fresh preview; never a retryable server fault.
     confirm_token_invalid: 400,
     confirm_token_mismatch: 400,
+    // The confirmed call no longer matches its preview (the people a
+    // notification reaches, or the thing a delete removes, changed): preview again.
+    recipients_changed: 409,
+    changed_since_preview: 409,
 
     // 401 — caller is unauthenticated
     unauthenticated: 401,

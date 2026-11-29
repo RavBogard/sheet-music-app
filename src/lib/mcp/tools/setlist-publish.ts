@@ -75,6 +75,13 @@ interface RecipientPayload {
     instrument?: string
 }
 
+/** A named recipient the send will NOT tell, and why. */
+export interface DroppedRecipient {
+    uid: string
+    name: string | null
+    reason: "is_you" | "not_a_member" | "test_account"
+}
+
 interface ResolvedRecipient {
     uid?: string
     name: string
@@ -288,6 +295,8 @@ async function resolveOverrideRecipients(
     // entries (no uid) pass through — operator-explicit, same posture as the
     // isTestUid email passthrough.
     orgScope: OrgId,
+    // The confirmation preview reports every named entry that will not be told, and why.
+    dropped: DroppedRecipient[] = [],
 ): Promise<ResolvedRecipient[]> {
     const resolved: ResolvedRecipient[] = []
     const uidLookups = overrides.filter((r) => r.uid).map((r) => r.uid!)
@@ -311,12 +320,18 @@ async function resolveOverrideRecipients(
         }),
     )
     for (const r of overrides) {
-        if (r.uid === callerUid) continue
+        if (r.uid === callerUid) {
+            dropped.push({ uid: r.uid, name: r.name ?? null, reason: "is_you" })
+            continue
+        }
         const data = r.uid ? userDataByUid.get(r.uid) : undefined
         // v11.2-02 (BUG-9): drop a uid-bearing entry that is not a member of
         // the setlist's tenant. Email-only entries (no uid) bypass —
         // operator-explicit.
-        if (r.uid && !memberUids.has(r.uid)) continue
+        if (r.uid && !memberUids.has(r.uid)) {
+            dropped.push({ uid: r.uid, name: r.name ?? null, reason: "not_a_member" })
+            continue
+        }
         const email =
             r.email ?? (typeof data?.email === "string" ? (data.email as string) : null)
         const name =
@@ -366,8 +381,6 @@ export interface NotifyBandOutgoing {
     } | null
     /** null: no SMS goes out (the band was told before, or nobody opted in). */
     sms: { recipientCount: number; text: string } | null
-    /** Set when idempotencyKey names a completed send: the second call returns that receipt and sends nothing. */
-    replaysReceiptId?: string
 }
 
 export interface PublishSetlistOptions {
@@ -378,6 +391,50 @@ export interface PublishSetlistOptions {
      * written or sent and say what would go out. Never combined with dryRun.
      */
     previewOnly?: boolean
+    /**
+     * The confirmed send: the delivery digest the person was shown. If the
+     * recipients resolve differently now (someone joined or left, an email,
+     * phone or SMS opt-in changed), refuse with recipients_changed before
+     * anything is written or sent.
+     */
+    expectDeliveryDigest?: string
+}
+
+/** A preview whose idempotencyKey names a send already completed: the receipt, nothing new. */
+export interface NotifyBandAlreadySent {
+    alreadySent: true
+    receiptId: string
+    receipt: PublishSetlistResult
+}
+
+const DROP_REASON_TEXT: Record<DroppedRecipient["reason"], string> = {
+    is_you: "you are the sender, and a sender is never notified of their own send",
+    not_a_member: "this account is not a member of this organization",
+    test_account: "this is a test account, which a real send never reaches",
+}
+
+/**
+ * The digest of exactly who would be told what, by which channel: per
+ * recipient (in order) the uid, the name the email greets, the email target,
+ * and the SMS target when SMS goes; plus the tenant and whether the band was
+ * told before (which decides SMS). The preview seals it into the token; the
+ * confirmed send recomputes it and refuses on any difference.
+ */
+function deliveryDigest(
+    org: OrgId,
+    wasNotifiedBefore: boolean,
+    recipients: ResolvedRecipient[],
+): string {
+    return writeInputHash({
+        org,
+        wasNotifiedBefore,
+        recipients: recipients.map((r) => ({
+            uid: r.uid ?? null,
+            name: r.name,
+            email: r.email ?? null,
+            sms: !wasNotifiedBefore && r.smsOptIn && r.phone ? r.phone : null,
+        })),
+    })
 }
 
 /** The setlist's date as the email and SMS print it. */
@@ -468,6 +525,16 @@ export async function replayNotifyBandReceipt(
     return { ...prior.result, receiptId, replayed: true }
 }
 
+/** The refusal when the delivery set no longer matches what the preview showed. Nothing is sent. */
+export function recipientsChangedError(setlistId: string) {
+    return richError(
+        "recipients_changed",
+        "Who would be told, or how, has changed since the preview (someone joined or left, or an email, phone or SMS choice changed). Nothing was sent.",
+        { setlistId },
+        "Call notify_band again without confirmToken for a fresh preview, show it to the person, and confirm again.",
+    )
+}
+
 export async function publishSetlist(
     callerUid: string,
     args: PublishSetlistArgs,
@@ -479,7 +546,8 @@ export async function publishSetlist(
     opts: PublishSetlistOptions = {},
 ): Promise<
     | PublishSetlistResult
-    | (PublishSetlistResult & { outgoing: NotifyBandOutgoing })
+    | (PublishSetlistResult & { outgoing: NotifyBandOutgoing; dropped: Array<DroppedRecipient & { why: string }>; deliveryDigest: string })
+    | NotifyBandAlreadySent
     | RichErrorEnvelope
     | StaleVersionEnvelope
 > {
@@ -537,13 +605,8 @@ export async function publishSetlist(
             if (prior.state === "complete" && prior.result) {
                 // The real call would hand this receipt back and send nothing,
                 // so that is what the preview says, before any later check.
-                if (previewOnly)
-                    return {
-                        ...prior.result,
-                        receiptId,
-                        replayed: true,
-                        outgoing: { inApp: null, push: null, email: null, sms: null, replaysReceiptId: receiptId },
-                    }
+                if (previewOnly && receiptId)
+                    return { alreadySent: true, receiptId, receipt: { ...prior.result, receiptId, replayed: true } }
                 return { ...prior.result, receiptId, replayed: true }
             }
             return richError(
@@ -561,7 +624,8 @@ export async function publishSetlist(
     // leader) but kept for parity with the HTTP route's auth contract.
     const role = await readTenantRole(db, callerUid, org)
     const bypass = role === "admin" || role === "band_leader"
-    const limited = await checkUserRateLimit(callerUid, "api", { bypass })
+    // A confirmation preview does not cost a rate-limit unit; the send does.
+    const limited = previewOnly ? null : await checkUserRateLimit(callerUid, "api", { bypass })
     if (limited)
         return richError(
             "rate_limited",
@@ -778,6 +842,7 @@ export async function publishSetlist(
     // refusal so the operator notices the typo instead of silently
     // sending to nobody.
     let recipients: ResolvedRecipient[]
+    const dropped: DroppedRecipient[] = []
     if (args.recipients === undefined) {
         // v11.4-01 (D8 item 1 / tenancy invariant 3 = the v11.2 BUG-9 blast
         // class): a REAL publish must NEVER fan out to an implicitly-derived
@@ -833,6 +898,7 @@ export async function publishSetlist(
             callerUid,
             args.recipients,
             setlistOrg,
+            dropped,
         )
         // Cycle-7 Lane 1 — defense-in-depth on the override path: drop any
         // resolved recipient whose uid matches `isTestUid`. The Gate-1 +
@@ -842,6 +908,9 @@ export async function publishSetlist(
         // override can never fan a real notification to a test bearer.
         // Email-only entries (no uid) pass through unfiltered — operator
         // is explicit and accepts responsibility for non-band recipients.
+        for (const r of recipients) {
+            if (r.uid && isTestUid(r.uid)) dropped.push({ uid: r.uid, name: r.name, reason: "test_account" })
+        }
         recipients = recipients.filter((r) => !isTestUid(r.uid))
         // Post-resolve validity guard: an entry is dispatchable if it has
         // either a Firestore-resolved user doc (uid-bearing entry that hit
@@ -920,6 +989,8 @@ export async function publishSetlist(
         return {
             ...plain,
             dryRun: true,
+            dropped: dropped.map((d) => ({ ...d, why: DROP_REASON_TEXT[d.reason] })),
+            deliveryDigest: deliveryDigest(setlistOrg, wasNotifiedBefore, recipients),
             outgoing: {
                 inApp: uidCount > 0 ? message : null,
                 push: uidCount > 0 ? message : null,
@@ -939,6 +1010,13 @@ export async function publishSetlist(
                         : null,
             },
         }
+    }
+
+    if (
+        opts.expectDeliveryDigest !== undefined &&
+        deliveryDigest(setlistOrg, wasNotifiedBefore, recipients) !== opts.expectDeliveryDigest
+    ) {
+        return recipientsChangedError(args.setlistId)
     }
 
     if (args.dryRun) {

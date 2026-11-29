@@ -115,6 +115,28 @@ describe("confirm token: sealing and binding", () => {
         expect(o2.ok && o2.pin).toEqual({})
     })
 
+    it("carries a pinned preview digest; a malformed digest never opens", () => {
+        const digest = "a".repeat(64)
+        const t = mintConfirmToken(binding(), NOW, { version: 2, digest })
+        const o = openConfirmToken(t.confirmToken, binding(), NOW)
+        expect(o.ok && o.pin).toEqual({ version: 2, digest })
+    })
+
+    it.each([
+        ["preview", "production"],
+        ["production", "preview"],
+        [undefined, "production"],
+    ])("a token minted on a %s deployment does not open on %s, even with the same secret", (from, to) => {
+        if (from) process.env.VERCEL_ENV = from
+        else delete process.env.VERCEL_ENV
+        const { confirmToken } = mintConfirmToken(binding(), NOW)
+        process.env.VERCEL_ENV = to
+        expect(openConfirmToken(confirmToken, binding(), NOW + 1000)).toEqual({ ok: false, reason: "invalid" })
+        if (from) process.env.VERCEL_ENV = from
+        else delete process.env.VERCEL_ENV
+        expect(openConfirmToken(confirmToken, binding(), NOW + 1000).ok).toBe(true)
+    })
+
     it("two tokens for the same call are different and each carries its own id", () => {
         const x = mintConfirmToken(binding(), NOW)
         const y = mintConfirmToken(binding(), NOW)

@@ -258,8 +258,9 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
     {
         why:
             "The agent guide gained its 'Actions that need a yes' section (and, in CRC's guide, one cheat-sheet line) " +
-            "when notify_band and the four deletes became confirmed two-step calls. The guides are pinned byte for " +
-            "byte in tenant-mcp.test.ts; here the instructions must be exactly the v1 text once that section and that " +
+            "when notify_band and the four deletes became confirmed two-step calls. CRC's guide is pinned byte for " +
+            "byte by src/__tests__/mt-p4-mcp-instructions.golden.test.ts, Brothers Lazaroff's by the tenant-mcp " +
+            "snapshot; here the instructions must be exactly the v1 text once that section and that " +
             "line are taken out.",
         match: (d, id, field) =>
             /:(reader-bearer:)?initialize$/.test(id) &&

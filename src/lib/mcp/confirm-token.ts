@@ -4,8 +4,11 @@ import { writeInputHash } from "@/lib/mcp/write-receipts"
 import { logger } from "@/lib/logger"
 
 /**
- * The server-enforced yes for MCP actions that reach other people or cannot be
- * undone (the owner's ruling, 2026-11). A confirmed tool runs in two calls:
+ * Two calls with a sealed, single-use preview token for MCP actions that reach
+ * other people or cannot be undone (the owner's ruling, 2026-11). The server
+ * enforces the two calls; it cannot verify that a person said yes in between
+ * (the tool descriptions and agent guides tell the agent to wait for it).
+ * A confirmed tool runs in two calls:
  *
  *   1. without `confirmToken`: every check the real call makes, nothing
  *      written or sent, and a preview of exactly what would happen plus a
@@ -47,7 +50,7 @@ export const CONFIRM_TOKEN_MAX_LENGTH = 1024
 const TOKEN_PREFIX = "c1."
 const AAD = Buffer.from("crl-mcp-confirm-token/v1", "utf8")
 const HKDF_SALT = Buffer.from("crl-mcp-confirm", "utf8")
-const HKDF_INFO = Buffer.from("mcp confirm token sealing key v1", "utf8")
+const HKDF_INFO_PREFIX = "mcp confirm token sealing key v1; deployment="
 
 export interface ConfirmBinding {
     uid: string
@@ -59,12 +62,16 @@ export interface ConfirmBinding {
 
 /**
  * What the preview saw, sealed into the token and handed back to the real
- * call: the setlist `version` for notify_band and delete_setlist, so a
- * setlist edited after the person said yes is refused (stale_version) rather
- * than sent or deleted in a state they never saw.
+ * call, so the confirmed call acts only on the state the person was shown:
+ *  - `version`: the setlist version (notify_band, delete_setlist); a setlist
+ *    edited since is refused as stale_version;
+ *  - `digest`: a sha256 of what the preview showed (notify_band: the resolved
+ *    delivery set; the other deletes: the fields the preview displays); a
+ *    difference is refused (recipients_changed / changed_since_preview).
  */
 export interface ConfirmPin {
     version?: number
+    digest?: string
 }
 
 interface SealedPayload {
@@ -78,6 +85,8 @@ interface SealedPayload {
     x: number
     /** the pinned setlist version, when the preview had one */
     v?: number
+    /** the pinned preview digest, when the preview had one */
+    d?: string
 }
 
 /** The signing secret is missing where a stable key is required. Nothing may run. */
@@ -92,7 +101,11 @@ let processLocalKey: Buffer | null = null
 
 /**
  * The sealing key. Derived from SESSION_ROLE_SECRET, which env.mjs already
- * requires on Vercel Production, so no new variable has to be set.
+ * requires on Vercel Production, so no new variable has to be set. The
+ * deployment environment (VERCEL_ENV: production, preview, development; off
+ * Vercel "local") is part of the derivation, so a token minted on a preview
+ * deployment that shares the secret and the database never opens in
+ * production, and the other way round.
  *
  * Without the secret: on Vercel (production or preview, where calls land on
  * different instances) this throws and the confirmed tools refuse; it never
@@ -103,7 +116,8 @@ let processLocalKey: Buffer | null = null
 export function confirmKey(): Buffer {
     const secret = process.env.SESSION_ROLE_SECRET
     if (secret) {
-        return Buffer.from(crypto.hkdfSync("sha256", Buffer.from(secret, "utf8"), HKDF_SALT, HKDF_INFO, 32))
+        const info = Buffer.from(HKDF_INFO_PREFIX + (process.env.VERCEL_ENV || "local"), "utf8")
+        return Buffer.from(crypto.hkdfSync("sha256", Buffer.from(secret, "utf8"), HKDF_SALT, info, 32))
     }
     if (process.env.VERCEL_ENV) throw new ConfirmKeyUnavailableError()
     if (!processLocalKey) processLocalKey = crypto.randomBytes(32)
@@ -153,6 +167,7 @@ export function mintConfirmToken(
         h: binding.argsHash,
         x: exp,
         ...(typeof pin.version === "number" ? { v: pin.version } : {}),
+        ...(typeof pin.digest === "string" ? { d: pin.digest } : {}),
     }
     const iv = crypto.randomBytes(12)
     const cipher = crypto.createCipheriv("aes-256-gcm", key, iv)
@@ -199,7 +214,8 @@ export function openConfirmToken(
         typeof payload.j !== "string" ||
         !/^[0-9a-f]{32}$/.test(payload.j) ||
         typeof payload.x !== "number" ||
-        (payload.v !== undefined && !Number.isInteger(payload.v))
+        (payload.v !== undefined && !Number.isInteger(payload.v)) ||
+        (payload.d !== undefined && (typeof payload.d !== "string" || !/^[0-9a-f]{64}$/.test(payload.d)))
     ) {
         return { ok: false, reason: "invalid" }
     }
@@ -216,7 +232,10 @@ export function openConfirmToken(
         ok: true,
         id: payload.j,
         expiresAtMs: payload.x,
-        pin: typeof payload.v === "number" ? { version: payload.v } : {},
+        pin: {
+            ...(typeof payload.v === "number" ? { version: payload.v } : {}),
+            ...(typeof payload.d === "string" ? { digest: payload.d } : {}),
+        },
     }
 }
 
@@ -274,4 +293,13 @@ export async function sweepSpentConfirmTokens(db: FirebaseFirestore.Firestore, l
         })
         return 0
     }
+}
+
+/**
+ * The digest a delete preview pins: a sha256 of the fields it showed. The
+ * confirmed delete recomputes it from what it reads and refuses on any
+ * difference (changedSincePreviewError).
+ */
+export function previewDigest(fields: Record<string, unknown>): string {
+    return writeInputHash(fields)
 }

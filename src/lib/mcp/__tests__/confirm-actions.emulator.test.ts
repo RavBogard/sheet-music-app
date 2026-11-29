@@ -9,12 +9,13 @@ const sent = vi.hoisted(() => ({
     sms: vi.fn().mockResolvedValue(undefined),
     usage: vi.fn().mockResolvedValue({ recorded: 0, skipped: 0 }),
     storageDelete: vi.fn().mockResolvedValue({ deleted: true }),
+    rateLimit: vi.fn().mockResolvedValue(null),
 }))
 vi.mock("@/lib/email", () => ({ emailAllMembers: (...a: unknown[]) => sent.email(...a) }))
 vi.mock("@/lib/push-send", () => ({ sendPushToUsers: (...a: unknown[]) => sent.push(...a) }))
 vi.mock("@/lib/sms", () => ({ sendSMS: (...a: unknown[]) => sent.sms(...a) }))
 vi.mock("@/lib/song-usage", () => ({ recordSongUsage: (...a: unknown[]) => sent.usage(...a) }))
-vi.mock("@/lib/rate-limit", () => ({ checkUserRateLimit: vi.fn().mockResolvedValue(null) }))
+vi.mock("@/lib/rate-limit", () => ({ checkUserRateLimit: (...a: unknown[]) => sent.rateLimit(...a) }))
 vi.mock("@/lib/file-fetcher", () => ({
     getChartHealth: vi.fn().mockResolvedValue({ status: "ok", source: "firebase-storage" }),
     fetchFileById: vi.fn(),
@@ -31,6 +32,10 @@ import {
     confirmedDeleteContact,
 } from "../tools/confirm-actions"
 import { CONFIRM_SPENT_COLLECTION, CONFIRM_TOKEN_TTL_MS } from "../confirm-token"
+import { publishSetlist } from "../tools/setlist-publish"
+import { deleteChart } from "../tools/library-upload"
+import { deleteTemplate } from "../tools/templates"
+import { deleteContact } from "../tools/contacts"
 import { mirrorLegacyRoles } from "@/test-stubs/mirror-legacy-roles"
 
 /**
@@ -45,6 +50,7 @@ import { mirrorLegacyRoles } from "@/test-stubs/mirror-legacy-roles"
 const ADMIN = "conf-admin"
 const OTHER_ADMIN = "conf-admin-2"
 const MUSICIAN = "conf-musician"
+const NEWBIE = "conf-newbie"
 const TENANTS = ["crc", "brotherslazaroff"] as const
 type Tenant = (typeof TENANTS)[number]
 const OTHER: Record<Tenant, Tenant> = { crc: "brotherslazaroff", brotherslazaroff: "crc" }
@@ -109,7 +115,7 @@ describe("confirmed MCP actions (emulator)", () => {
             const snap = await db().collection(col).get()
             await Promise.all(snap.docs.map((d) => d.ref.delete()))
         }
-        for (const uid of [ADMIN, OTHER_ADMIN, MUSICIAN]) {
+        for (const uid of [ADMIN, OTHER_ADMIN, MUSICIAN, NEWBIE]) {
             const n = await db().collection("users").doc(uid).collection("notifications").get()
             await Promise.all(n.docs.map((d) => d.ref.delete()))
         }
@@ -123,6 +129,11 @@ describe("confirmed MCP actions (emulator)", () => {
         })
         // Everyone is a member of both tenants, so only the token decides.
         await mirrorLegacyRoles(db(), { allRoles: true })
+        // ...except NEWBIE, an account that is not (yet) a member anywhere.
+        await db().collection("users").doc(NEWBIE).set({ role: "musician", email: "newbie@example.test", displayName: "Newbie" })
+        for (const t of TENANTS) {
+            await db().collection("memberships").doc(`${t}__${NEWBIE}`).set({ uid: NEWBIE, tenantId: t, role: "denied" })
+        }
     })
 
     async function seedSetlist(org: Tenant, id = `s-${org}`): Promise<string> {
@@ -187,7 +198,7 @@ describe("confirmed MCP actions (emulator)", () => {
 
             const again = await confirmedNotifyBand(ADMIN, { ...args, confirmToken: token }, org)
             expect(code(again)).toBe("confirm_token_used")
-            expect((again as Any).hint).toMatch(/without confirmToken/i)
+            expect((again as Any).hint).toMatch(/lastNotifiedAt/)
             expect(sent.email).toHaveBeenCalledTimes(1)
             expect(await notificationsFor(MUSICIAN)).toBe(1)
         })
@@ -455,6 +466,162 @@ describe("confirmed MCP actions (emulator)", () => {
         it("delete_template: an absent template needs no confirmation (idempotent no-op, no token)", async () => {
             const r = await confirmedDeleteTemplate(ADMIN, { templateId: "never-was" }, org)
             expect(r).toEqual({ ok: true, templateId: "never-was", deleted: false })
+        })
+
+        // ── the confirmed send must match the delivery set the preview showed ──
+
+        it("notify_band: a named uid that will not be told is listed in the preview, with the reason", async () => {
+            const id = await seedSetlist(org)
+            const r = (await confirmedNotifyBand(ADMIN, { setlistId: id, recipients: [...recipients, { uid: NEWBIE }] }, org)) as Any
+            tokenOf(r)
+            const p = r.preview as Any
+            expect(p.recipientCount).toBe(2)
+            expect(p.dropped).toEqual([expect.objectContaining({ uid: NEWBIE, reason: "not_a_member", why: expect.stringMatching(/not a member/) })])
+            expect(p.deliveryDigest).toBeUndefined()
+            nothingSent()
+        })
+
+        it.each([
+            ["someone named becomes a member", async () => {
+                await db().collection("memberships").doc(`${org}__${NEWBIE}`).set({ uid: NEWBIE, tenantId: org, role: "musician" })
+            }],
+            ["a recipient's email changes", async () => {
+                await db().collection("users").doc(MUSICIAN).update({ email: "player-new@example.test" })
+            }],
+            ["a recipient turns SMS off", async () => {
+                await db().collection("users").doc(MUSICIAN).update({ "musicianProfile.notificationPreferences.sms": false })
+            }],
+        ])("notify_band: refused with recipients_changed when %s after the preview; nothing sent, token unspent", async (_label, change) => {
+            const id = await seedSetlist(org)
+            const args = { setlistId: id, recipients: [...recipients, { uid: NEWBIE }] }
+            const token = tokenOf(await confirmedNotifyBand(ADMIN, args, org))
+            await change()
+            const r = await confirmedNotifyBand(ADMIN, { ...args, confirmToken: token }, org)
+            expect(code(r)).toBe("recipients_changed")
+            nothingSent()
+            expect(await notificationsFor(MUSICIAN)).toBe(0)
+            expect(await notificationsFor(NEWBIE)).toBe(0)
+            expect(await spentCount()).toBe(0)
+            expect((await db().collection("setlists").doc(id).get()).data()!.lastNotifiedAt).toBeUndefined()
+        })
+
+        it("notify_band: a used token says the action already ran, and points at checking before sending again", async () => {
+            const id = await seedSetlist(org)
+            const args = { setlistId: id, recipients }
+            const token = tokenOf(await confirmedNotifyBand(ADMIN, args, org))
+            await confirmedNotifyBand(ADMIN, { ...args, confirmToken: token }, org)
+            const r = (await confirmedNotifyBand(ADMIN, { ...args, confirmToken: token }, org)) as Any
+            expect(code(r)).toBe("confirm_token_used")
+            const msg = (r.error as Any).message as string
+            expect(msg).toMatch(/already confirmed/)
+            expect(msg).toMatch(/This call did nothing/)
+            expect(msg).not.toMatch(/Nothing was done/)
+            expect(String(r.hint)).toMatch(/lastNotifiedAt/)
+            expect(String(r.hint)).toMatch(/idempotencyKey/)
+            expect(sent.email).toHaveBeenCalledTimes(1)
+        })
+
+        it("notify_band: a late retry with an expired token and a completed idempotencyKey gets the receipt, not 'expired'", async () => {
+            const id = await seedSetlist(org)
+            const args = { setlistId: id, recipients, idempotencyKey: "late-retry" }
+            const token = tokenOf(await confirmedNotifyBand(ADMIN, args, org))
+            const first = (await confirmedNotifyBand(ADMIN, { ...args, confirmToken: token }, org)) as Any
+            const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + CONFIRM_TOKEN_TTL_MS + 1000)
+            const late = (await confirmedNotifyBand(ADMIN, { ...args, confirmToken: token }, org)) as Any
+            clock.mockRestore()
+            expect(code(late)).toBeUndefined()
+            expect(late.replayed).toBe(true)
+            expect(late.receiptId).toBe(first.receiptId)
+            expect(sent.email).toHaveBeenCalledTimes(1)
+        })
+
+        it("notify_band: a preview whose idempotencyKey already sent says 'already sent' with the receipt and offers no token", async () => {
+            const id = await seedSetlist(org)
+            const args = { setlistId: id, recipients, idempotencyKey: "sent-once" }
+            const token = tokenOf(await confirmedNotifyBand(ADMIN, args, org))
+            const first = (await confirmedNotifyBand(ADMIN, { ...args, confirmToken: token }, org)) as Any
+            const again = (await confirmedNotifyBand(ADMIN, args, org)) as Any
+            expect(again.ok).toBe(true)
+            expect(again.alreadySent).toBe(true)
+            expect(again.confirmationRequired).toBe(false)
+            expect(again.confirmToken).toBeUndefined()
+            expect(again.preview).toBeUndefined()
+            expect(again.receiptId).toBe(first.receiptId)
+            expect(String(again.message)).toMatch(/already told/)
+            expect(sent.email).toHaveBeenCalledTimes(1)
+        })
+
+        // ── the confirmed delete must match what the preview showed ──
+
+        it("delete_template: renamed and grown after the preview → changed_since_preview, nothing deleted", async () => {
+            const templateId = `tpl-grow-${org}`
+            await db().collection("setlistTemplates").doc(templateId).set({ name: "Small", orgId: org, ownerId: ADMIN, tracks: [{ title: "One", type: "song" }] })
+            const token = tokenOf(await confirmedDeleteTemplate(ADMIN, { templateId }, org))
+            await db().collection("setlistTemplates").doc(templateId).update({
+                name: "Big",
+                tracks: [1, 2, 3, 4, 5].map((n) => ({ title: `Row ${n}`, type: "song" })),
+            })
+            const r = await confirmedDeleteTemplate(ADMIN, { templateId, confirmToken: token }, org)
+            expect(code(r)).toBe("changed_since_preview")
+            expect((await db().collection("setlistTemplates").doc(templateId).get()).exists).toBe(true)
+            expect(await spentCount()).toBe(0)
+        })
+
+        it("delete_contact: changed after the preview → changed_since_preview, nothing deleted", async () => {
+            const id = `contact-chg-${org}`
+            await db().collection("contacts").doc(id).set({ name: "Sub", email: "sub@example.test", orgId: org })
+            const token = tokenOf(await confirmedDeleteContact(ADMIN, { id }, org))
+            await db().collection("contacts").doc(id).update({ name: "Someone Else", email: "else@example.test" })
+            expect(code(await confirmedDeleteContact(ADMIN, { id, confirmToken: token }, org))).toBe("changed_since_preview")
+            expect((await db().collection("contacts").doc(id).get()).exists).toBe(true)
+            expect(await spentCount()).toBe(0)
+        })
+
+        it("delete_chart: changed after the preview → changed_since_preview, nothing deleted", async () => {
+            const fileId = `upload-chg-${org}`
+            await db().collection("library_index").doc(fileId).set({ title: "First Title", orgId: org, collection: "uploads", uploadedBy: ADMIN, status: "active" })
+            const token = tokenOf(await confirmedDeleteChart(ADMIN, { fileId }, org))
+            await db().collection("library_index").doc(fileId).update({ title: "Another Chart" })
+            expect(code(await confirmedDeleteChart(ADMIN, { fileId, confirmToken: token }, org))).toBe("changed_since_preview")
+            expect((await db().collection("library_index").doc(fileId).get()).exists).toBe(true)
+            expect(sent.storageDelete).not.toHaveBeenCalled()
+            expect(await spentCount()).toBe(0)
+        })
+
+        it("delete_chart: the preview costs no rate-limit unit; the confirmed delete costs one", async () => {
+            const fileId = `upload-rl-${org}`
+            await db().collection("library_index").doc(fileId).set({ title: "RL", orgId: org, collection: "uploads", uploadedBy: ADMIN, status: "active" })
+            sent.rateLimit.mockClear()
+            const token = tokenOf(await confirmedDeleteChart(ADMIN, { fileId }, org))
+            expect(sent.rateLimit).not.toHaveBeenCalled()
+            expect(code(await confirmedDeleteChart(ADMIN, { fileId, confirmToken: token }, org))).toBeUndefined()
+            expect(sent.rateLimit).toHaveBeenCalledTimes(1)
+            expect(sent.rateLimit.mock.calls[0][1]).toBe("upload")
+        })
+
+        it("a used delete token says the action already ran", async () => {
+            const id = await seedSetlist(org)
+            const token = tokenOf(await confirmedDeleteSetlist(ADMIN, { id }, org))
+            await confirmedDeleteSetlist(ADMIN, { id, confirmToken: token }, org)
+            const r = (await confirmedDeleteSetlist(ADMIN, { id, confirmToken: token }, org)) as Any
+            expect(code(r)).toBe("confirm_token_used")
+            expect(((r.error as Any).message as string)).toMatch(/already confirmed/)
+        })
+
+        it("the second guard, inside the action: a stale pinned digest refuses even after the pre-spend check", async () => {
+            const id = await seedSetlist(org)
+            const stale = "0".repeat(64)
+            expect(code(await publishSetlist(ADMIN, { setlistId: id, recipients }, org, { expectDeliveryDigest: stale }))).toBe("recipients_changed")
+            nothingSent()
+            await db().collection("setlistTemplates").doc(`g-${org}`).set({ name: "T", orgId: org, ownerId: ADMIN, tracks: [] })
+            expect(code(await deleteTemplate(ADMIN, `g-${org}`, org, { expectDigest: stale }))).toBe("changed_since_preview")
+            await db().collection("contacts").doc(`g-${org}`).set({ name: "C", email: "c@example.test", orgId: org })
+            expect(code(await deleteContact(ADMIN, { id: `g-${org}` }, org, { expectDigest: stale }))).toBe("changed_since_preview")
+            await db().collection("library_index").doc(`g-${org}`).set({ title: "G", orgId: org, collection: "uploads", uploadedBy: ADMIN })
+            expect(code(await deleteChart(ADMIN, { fileId: `g-${org}` }, org, { expectDigest: stale }))).toBe("changed_since_preview")
+            expect((await db().collection("setlistTemplates").doc(`g-${org}`).get()).exists).toBe(true)
+            expect((await db().collection("contacts").doc(`g-${org}`).get()).exists).toBe(true)
+            expect((await db().collection("library_index").doc(`g-${org}`).get()).exists).toBe(true)
         })
 
         // ── the key fails closed ────────────────────────────────────────────

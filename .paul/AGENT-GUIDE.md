@@ -136,10 +136,14 @@ it: `notify_band`, `delete_setlist`, `delete_chart`, `delete_template`,
    delete: what goes and what refers to it) plus a `confirmToken`.
 2. Show Daniel the preview, short, and ask.
 3. Only after he says yes, call again with the same arguments plus
-   `confirmToken`. The token lasts 10 minutes and works once. If it is
-   refused, call again without it for a fresh preview and ask again.
+   `confirmToken`. The token lasts 10 minutes and works once. If the call is
+   refused, follow the refusal: usually a fresh preview and ask again, but
+   `confirm_token_used` means the action already ran or is running, so check
+   first (for `notify_band`, whether the band was told) and never send twice.
 
-Never pass a token the person has not agreed to. `dryRun: true` on
+The server enforces the two calls; it cannot tell whether anyone agreed.
+Never pass a token the person has not agreed to. Give `notify_band` an
+`idempotencyKey` so a retry returns the first receipt instead of sending again. `dryRun: true` on
 `notify_band` and `preview_notify_band` still just look; neither sends.
 
 ## Batch review pattern at end of authoring

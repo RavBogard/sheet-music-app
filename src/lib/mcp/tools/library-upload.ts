@@ -42,6 +42,7 @@ import {
 import { applySongMetadata } from "./song-metadata"
 import { rowOrg, stampOrg } from "@/lib/mcp/org-context"
 import { chartTitle, tenantDisplayName, writeAccess } from "@/lib/library/visibility-server"
+import { previewDigest } from "@/lib/mcp/confirm-token"
 import { upcomingForeignUses } from "@/lib/library/shared-usage"
 import { notOwnerError } from "@/lib/mcp/not-owner"
 import { DEFAULT_ORG_ID } from "@/lib/org/registry"
@@ -831,6 +832,21 @@ export interface DeleteChartPreview {
     /** Rows whose setlist is gone; they do not hold the chart and are left as they are. */
     danglingTracksIgnored: number
     effect: string
+    /** Pinned into the confirmation token; the confirmed delete refuses if the chart differs. */
+    digest: string
+}
+
+/** The fields the delete_chart preview shows, plus status and tenant. */
+function chartDigest(fileId: string, row: Record<string, unknown>): string {
+    return previewDigest({
+        fileId,
+        orgId: row.orgId ?? null,
+        title: chartTitle(row, fileId),
+        collection: row.collection ?? null,
+        uploadedBy: row.uploadedBy ?? null,
+        mimeType: row.mimeType ?? null,
+        status: row.status ?? null,
+    })
 }
 
 export interface DeleteChartOptions {
@@ -840,6 +856,8 @@ export interface DeleteChartOptions {
      * the rate limit), then stop before anything is deleted.
      */
     preview?: boolean
+    /** The confirmed delete: the digest the preview pinned; any difference refuses. */
+    expectDigest?: string
 }
 
 export async function deleteChart(
@@ -861,9 +879,12 @@ export async function deleteChart(
     const roles = await loadUploader(db, uid, org)
     if (!isUploadAllowed(roles)) return uploadForbidden(roles)
 
-    const limited = await checkUserRateLimit(uid, "upload", {
-        bypass: isTrustedLeader(roles),
-    })
+    // A confirmation preview does not cost a rate-limit unit; the delete does.
+    const limited = opts.preview
+        ? null
+        : await checkUserRateLimit(uid, "upload", {
+              bypass: isTrustedLeader(roles),
+          })
     if (limited) return rateLimitEnvelope(limited.error)
 
     /**
@@ -1075,7 +1096,16 @@ export async function deleteChart(
             danglingTracksIgnored,
             effect:
                 "Deletes the chart from the library (its catalog entry and its stored files). No live setlist uses it. It cannot be undone.",
+            digest: chartDigest(args.fileId, indexData),
         }
+    }
+    if (opts.expectDigest !== undefined && chartDigest(args.fileId, indexData) !== opts.expectDigest) {
+        return richError(
+            "changed_since_preview",
+            `Chart '${args.fileId}' has changed since the preview. Nothing was deleted.`,
+            { fileId: args.fileId },
+            "Call delete_chart again without confirmToken for a fresh preview, show it to the person, and confirm again.",
+        )
     }
 
     const songRef = db.collection("songs").doc(args.fileId)

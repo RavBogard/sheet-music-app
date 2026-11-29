@@ -33,6 +33,7 @@ import {
 } from "./copyable-track-fields"
 import { createSetlistWithRows } from "@/lib/setlist-ops"
 import { findSetlistsFromTemplate } from "./setlists"
+import { previewDigest } from "@/lib/mcp/confirm-token"
 
 /**
  * Cycle-6 Lane 2 — setlist-template CRUD pack.
@@ -698,6 +699,20 @@ export interface DeleteTemplatePreview {
     setlistsClonedFromIt: Array<{ setlistId: string; name: string | null; date: unknown }>
     setlistsClonedTruncated: boolean
     effect: string
+    /** Pinned into the confirmation token; the confirmed delete refuses if the template differs. */
+    digest: string
+}
+
+function templateDigest(templateId: string, t: Record<string, unknown>): string {
+    return previewDigest({
+        templateId,
+        orgId: t.orgId ?? null,
+        name: t.name ?? null,
+        templateType: t.templateType ?? null,
+        serviceNotes: t.serviceNotes ?? null,
+        tracks: t.tracks ?? null,
+        version: t.version ?? null,
+    })
 }
 
 /**
@@ -710,7 +725,7 @@ export async function deleteTemplate(
     uid: string,
     templateId: string,
     org: OrgId = DEFAULT_ORG_ID,
-    opts: { preview?: boolean } = {},
+    opts: { preview?: boolean; expectDigest?: string } = {},
 ): Promise<DeleteTemplateResult | DeleteTemplatePreview | RichErrorEnvelope> {
     if (!templateId?.trim()) {
         return richError(
@@ -724,7 +739,8 @@ export async function deleteTemplate(
     const db = getFirestore()
     const editor = await assertEditor(db, uid, org)
     if (!editor.ok) return editor
-    const limit = await rateLimitGate(db, uid, org)
+    // A confirmation preview does not cost a rate-limit unit; the delete does.
+    const limit = opts.preview ? null : await rateLimitGate(db, uid, org)
     if (limit) return limit
 
     const ref = db.collection(COLLECTION).doc(templateId)
@@ -756,7 +772,16 @@ export async function deleteTemplate(
             })),
             setlistsClonedTruncated: clones.ok && clones.truncated === true,
             effect: "Deletes the template. Setlists already made from it keep their rows and are not changed. It cannot be undone.",
+            digest: templateDigest(templateId, existing),
         }
+    }
+    if (opts.expectDigest !== undefined && templateDigest(templateId, existing) !== opts.expectDigest) {
+        return richError(
+            "changed_since_preview",
+            `Template '${templateId}' has changed since the preview (renamed, rows changed, or otherwise edited). Nothing was deleted.`,
+            { templateId },
+            "Call delete_template again without confirmToken for a fresh preview, show it to the person, and confirm again.",
+        )
     }
     await ref.delete()
     logger.info("[mcp] delete_template committed", {
