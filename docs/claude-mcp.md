@@ -83,7 +83,10 @@ The stack, for maintainers: `@modelcontextprotocol/server` 2.4 (`src/lib/mcp/tra
 SDK's own `createMcpHandler`), with the bearer verified in our code in front of it
 (`build-handler.ts`, `platform/handler.ts`, using `mcp-handler` 2.4's `withMcpAuth` for the 401
 challenge) and handed to the SDK explicitly. No sessions are issued (`Mcp-Session-Id` is never
-sent, and a stale one is ignored). Every answer says `Cache-Control: no-store`. The notes and the
+sent, and a stale one is ignored). Every answer says `Cache-Control: no-store`.
+Answers now stream instead of being buffered whole, so a call that hits the 60 s function limit
+leaves a cut-off stream rather than a 504. The chart drop zone, rebuilt on ext-apps 2.x, has not
+yet been seen rendering inside Claude. The notes and the
 parity record are in `docs/planning/2026-11-29-mcp-transport-swap/`.
 
 ## 6. Security notes

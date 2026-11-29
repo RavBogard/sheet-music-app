@@ -86,22 +86,22 @@ describe("v11-06-02 host-spoof: MCP caller org is bearer-derived, header-immune 
 
     it("AC-2: orgFrom returns the bearer-derived orgId verbatim", () => {
         expect(
-            orgFrom({ authInfo: { extra: { uid: "u", orgId: "brotherslazaroff" } } }),
+            orgFrom({ http: { authInfo: { extra: { uid: "u", orgId: "brotherslazaroff" } } } }),
         ).toBe("brotherslazaroff")
     })
 
     it("AC-2: orgFrom defaults to 'crc' when orgId is absent (back-compat, never cross-tenant-open)", () => {
-        expect(orgFrom({ authInfo: { extra: { uid: "u" } } })).toBe("crc")
+        expect(orgFrom({ http: { authInfo: { extra: { uid: "u" } } } })).toBe("crc")
     })
 
     it("AC-2: orgFrom THROWS when uid is missing (unauthenticated context)", () => {
-        expect(() => orgFrom({ authInfo: { extra: {} } })).toThrow("Unauthenticated MCP request")
+        expect(() => orgFrom({ http: { authInfo: { extra: {} } } })).toThrow("Unauthenticated MCP request")
     })
 
     it("AC-2: orgFrom honors ONLY `orgId` — header-like spoof keys in extra are ignored", () => {
         expect(
             orgFrom({
-                authInfo: {
+                http: { authInfo: {
                     extra: {
                         uid: "u",
                         orgId: "crc",
@@ -109,7 +109,7 @@ describe("v11-06-02 host-spoof: MCP caller org is bearer-derived, header-immune 
                         xOrgId: "brotherslazaroff",
                         "x-org-id": "brotherslazaroff",
                     },
-                },
+                } },
             }),
         ).toBe("crc")
     })

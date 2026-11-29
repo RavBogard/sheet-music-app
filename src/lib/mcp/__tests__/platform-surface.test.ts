@@ -100,7 +100,7 @@ describe("platform tool list", () => {
 
     it("a write called without dryRun reaches the library as a dry run (lib default true)", async () => {
         const t = capture("platform", registerPlatformTools).find((x) => x.name === "update_tenant")!
-        await t.handler({ orgId: "crc", patch: { name: "X" } }, { authInfo: { extra: { uid: "po-uid" } } })
+        await t.handler({ orgId: "crc", patch: { name: "X" } }, { http: { authInfo: { extra: { uid: "po-uid" } } } })
         expect(lib.updateTenant).toHaveBeenCalledWith("crc", { name: "X" }, { actor: { uid: "po-uid", email: null, via: "claude" }, dryRun: undefined })
     })
 })

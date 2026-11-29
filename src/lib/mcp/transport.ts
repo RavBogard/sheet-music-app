@@ -1,6 +1,7 @@
-import { createMcpHandler, McpServer } from "@modelcontextprotocol/server"
+import { createMcpHandler, McpServer, ProtocolError } from "@modelcontextprotocol/server"
 import type { AuthInfo } from "@/lib/mcp/sdk"
 import { VERCEL_BODY_LIMIT_BYTES } from "@/lib/mcp/tools/inline-file-limit"
+import { logger } from "@/lib/logger"
 
 /**
  * The MCP transport, in one place: `@modelcontextprotocol/server` 2.x's
@@ -32,9 +33,14 @@ import { VERCEL_BODY_LIMIT_BYTES } from "@/lib/mcp/tools/inline-file-limit"
  *     (4.5 MB, inline-file-limit.ts) was the only one on the v1 stack, and the
  *     inline upload tools are sized against it. Same limit, so a call that
  *     reached a tool before still does.
- *   - No `onerror` logger: the v1 stack logged nothing per request (mcp-handler
- *     `verboseLogs: false`), and a rejected request's message can carry
- *     caller-supplied header values.
+ *   - `onerror` logs what the SDK could not serve (a server factory or
+ *     registration that threw, an internal error behind a bare 500) through
+ *     the repo's logger: the surface, the tenant, `error.name` and
+ *     `error.message`, nothing else (never headers, bodies, tool arguments or
+ *     tokens). A REFUSED request is not logged (a protocol error answered to
+ *     the caller, or the SDK's "Rejected inbound request …" note), because
+ *     those messages can carry caller-supplied header values and the caller
+ *     already has the answer; the v1 stack logged none of them either.
  */
 
 /**
@@ -61,6 +67,26 @@ export interface TransportOptions {
     endpoint: string
     serverInfo: { name: string; version: string }
     instructions?: string
+    /** Who is logged on a transport error: the surface and, on authoring, the tenant. */
+    logContext: { surface: string; orgId?: string }
+}
+
+/** True for what the SDK reports when it REFUSES a request (answered to the caller; not logged). */
+function isRefusal(error: Error): boolean {
+    return error instanceof ProtocolError || /^Rejected /.test(error.message)
+}
+
+/** The transport's `onerror`: name and message only, with the surface and tenant. */
+export function transportErrorLogger(ctx: { surface: string; orgId?: string }): (error: Error) => void {
+    return (error: Error) => {
+        if (isRefusal(error)) return
+        logger.error("[mcp] transport error", {
+            surface: ctx.surface,
+            orgId: ctx.orgId ?? null,
+            name: error.name,
+            message: error.message,
+        })
+    }
 }
 
 /** A served MCP handler: the Request, and the AuthInfo our own code verified. */
@@ -92,7 +118,7 @@ export function createMcpTransport(register: (server: McpServer) => void, option
             lockListChanged(server)
             return server
         },
-        { legacy: "stateless", maxRequestBodySize: VERCEL_BODY_LIMIT_BYTES },
+        { legacy: "stateless", maxRequestBodySize: VERCEL_BODY_LIMIT_BYTES, onerror: transportErrorLogger(options.logContext) },
     )
     return async (req, opts) => {
         if (new URL(req.url).pathname !== options.endpoint) return notFound()

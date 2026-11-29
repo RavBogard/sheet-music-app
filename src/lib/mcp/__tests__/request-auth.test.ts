@@ -32,17 +32,20 @@ const BEARER = {
     kind: null,
     allowedTools: null,
 }
+/** SDK v1's handler shape: no longer read anywhere, kept only to prove that. */
 const v1 = (extra: Record<string, unknown>) => ({ authInfo: { token: "t", clientId: "c", scopes: [], extra } })
 const v2 = (extra: Record<string, unknown>) => ({
     mcpReq: { id: 1, _meta: {} },
     http: { authInfo: { token: "t", clientId: "c", scopes: [], extra } },
 })
 
-describe("toolCaller: both handler shapes give the same caller", () => {
-    it("v1 extra.authInfo and v2 ctx.http.authInfo normalise identically", () => {
-        const a = toolCaller(v1(BEARER))
-        const b = toolCaller(v2(BEARER))
-        expect(a).toEqual(b)
+describe("toolCaller: only ctx.http.authInfo is read", () => {
+    it("SDK v2's ctx.http.authInfo is the caller; a v1-shaped top-level authInfo is NOT read", () => {
+        const a = toolCaller(v2(BEARER))
+        expect(toolCaller(v1(BEARER) as never)).toEqual(toolCaller(undefined))
+        expect(toolAuthInfo(v1(BEARER) as never)).toBeUndefined()
+        // and a v1 field beside a real ctx changes nothing
+        expect(toolCaller({ ...v1({ uid: "evil", orgId: "crc" }), ...v2(BEARER) } as never)).toEqual(a)
         expect(a).toEqual({
             uid: "u-1",
             tokenId: "tok-1",
@@ -55,7 +58,7 @@ describe("toolCaller: both handler shapes give the same caller", () => {
     })
 
     it("missing auth: no uid, tenant defaults to crc, not read-only, and nothing throws", () => {
-        for (const src of [undefined, null, {}, { authInfo: {} }, { http: {} }, { http: { authInfo: {} } }]) {
+        for (const src of [undefined, null, {}, { authInfo: {} }, { http: {} }, { http: { authInfo: {} } }, { http: "x" }, { http: { authInfo: "x" } }]) {
             const c = toolCaller(src as never)
             expect(c.uid).toBeNull()
             expect(c.tokenId).toBeNull()
@@ -71,8 +74,7 @@ describe("toolCaller: both handler shapes give the same caller", () => {
         expect(c).toMatchObject({ uid: null, tokenId: null, parentTokenId: null, orgId: "crc" })
     })
 
-    it("read-only is a view_as bearer or an explicit readOnly flag, on either shape", () => {
-        expect(toolCaller(v1({ uid: "u", kind: "view_as" })).readOnly).toBe(true)
+    it("read-only is a view_as bearer or an explicit readOnly flag", () => {
         expect(toolCaller(v2({ uid: "u", kind: "view_as" })).readOnly).toBe(true)
         expect(toolCaller(v2({ uid: "u", readOnly: true })).readOnly).toBe(true)
         expect(toolCaller(v2({ uid: "u", readOnly: "yes" })).readOnly).toBe(false)
@@ -82,8 +84,8 @@ describe("toolCaller: both handler shapes give the same caller", () => {
 })
 
 describe("uidFrom / tokenIdentityFrom / emailFrom / orgFrom", () => {
-    it("read the same values from v1 and v2", () => {
-        for (const src of [v1(BEARER), v2(BEARER)]) {
+    it("read the values from ctx.http.authInfo", () => {
+        for (const src of [v2(BEARER)]) {
             expect(uidFrom(src)).toBe("u-1")
             expect(tokenIdentityFrom(src)).toEqual({
                 uid: "u-1",
@@ -96,9 +98,9 @@ describe("uidFrom / tokenIdentityFrom / emailFrom / orgFrom", () => {
     })
 
     it("throw Unauthenticated MCP request when the uid is missing, on either shape", () => {
-        for (const src of [{}, v1({}), v2({}), v2({ orgId: "crc" })]) {
-            expect(() => uidFrom(src)).toThrow("Unauthenticated MCP request")
-            expect(() => tokenIdentityFrom(src)).toThrow("Unauthenticated MCP request")
+        for (const src of [{}, v1(BEARER), v2({}), v2({ orgId: "crc" })]) {
+            expect(() => uidFrom(src as never)).toThrow("Unauthenticated MCP request")
+            expect(() => tokenIdentityFrom(src as never)).toThrow("Unauthenticated MCP request")
             expect(() => orgFrom(src as never)).toThrow("Unauthenticated MCP request")
         }
     })
@@ -114,7 +116,7 @@ describe("uidFrom / tokenIdentityFrom / emailFrom / orgFrom", () => {
     })
 
     it("emailFrom: the platform bearer's email, null when absent or empty", () => {
-        expect(emailFrom(v1({ uid: "u", email: "po@example.test" }))).toBe("po@example.test")
+        expect(emailFrom(v1({ uid: "u", email: "po@example.test" }) as never)).toBeNull()
         expect(emailFrom(v2({ uid: "u", email: "po@example.test" }))).toBe("po@example.test")
         expect(emailFrom(v2({ uid: "u", email: "" }))).toBeNull()
         expect(emailFrom(v2({ uid: "u" }))).toBeNull()

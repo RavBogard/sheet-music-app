@@ -244,6 +244,18 @@ export async function probeBearer(bearer, opts = {}) {
             exitCode: EXIT_CODES.NETWORK,
         }
     }
+    // SDK v2 (since the 2026-11 transport swap) answers an unregistered tool
+    // with a JSON-RPC -32602 error "Tool X not found"; v1 wrapped the same text
+    // in an isError result (handled below). Both mean the probe tool is missing.
+    if (parsed.error && parsed.error.code === -32602 && /not found/i.test(String(parsed.error.message ?? ""))) {
+        return {
+            error:
+                `${endpoint} does not carry the probe tool 'list_minted_bearers': ${JSON.stringify(parsed.error).slice(0, 400)} — ` +
+                `this is a stale endpoint in supervisor-prod-bearer.mjs, NOT a bad bearer. ` +
+                `Find which surface the tool moved to and update DEFAULT_ENDPOINT.`,
+            exitCode: EXIT_CODES.PROBE_TOOL_MISSING,
+        }
+    }
     if (parsed.error) {
         return {
             error: `JSON-RPC error from ${endpoint}: ${JSON.stringify(parsed.error)}`,

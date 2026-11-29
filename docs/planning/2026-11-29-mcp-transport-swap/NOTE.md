@@ -57,8 +57,10 @@ captured on 6821314's packages, replayed through the real routes) and
 7. `Cache-Control: no-store` (SSE: `no-store, no-transform`) everywhere; v1 sent `no-cache` on SSE
    and nothing elsewhere.
 8. The drop-zone resource serves the bundle rebuilt with ext-apps 2.x (sources unchanged).
+9. Answers stream instead of being buffered whole (the response rewrite that buffered them is
+   gone), so a call that hits the 60 s function limit leaves a cut-off stream rather than a 504.
 
 ## Not verified here
 
-Real Claude clients on either era; the drop zone rendering inside Claude with the ext-apps 2.x
-bundle (only its test seam is exercised by e2e).
+Real Claude clients on either era. The ext-apps 2.x drop zone has not yet been rendered inside
+Claude (only its test seam is exercised by e2e).

@@ -146,6 +146,7 @@ function createSurfaceHandler(
         },
         {
             endpoint,
+            logContext: { surface, ...(orgId ? { orgId } : {}) },
             serverInfo: {
                 name: surface === "ops" ? "centralreform-live-ops" : "centralreform-live",
                 version: "1.0.0",

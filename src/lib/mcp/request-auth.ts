@@ -11,9 +11,10 @@ import type { OrgId } from "@/lib/org/types"
  *     AuthInfo explicitly (`(req, { authInfo })`, ending in
  *     `handler.fetch(req, { authInfo })`). Nothing reads `req.auth`.
  *
- * Tool-level readers still accept SDK v1's `(args, extra)` shape
- * (`extra.authInfo`) too, because unit tests across the repo build fixtures in
- * that shape; no SDK calls a handler that way any more.
+ * Tool-level readers read ONLY `ctx.http.authInfo`. SDK v1's top-level
+ * `extra.authInfo` is no longer read anywhere, so an object shaped by a caller
+ * (a tool argument, a spread context) can never be taken for auth; tests build
+ * v2 contexts (`{ http: { authInfo } }`).
  * `tests` sweep src/lib/mcp and the three MCP routes and fail if anything else
  * reads `.authInfo` or `req.auth` (request-auth-sweep.test.ts).
  *
@@ -31,12 +32,11 @@ export interface AuthInfoLike {
 }
 
 /**
- * What a tool handler receives as its last argument: v1's `extra`
- * (`authInfo`) or v2's `ctx` (`http.authInfo`). Both optional, so either
- * object type-checks without a cast.
+ * What a tool handler receives as its last argument: SDK v2's `ctx`, whose
+ * `http.authInfo` is the AuthInfo our route verified and passed to
+ * `handler.fetch`. Optional, so the SDK's context type-checks without a cast.
  */
 export interface ToolAuthSource {
-    authInfo?: AuthInfoLike
     http?: { authInfo?: AuthInfoLike }
 }
 
@@ -63,13 +63,13 @@ function str(v: unknown): string | null {
     return typeof v === "string" && v ? v : null
 }
 
-/**
- * The AuthInfo a tool handler was called with, whichever SDK called it.
- * v1's `extra.authInfo` wins when both are present (only one ever is).
- */
+/** The AuthInfo a tool handler was called with: `ctx.http.authInfo`, nothing else. */
 export function toolAuthInfo(src: ToolAuthSource | null | undefined): AuthInfoLike | undefined {
     if (!src || typeof src !== "object") return undefined
-    return src.authInfo ?? src.http?.authInfo
+    const http = src.http
+    if (!http || typeof http !== "object") return undefined
+    const info = http.authInfo
+    return info && typeof info === "object" ? info : undefined
 }
 
 /**

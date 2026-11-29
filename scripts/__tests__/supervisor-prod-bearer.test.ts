@@ -298,6 +298,21 @@ describe("probeBearer — a moved tool is not a bad bearer", () => {
         expect(r.error).not.toMatch(/mint a fresh root bearer/)
     })
 
+    it("SDK v2 shape: a JSON-RPC -32602 'Tool … not found' error is PROBE_TOOL_MISSING too (JSON and SSE)", async () => {
+        const v2 = { jsonrpc: "2.0", id: 1, error: { code: -32602, message: "Tool list_minted_bearers not found" } }
+        for (const res of [
+            { status: 200, body: JSON.stringify(v2) },
+            { status: 200, body: `event: message\ndata: ${JSON.stringify(v2)}\n\n`, contentType: "text/event-stream" },
+        ]) {
+            const r = await probeBearer("crl_live_x", { fetch: stubFetch(res) })
+            expect(r.exitCode).toBe(EXIT_CODES.PROBE_TOOL_MISSING)
+            expect(r.error).toMatch(/NOT a bad bearer/)
+        }
+        // Another -32602 (not "not found") stays a protocol error.
+        const other = JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: "Invalid params" } })
+        expect((await probeBearer("crl_live_x", { fetch: stubFetch({ status: 200, body: other }) })).exitCode).toBe(EXIT_CODES.NETWORK)
+    })
+
     it("still calls a genuine refusal revoked", async () => {
         const refused = JSON.stringify({
             jsonrpc: "2.0",

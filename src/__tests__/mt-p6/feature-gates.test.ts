@@ -279,7 +279,7 @@ describe("MCP: tools dropped, and refused at the handler", () => {
         for (const n of ["notify_band", "get_mix", "get_chart_inbox", "list_setlists"]) {
             server.registerTool(n, {} as never, ok as never)
         }
-        const extra = (orgId: string) => ({ authInfo: { extra: { uid: "u1", orgId } } })
+        const extra = (orgId: string) => ({ http: { authInfo: { extra: { uid: "u1", orgId } } } })
 
         t.features = { notifyBand: false, driveInbox: false }
         for (const n of ["notify_band", "get_mix", "get_chart_inbox"]) {

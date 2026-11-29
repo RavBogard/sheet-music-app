@@ -80,8 +80,8 @@ describe("read-only bearer gate (forSurface)", () => {
         s.registerTool("notify_band", {} as never, noArgs as never)
         return { handlers, write, read, noArgs }
     }
-    const viewAs = { authInfo: { extra: { uid: "po", orgId: "nava", kind: "view_as" } } }
-    const normal = { authInfo: { extra: { uid: "po", orgId: "crc", kind: null } } }
+    const viewAs = { http: { authInfo: { extra: { uid: "po", orgId: "nava", kind: "view_as" } } } }
+    const normal = { http: { authInfo: { extra: { uid: "po", orgId: "crc", kind: null } } } }
 
     it("refuses a write tool for a view-as bearer, without calling it", async () => {
         const { handlers, write } = setup()
@@ -112,7 +112,7 @@ describe("read-only bearer gate (forSurface)", () => {
 
     it("readOnly: true on the extra also counts", async () => {
         const { handlers, write } = setup()
-        const r = (await handlers.get("create_setlist")!({}, { authInfo: { extra: { uid: "po", readOnly: true } } })) as { isError?: boolean }
+        const r = (await handlers.get("create_setlist")!({}, { http: { authInfo: { extra: { uid: "po", readOnly: true } } } })) as { isError?: boolean }
         expect(r.isError).toBe(true)
         expect(write).not.toHaveBeenCalled()
     })

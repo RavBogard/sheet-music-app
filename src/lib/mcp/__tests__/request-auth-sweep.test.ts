@@ -8,10 +8,11 @@ import { describe, expect, it } from "vitest"
  * Source sweep: nothing that serves MCP reads the verified bearer except
  * request-auth.ts.
  *
- * Why it matters: SDK v1 puts the bearer at `extra.authInfo` (tool handlers)
- * and mcp-handler v1 at `req.auth` (routes); SDK v2 moves it to
- * `ctx.http.authInfo` and drops `req.auth`. With one reader, the v2 swap is a
- * change to one file. A second reader would silently see no caller on v2.
+ * Why it matters: on SDK v2 the bearer is at `ctx.http.authInfo` (tool
+ * handlers) and in the `{ authInfo }` our route passes explicitly (routes).
+ * SDK v1's `extra.authInfo` and mcp-handler's `req.auth` must never be read: a
+ * second reader could take a caller-shaped object, or a stale field, for auth.
+ * The last test pins what the accessor itself reads.
  *
  * The check parses each file with the TypeScript compiler (no regexes) and
  * flags, for the names `authInfo` and `auth`:
@@ -217,5 +218,14 @@ describe("request-auth is the only reader of the verified bearer", () => {
     it("every allow-listed file is still scanned (no stale exemptions)", () => {
         const scanned = new Set(files.map(rel))
         expect(Object.keys(UNRELATED).filter((f) => !scanned.has(f))).toEqual([])
+    })
+
+    it("the accessor itself reads only ctx.http.authInfo (tools) and an explicitly passed { authInfo } (routes)", () => {
+        // SDK v2 only: no top-level `extra.authInfo` (v1) and no `req.auth`, so a
+        // caller-shaped object can never be read as auth.
+        const reads = bearerReads(fs.readFileSync(path.join(ROOT, ACCESSOR), "utf8")).map((h) => h.replace(/^\d+: /, ""))
+        const ALLOWED_READS = new Set(["http.authInfo", "(opts as RouteAuthSource).authInfo", "routeAuthOpts(opts)?.authInfo"])
+        expect(reads.length).toBeGreaterThanOrEqual(3)
+        expect(reads.filter((r) => !ALLOWED_READS.has(r))).toEqual([])
     })
 })

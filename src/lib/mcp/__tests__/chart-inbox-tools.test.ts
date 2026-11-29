@@ -67,7 +67,7 @@ function capture() {
 }
 
 function extraFor(uid: string, org?: string) {
-    return { authInfo: { extra: { uid, ...(org ? { orgId: org } : {}) } } }
+    return { http: { authInfo: { extra: { uid, ...(org ? { orgId: org } : {}) } } } }
 }
 
 beforeEach(() => {
@@ -116,7 +116,7 @@ describe("get_chart_inbox", () => {
 
     it("rejects an unauthenticated call", async () => {
         await expect(
-            capture().get_chart_inbox.handler({}, { authInfo: { extra: {} } }),
+            capture().get_chart_inbox.handler({}, { http: { authInfo: { extra: {} } } }),
         ).rejects.toThrow(/Unauthenticated/)
     })
 })

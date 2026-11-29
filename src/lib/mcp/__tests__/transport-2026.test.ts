@@ -348,6 +348,35 @@ describe("2026-07-28 client: server/discover, tools/list, tools/call on every su
         expect(resultOf(msgs).isError).not.toBe(true)
     })
 
+    it("a body just over the 4.5 MB limit is refused 413 by the SDK, after auth, on both eras, and nothing runs", async () => {
+        const pad = "x".repeat(4_600_000)
+        const modern = await send({ surface: "crc", method: "tools/call", params: { name: "list_books", arguments: { pad } } })
+        expect(modern.res.status).toBe(413)
+        expect(errorOf(modern.msgs).code).toBe(-32000)
+        const legacy = await send({
+            surface: "ops",
+            method: "tools/call",
+            params: { name: "get_ai_config", arguments: { pad } },
+            meta: null,
+            headers: { "mcp-protocol-version": "2025-06-18", "mcp-method": null, "mcp-name": null },
+        })
+        expect(legacy.res.status).toBe(413)
+        // without a bearer the same body is a 401: the limit applies only after auth
+        expect((await send({ surface: "crc", method: "tools/call", params: { name: "list_books", arguments: { pad } }, token: null })).res.status).toBe(401)
+        expect(fake.counter.uses).toBe(0)
+    })
+
+    it("platform: past the gate, a bearer withMcpAuth cannot parse (the verifier returns nothing) is the inner 401, and nothing runs", async () => {
+        // "Bearer  <token>": verifyBearer trims and the platform gate accepts it,
+        // but withMcpAuth splits on one space, finds no token, and our verifier
+        // returns nothing for it.
+        const { res } = await send({ surface: "platform", method: "server/discover", token: null, headers: { authorization: "Bearer  crl_plat_owner" } })
+        expect(res.status).toBe(401)
+        expect(res.headers.get("www-authenticate")).toContain('error="invalid_token"')
+        expect(res.headers.get("cache-control")).toBe("no-store")
+        expect(fake.counter.uses).toBe(GATE_USES.platform)
+    })
+
     it("no response carries Mcp-Session-Id, and a client sending a stale one is still served", async () => {
         for (const s of SURFACES) {
             const { res, msgs } = await send({ surface: s, method: "tools/list", headers: { "mcp-session-id": "stale-session-0000" } })

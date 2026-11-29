@@ -8,7 +8,7 @@ import { orgFrom, type AuthExtra } from "../org-context"
  */
 
 function extraWith(props: Record<string, unknown>): AuthExtra {
-    return { authInfo: { extra: props } }
+    return { http: { authInfo: { extra: props } } }
 }
 
 describe("orgFrom", () => {
@@ -31,7 +31,7 @@ describe("orgFrom", () => {
             "Unauthenticated MCP request",
         )
         expect(() => orgFrom({})).toThrow("Unauthenticated MCP request")
-        expect(() => orgFrom({ authInfo: { extra: {} } })).toThrow(
+        expect(() => orgFrom({ http: { authInfo: { extra: {} } } })).toThrow(
             "Unauthenticated MCP request",
         )
     })

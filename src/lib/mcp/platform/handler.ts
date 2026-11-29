@@ -97,6 +97,7 @@ export function buildPlatformMcpHandler(basePath = "/api/platform") {
         },
         {
             endpoint: `${basePath.replace(/\/$/, "")}/mcp`,
+            logContext: { surface: "platform" },
             serverInfo: { name: "centralreform-live-platform", version: "1.0.0" },
             instructions: PLATFORM_INSTRUCTIONS,
         },
