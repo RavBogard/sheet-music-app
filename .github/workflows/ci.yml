@@ -255,6 +255,15 @@ jobs:
           test -d .next/static/chunks/app/login || { echo "::error::no /login page chunk after build"; exit 1; }
           npx vitest run src/__tests__/login-bundle-size.test.ts src/__tests__/login-full-payload-size.test.ts --reporter=verbose
 
+      # The MCP routes' server bundle: the MCP stack stays external (traced into
+      # the functions, not bundled) and their chunks stay under budget. A bundled
+      # SDK is what this guards, together with mcp-build-config.test.ts (the
+      # webpack build worker that keeps Vercel's Sentry build inside 8 GB).
+      - name: MCP route bundle budget
+        run: |
+          test -f .next/server/app/api/mcp/route.js.nft.json || { echo "::error::no MCP route trace after build"; exit 1; }
+          npx vitest run src/__tests__/mcp-route-bundle.test.ts src/__tests__/mcp-build-config.test.ts --reporter=verbose
+
   # (l) THE MOMENTS AGREEMENT CHECK — 2026-09-20, audit Wave 2.
   #
   # `src/data/books/moments.json` is a trim of shireishabbat's artifact. If the

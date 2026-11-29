@@ -29,7 +29,32 @@ function pdfjsVersion(): string {
 
 const nextConfig: NextConfig = {
   turbopack: {},
-  serverExternalPackages: ['@google-cloud/vision', 'pdfjs-dist', '@sparticuz/chromium', 'puppeteer-core'],
+  // 2026-11-29: Vercel's build OOM. With Sentry configured (Vercel only),
+  // withSentryConfig adds a `webpack` function, and Next then leaves its
+  // webpack build worker OFF by default, so the compilation's heap (5.5-6.4
+  // GB with source maps) stayed alive in the main process while the
+  // TypeScript check ran beside it (~2.3 GB): 7.4-7.7 GB on 6821314, 7.8-8.0
+  // GB after the MCP transport swap, and the 8 GB build container killed it.
+  // The worker exits before the TypeScript check: same build, ~6.6 GB.
+  // mcp-build-config.test.ts guards this.
+  experimental: {
+    webpackBuildWorker: true,
+  },
+  // The MCP stack (@modelcontextprotocol/server + core, mcp-handler, ext-apps)
+  // is loaded by Node at runtime rather than bundled into the MCP routes: 849
+  // fewer modules and 2.3 MB less for webpack to parse, minify and
+  // source-map. Output file tracing carries the packages into the functions;
+  // mcp-build-config.test.ts and mcp-route-bundle.test.ts guard this.
+  serverExternalPackages: [
+    '@google-cloud/vision',
+    'pdfjs-dist',
+    '@sparticuz/chromium',
+    'puppeteer-core',
+    '@modelcontextprotocol/server',
+    '@modelcontextprotocol/core',
+    '@modelcontextprotocol/ext-apps',
+    'mcp-handler',
+  ],
   // W-01 Task 6: bundle .paul/AGENT-GUIDE.md into the MCP route's
   // serverless function so it can be read at runtime and injected into
   // the MCP server's `instructions` field. Without this, Next.js's file
