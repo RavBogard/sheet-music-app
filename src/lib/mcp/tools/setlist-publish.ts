@@ -504,17 +504,21 @@ function notifyInputHash(args: PublishSetlistArgs): string {
  * The completed receipt of a real send made with this idempotencyKey and this
  * exact payload, as the send returned it (replayed:true), or null. Sends
  * nothing and writes nothing: a transport retry of a confirmed send whose
- * token was already spent gets its receipt back this way.
+ * token was already spent gets its receipt back this way. The caller must
+ * still pass the same editor gate the send does (a receipt names its
+ * recipients); otherwise the usual forbidden_role refusal.
  */
 export async function replayNotifyBandReceipt(
     callerUid: string,
     args: PublishSetlistArgs,
     org: OrgId = DEFAULT_ORG_ID,
-): Promise<PublishSetlistResult | null> {
+): Promise<PublishSetlistResult | RichErrorEnvelope | null> {
     const idempotencyKey = args.idempotencyKey?.trim()
     if (!idempotencyKey) return null
     initAdmin()
     const db = getFirestore()
+    const editor = await assertEditor(db, callerUid, org)
+    if (!editor.ok) return editor
     const receiptId = writeReceiptId("notify_band", callerUid, org, idempotencyKey)
     const snap = await db.collection(WRITE_RECEIPTS_COLLECTION).doc(receiptId).get()
     if (!snap.exists) return null

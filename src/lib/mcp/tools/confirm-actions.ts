@@ -85,7 +85,7 @@ const USED_CHECK: Record<ConfirmTool, string> = {
 function tokenUsed(tool: ConfirmTool) {
     return richError(
         "confirm_token_used",
-        `This confirmToken has already confirmed this ${tool} call, which has run or is still running. This call did nothing.`,
+        `This confirmToken was already used. The ${tool} action it confirmed may have run, been refused, or still be running. This call did nothing.`,
         { tool },
         USED_CHECK[tool],
     )

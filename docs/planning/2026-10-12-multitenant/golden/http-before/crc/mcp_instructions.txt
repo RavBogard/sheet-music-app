@@ -139,8 +139,9 @@ it: `notify_band`, `delete_setlist`, `delete_chart`, `delete_template`,
 3. Only after he says yes, call again with the same arguments plus
    `confirmToken`. The token lasts 10 minutes and works once. If the call is
    refused, follow the refusal: usually a fresh preview and ask again, but
-   `confirm_token_used` means the action already ran or is running, so check
-   first (for `notify_band`, whether the band was told) and never send twice.
+   `confirm_token_used` means the token was already used and the action may
+   have run, been refused, or still be running, so check first (for
+   `notify_band`, get_setlist's `lastNotifiedAt`) and never send twice.
 
 The server enforces the two calls; it cannot tell whether anyone agreed.
 Never pass a token the person has not agreed to. Give `notify_band` an

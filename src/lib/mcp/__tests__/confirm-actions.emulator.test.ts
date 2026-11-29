@@ -513,7 +513,8 @@ describe("confirmed MCP actions (emulator)", () => {
             const r = (await confirmedNotifyBand(ADMIN, { ...args, confirmToken: token }, org)) as Any
             expect(code(r)).toBe("confirm_token_used")
             const msg = (r.error as Any).message as string
-            expect(msg).toMatch(/already confirmed/)
+            expect(msg).toMatch(/already used/)
+            expect(msg).toMatch(/may have run, been refused, or still be running/)
             expect(msg).toMatch(/This call did nothing/)
             expect(msg).not.toMatch(/Nothing was done/)
             expect(String(r.hint)).toMatch(/lastNotifiedAt/)
@@ -532,6 +533,23 @@ describe("confirmed MCP actions (emulator)", () => {
             expect(code(late)).toBeUndefined()
             expect(late.replayed).toBe(true)
             expect(late.receiptId).toBe(first.receiptId)
+            expect(sent.email).toHaveBeenCalledTimes(1)
+        })
+
+        it("notify_band: a sender whose role is then set to denied cannot read the receipt back (spent or expired token)", async () => {
+            const id = await seedSetlist(org)
+            const args = { setlistId: id, recipients, idempotencyKey: "role-revoked" }
+            const token = tokenOf(await confirmedNotifyBand(ADMIN, args, org))
+            expect(code(await confirmedNotifyBand(ADMIN, { ...args, confirmToken: token }, org))).toBeUndefined()
+            await db().collection("memberships").doc(`${org}__${ADMIN}`).set({ uid: ADMIN, tenantId: org, role: "denied" })
+            const spent = (await confirmedNotifyBand(ADMIN, { ...args, confirmToken: token }, org)) as Any
+            expect(code(spent)).toBe("forbidden_role")
+            expect(spent.recipients).toBeUndefined()
+            const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + CONFIRM_TOKEN_TTL_MS + 1000)
+            const expired = (await confirmedNotifyBand(ADMIN, { ...args, confirmToken: token }, org)) as Any
+            clock.mockRestore()
+            expect(code(expired)).toBe("forbidden_role")
+            expect(expired.recipients).toBeUndefined()
             expect(sent.email).toHaveBeenCalledTimes(1)
         })
 
@@ -605,7 +623,7 @@ describe("confirmed MCP actions (emulator)", () => {
             await confirmedDeleteSetlist(ADMIN, { id, confirmToken: token }, org)
             const r = (await confirmedDeleteSetlist(ADMIN, { id, confirmToken: token }, org)) as Any
             expect(code(r)).toBe("confirm_token_used")
-            expect(((r.error as Any).message as string)).toMatch(/already confirmed/)
+            expect(((r.error as Any).message as string)).toMatch(/already used/)
         })
 
         it("the second guard, inside the action: a stale pinned digest refuses even after the pre-spend check", async () => {
