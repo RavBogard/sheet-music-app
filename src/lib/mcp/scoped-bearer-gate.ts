@@ -7,6 +7,7 @@ import {
     evaluateScopedJsonRpc,
     filterToolsList,
     filterToolsListSseBody,
+    requestedMethods,
 } from "@/lib/mcp/scoped-bearer"
 
 /**
@@ -43,12 +44,9 @@ function bearerFrom(req: Request): string | null {
     return raw || null
 }
 
+/** Decided from the same parse as the scope check (scoped-bearer.ts). */
 function isToolsListRequest(body: unknown): boolean {
-    const one = (m: unknown) =>
-        !!m &&
-        typeof m === "object" &&
-        (m as { method?: unknown }).method === "tools/list"
-    return Array.isArray(body) ? body.some(one) : one(body)
+    return requestedMethods(body).includes("tools/list")
 }
 
 export function withScopedBearer(

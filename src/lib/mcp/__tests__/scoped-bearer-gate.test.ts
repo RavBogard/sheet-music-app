@@ -190,6 +190,40 @@ describe("withScopedBearer", () => {
         expect(body.result.tools.map((t) => t.name)).toEqual(ALLOWED)
     })
 
+    // (g2) the 2026-07-28 handshake reaches the server, and its answer is not rewritten.
+    it("forwards server/discover for a crl_read_ bearer and returns the inner response unchanged", async () => {
+        vi.mocked(verifyBearer).mockResolvedValue(verified())
+        const answer = { jsonrpc: "2.0", id: "d1", result: { capabilities: { tools: {} }, instructions: "x" } }
+        const innerRes = jsonResponse(answer)
+        const inner = vi.fn(async () => innerRes)
+        const handler = withScopedBearer(inner)
+
+        const res = await handler(post("crl_read_abc", { jsonrpc: "2.0", id: "d1", method: "server/discover" }))
+
+        expect(inner).toHaveBeenCalledTimes(1)
+        expect(res).toBe(innerRes)
+    })
+
+    // (g3) a tools/list inside a batch is still filtered (same parse as the scope check).
+    it("filters a tools/list answered inside a batch", async () => {
+        vi.mocked(verifyBearer).mockResolvedValue(verified())
+        const inner = vi.fn(async () =>
+            jsonResponse([
+                { jsonrpc: "2.0", id: 1, result: {} },
+                { jsonrpc: "2.0", id: 2, result: { tools: [{ name: "get_setlist" }, { name: "create_setlist" }] } },
+            ]),
+        )
+        const handler = withScopedBearer(inner)
+        const res = await handler(
+            post("crl_read_abc", [
+                { jsonrpc: "2.0", id: 1, method: "ping" },
+                { jsonrpc: "2.0", id: 2, method: "tools/list" },
+            ]),
+        )
+        const body = (await res.json()) as Array<{ result: { tools?: Array<{ name: string }> } }>
+        expect(body[1].result.tools!.map((t) => t.name)).toEqual(["get_setlist"])
+    })
+
     // (h) transport plumbing without a body still reaches the handler.
     it("passes a GET through to the inner handler", async () => {
         vi.mocked(verifyBearer).mockResolvedValue(verified())

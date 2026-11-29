@@ -7,6 +7,9 @@ import {
     evaluateScopedJsonRpc,
     filterToolsList,
     filterToolsListSseBody,
+    parseJsonRpcCalls,
+    requestedMethods,
+    SCOPED_PROTOCOL_METHODS,
 } from "../scoped-bearer"
 
 /**
@@ -93,6 +96,26 @@ describe("evaluateScopedJsonRpc — protocol methods", () => {
                 ALLOWED,
             ),
         ).toEqual({ allow: true })
+    })
+
+    it("allows server/discover (the 2026-07-28 handshake), alone and in a batch", () => {
+        expect(
+            evaluateScopedJsonRpc({ jsonrpc: "2.0", id: "d1", method: "server/discover", params: {} }, ALLOWED),
+        ).toEqual({ allow: true })
+        expect(
+            evaluateScopedJsonRpc(
+                [
+                    { jsonrpc: "2.0", id: 1, method: "server/discover" },
+                    { jsonrpc: "2.0", id: 2, method: "tools/list" },
+                ],
+                ALLOWED,
+            ),
+        ).toEqual({ allow: true })
+        expect(SCOPED_PROTOCOL_METHODS.has("server/discover")).toBe(true)
+    })
+
+    it("the protocol allow-list is exactly the four handshake and discovery methods", () => {
+        expect([...SCOPED_PROTOCOL_METHODS].sort()).toEqual(["initialize", "ping", "server/discover", "tools/list"])
     })
 
     it("refuses any other method with JSON-RPC -32601", () => {
@@ -219,6 +242,27 @@ describe("evaluateScopedJsonRpc — batches", () => {
             error: { machine_code: string }
         }
         expect(sibling.error.machine_code).toBe("forbidden_scope")
+    })
+})
+
+describe("parseJsonRpcCalls / requestedMethods — the one parse the gate decides from", () => {
+    it("reads id, method and tool name from a single message and from each batch member", () => {
+        expect(parseJsonRpcCalls(call("get_setlist", 4))).toEqual([{ id: 4, method: "tools/call", toolName: "get_setlist" }])
+        expect(
+            parseJsonRpcCalls([{ jsonrpc: "2.0", method: "notifications/initialized" }, call("list_setlists", "b")]),
+        ).toEqual([
+            { id: null, method: "notifications/initialized", toolName: "" },
+            { id: "b", method: "tools/call", toolName: "list_setlists" },
+        ])
+    })
+
+    it("an unrecognisable member has no method (and is refused)", () => {
+        for (const bad of [null, 7, "x", { id: 1 }, { id: 1, method: "" }, { id: 1, method: 3 }]) {
+            expect(parseJsonRpcCalls(bad)[0].method, JSON.stringify(bad)).toBeNull()
+        }
+        expect(parseJsonRpcCalls([[call("get_setlist")]])[0].method).toBeNull() // a nested array
+        expect(requestedMethods([{ method: "" }, null, { method: "tools/list" }])).toEqual(["tools/list"])
+        expect(requestedMethods(null)).toEqual([])
     })
 })
 

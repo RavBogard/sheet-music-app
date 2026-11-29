@@ -39,8 +39,19 @@ export type SetlistReaderTool = (typeof SETLIST_READER_TOOLS)[number]
  * refusing them would make the credential unusable by a conformant MCP client.
  * `tools/list` is allowed but its RESULT is filtered (see `filterToolsList`) so
  * the credential never even sees the tools it cannot call.
+ *
+ * `server/discover` is the 2026-07-28 revision's handshake: a modern client
+ * sends it instead of `initialize`. SDK v1 answers it with method-not-found, so
+ * allowing it changes nothing today; after the SDK v2 move a `crl_read_`
+ * client that could not discover would be locked out. Its result carries
+ * capabilities and instructions, no tool list, so there is nothing to filter.
  */
-const PROTOCOL_METHODS = new Set(["initialize", "ping", "tools/list"])
+export const SCOPED_PROTOCOL_METHODS: ReadonlySet<string> = new Set([
+    "initialize",
+    "ping",
+    "tools/list",
+    "server/discover",
+])
 
 /** Cheap prefix test — does this raw bearer claim to be a scoped reader? */
 export function isSetlistReaderToken(raw: unknown): boolean {
@@ -58,6 +69,44 @@ type JsonRpcMessage = {
 export type ScopeDecision =
     | { allow: true }
     | { allow: false; response: unknown }
+
+/**
+ * One JSON-RPC message as the gate reads it. `method` is null when the message
+ * is not something the gate can positively recognise (not an object, a nested
+ * array, no non-empty string `method`) — such a message is refused.
+ */
+export interface JsonRpcCall {
+    id: unknown
+    method: string | null
+    /** `params.name` for a tools/call, "" when absent. */
+    toolName: string
+}
+
+function parseOne(msg: unknown): JsonRpcCall {
+    if (!msg || typeof msg !== "object" || Array.isArray(msg)) return { id: null, method: null, toolName: "" }
+    const m = msg as JsonRpcMessage
+    const method = typeof m.method === "string" && m.method ? m.method : null
+    const params = (m.params ?? {}) as Record<string, unknown>
+    const toolName = typeof params.name === "string" ? params.name : ""
+    return { id: m.id ?? null, method, toolName }
+}
+
+/**
+ * THE one place the scoped gate reads method names from a request body: a
+ * single message or a batch, each member parsed the same way. Everything the
+ * gate decides (`evaluateScopedJsonRpc`, whether to filter a tools/list
+ * response) is decided from this.
+ */
+export function parseJsonRpcCalls(body: unknown): JsonRpcCall[] {
+    return Array.isArray(body) ? body.map(parseOne) : [parseOne(body)]
+}
+
+/** The method names a request body asks for (unrecognisable members omitted). */
+export function requestedMethods(body: unknown): string[] {
+    return parseJsonRpcCalls(body)
+        .map((c) => c.method)
+        .filter((m): m is string => m !== null)
+}
 
 /**
  * Serialise a rich error envelope the same way every tool result is serialised
@@ -112,31 +161,25 @@ function methodNotAvailable(id: unknown, method: string) {
  * credential must never reach the server through a shape this gate does not
  * understand.
  */
-function evaluateOne(msg: unknown, allowedTools: readonly string[]): unknown | null {
-    if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
-        return invalidRequest()
-    }
-    const m = msg as JsonRpcMessage
-    const method = typeof m.method === "string" ? m.method : null
+function evaluateOne(call: JsonRpcCall, allowedTools: readonly string[]): unknown | null {
+    const { method } = call
     if (!method) return invalidRequest()
 
     // Notifications are fire-and-forget protocol traffic (initialized,
     // cancelled, progress). They carry no capability, so they pass.
     if (method.startsWith("notifications/")) return null
-    if (PROTOCOL_METHODS.has(method)) return null
+    if (SCOPED_PROTOCOL_METHODS.has(method)) return null
 
     if (method === "tools/call") {
-        const params = (m.params ?? {}) as Record<string, unknown>
-        const name = typeof params.name === "string" ? params.name : ""
-        if (allowedTools.includes(name)) return null
+        if (allowedTools.includes(call.toolName)) return null
         return {
             jsonrpc: "2.0",
-            id: m.id ?? null,
-            result: forbiddenScopeResult(name, allowedTools),
+            id: call.id,
+            result: forbiddenScopeResult(call.toolName, allowedTools),
         }
     }
 
-    return methodNotAvailable(m.id, method)
+    return methodNotAvailable(call.id, method)
 }
 
 /**
@@ -150,28 +193,26 @@ export function evaluateScopedJsonRpc(
     body: unknown,
     allowedTools: readonly string[],
 ): ScopeDecision {
+    const calls = parseJsonRpcCalls(body)
     if (Array.isArray(body)) {
-        const decisions = body.map((m) => evaluateOne(m, allowedTools))
+        const decisions = calls.map((c) => evaluateOne(c, allowedTools))
         if (decisions.every((d) => d === null)) return { allow: true }
         // Answer the whole batch: refused members get their own refusal;
         // members that would have been allowed get a forbidden_scope result so
         // the client never mistakes a silent drop for success.
-        const response = body.map((m, i) => {
+        const response = calls.map((c, i) => {
             const refusal = decisions[i]
             if (refusal !== null) return refusal
-            const msg = (m ?? {}) as JsonRpcMessage
-            const params = (msg.params ?? {}) as Record<string, unknown>
-            const name = typeof params.name === "string" ? params.name : ""
             return {
                 jsonrpc: "2.0",
-                id: msg.id ?? null,
-                result: forbiddenScopeResult(name, allowedTools),
+                id: c.id,
+                result: forbiddenScopeResult(c.toolName, allowedTools),
             }
         })
         return { allow: false, response }
     }
 
-    const refusal = evaluateOne(body, allowedTools)
+    const refusal = evaluateOne(calls[0], allowedTools)
     return refusal === null ? { allow: true } : { allow: false, response: refusal }
 }
 
