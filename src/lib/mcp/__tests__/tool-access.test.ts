@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import * as Tools from "../tools"
 import { registerPlatformTools } from "../platform/tools"
 import { READ_TOOLS, WRITE_TOOLS } from "../tool-access"
-import { forSurface } from "../surfaces"
+import { forSurface, OPS_TOOLS, PLATFORM_TOOLS } from "../surfaces"
 
 /**
  * Multi-tenant phase 4: every registered MCP tool is classified READ or WRITE
@@ -45,6 +45,16 @@ describe("tool classification", () => {
     it("the lists name no tool that does not exist", () => {
         const registered = new Set(all)
         expect([...READ_TOOLS, ...WRITE_TOOLS].filter((n) => !registered.has(n))).toEqual([])
+    })
+
+    it("the surface lists (OPS_TOOLS, PLATFORM_TOOLS) name no tool that does not exist", () => {
+        // A stray entry (a word that is not a tool) would silently do nothing;
+        // this makes it fail instead.
+        const registered = new Set(all)
+        expect([...OPS_TOOLS].filter((n) => !registered.has(n))).toEqual([])
+        expect([...PLATFORM_TOOLS].filter((n) => !registered.has(n))).toEqual([])
+        expect(OPS_TOOLS.size).toBeGreaterThan(40)
+        expect(PLATFORM_TOOLS.size).toBe(17)
     })
 
     it("tools that look like reads but write are classified as writes", () => {
