@@ -2,6 +2,8 @@
 import { describe, expect, it, vi } from "vitest"
 import {
     emailFrom,
+    explicitAuthInfo,
+    requestAuthInfo,
     routeAuthOpts,
     routeCaller,
     routeTenant,
@@ -129,12 +131,14 @@ describe("routeCaller / tokenOrgOf: v1 req.auth and an AuthInfo passed beside th
         expect(routeCaller(withAuth(BEARER)).tokenId).toBe("tok-1")
     })
 
-    it("reads an explicitly passed AuthInfo (v2), which wins over req.auth", () => {
+    it("routeTenant reads an explicitly passed AuthInfo; the dispatcher's tokenOrgOf reads only req.auth", () => {
         const plain = new Request("https://x.test/api/mcp", { method: "POST" })
-        expect(tokenOrgOf(plain, { authInfo: { extra: { uid: "u", orgId: "brotherslazaroff" } } })).toBe("brotherslazaroff")
-        expect(
-            tokenOrgOf(withAuth({ uid: "u", orgId: "crc" }), { authInfo: { extra: { uid: "u", orgId: "brotherslazaroff" } } }),
-        ).toBe("brotherslazaroff")
+        const bl = { authInfo: { extra: { uid: "u", orgId: "brotherslazaroff" } } }
+        expect(routeTenant(plain, bl)).toBe("brotherslazaroff")
+        expect(explicitAuthInfo(bl)).toBe(bl.authInfo)
+        expect(explicitAuthInfo({ params: {} })).toBeUndefined()
+        expect(requestAuthInfo(withAuth({ uid: "u", orgId: "crc" }))).toEqual({ extra: { uid: "u", orgId: "crc" } })
+        expect(tokenOrgOf(withAuth({ uid: "u", orgId: "crc" }))).toBe("crc")
     })
 
     it("missing auth FAILS CLOSED at the route: no AuthInfo, or no verified uid, is null — never crc", () => {
@@ -143,7 +147,7 @@ describe("routeCaller / tokenOrgOf: v1 req.auth and an AuthInfo passed beside th
         expect(routeTenant(plain)).toBeNull()
         expect(routeCaller(plain).uid).toBeNull()
         expect(tokenOrgOf(withAuth({ orgId: "brotherslazaroff" }))).toBeNull()
-        expect(tokenOrgOf(plain, { authInfo: {} })).toBeNull()
+        expect(routeTenant(plain, { authInfo: {} })).toBeNull()
     })
 
     it("a VERIFIED caller whose AuthInfo has no orgId is crc (the legacy rule verifyBearer also applies)", () => {
@@ -160,31 +164,45 @@ describe("routeCaller / tokenOrgOf: v1 req.auth and an AuthInfo passed beside th
         expect(routeAuthOpts(undefined)).toBeUndefined()
     })
 
-    it("the tenant dispatcher picks the handler from an explicit AuthInfo and forwards it", async () => {
+    const plan = async (orgId: string): Promise<TenantMcpPlan> => ({
+        orgId,
+        instructions: undefined,
+        dropTools: new Set(),
+        key: orgId,
+    })
+    function recorder(authSource?: "request" | "explicit") {
         const seen: Array<{ org: string; opts: unknown }> = []
-        const plan = async (orgId: string): Promise<TenantMcpPlan> => ({
-            orgId,
-            instructions: undefined,
-            dropTools: new Set(),
-            key: orgId,
-        })
         const dispatch = createTenantDispatcher(
             (p) => async (_req, opts) => {
                 seen.push({ org: p.orgId, opts })
                 return new Response(p.orgId)
             },
-            { plan },
+            { plan, authSource },
         )
-        const authInfo = { extra: { uid: "u", orgId: "brotherslazaroff" } }
-        const res = await dispatch(new Request("https://x.test/api/mcp", { method: "POST" }), { authInfo })
+        return { seen, dispatch }
+    }
+    const blInfo = { extra: { uid: "u", orgId: "brotherslazaroff" } }
+
+    it("default ('request'): the tenant comes only from req.auth; a passed { authInfo } is ignored and not forwarded", async () => {
+        const { seen, dispatch } = recorder()
+        const res = await dispatch(withAuth({ uid: "u", orgId: "crc" }), { authInfo: blInfo })
+        expect(await res.text()).toBe("crc")
+        expect(seen[0]).toEqual({ org: "crc", opts: undefined })
+        // No req.auth: refused, whatever was passed.
+        const none = await dispatch(new Request("https://x.test/api/mcp", { method: "POST" }), { authInfo: blInfo })
+        expect(none.status).toBe(401)
+        expect(seen).toHaveLength(1)
+    })
+
+    it("'explicit': the tenant comes only from the passed { authInfo }, which is forwarded; req.auth is ignored", async () => {
+        const { seen, dispatch } = recorder("explicit")
+        const res = await dispatch(withAuth({ uid: "u", orgId: "crc" }), { authInfo: blInfo })
         expect(await res.text()).toBe("brotherslazaroff")
-        expect(seen[0]).toEqual({ org: "brotherslazaroff", opts: { authInfo } })
-        // v1: no second argument, the tenant comes off req.auth.
-        await dispatch(withAuth({ uid: "u", orgId: "crc" }))
-        expect(seen[1]).toEqual({ org: "crc", opts: undefined })
-        // A Next.js route context in the second slot is not forwarded.
-        await dispatch(withAuth({ uid: "u", orgId: "crc" }), { params: Promise.resolve({}) } as never)
-        expect(seen[2]).toEqual({ org: "crc", opts: undefined })
+        expect(seen[0]).toEqual({ org: "brotherslazaroff", opts: { authInfo: blInfo } })
+        // req.auth alone is not enough, and a Next.js context is not auth.
+        expect((await dispatch(withAuth({ uid: "u", orgId: "crc" }))).status).toBe(401)
+        expect((await dispatch(withAuth({ uid: "u", orgId: "crc" }), { params: Promise.resolve({}) } as never)).status).toBe(401)
+        expect(seen).toHaveLength(1)
     })
 })
 

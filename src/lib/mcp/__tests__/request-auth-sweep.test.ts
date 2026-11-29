@@ -40,15 +40,23 @@ const ACCESSOR = "src/lib/mcp/request-auth.ts"
  * Reads of the word `auth` that are NOT the MCP bearer, one by one. Each entry
  * is "file :: the exact source text of the flagged node".
  */
-const UNRELATED: Record<string, string> = {
+const UNRELATED: Record<string, { text: string; count: number; why: string }[]> = {
     // These three routes are wrapped by createApiHandler (src/lib/api-wrapper.ts),
     // which authenticates a Firebase ID token / session and passes the result as
     // `ctx.auth`. That is the signed-in web user managing their own tokens, not
-    // the MCP bearer, and it is not touched by the SDK move.
-    "src/app/api/mcp/tokens/route.ts :: ctx.auth": "createApiHandler: Firebase user, not the MCP bearer",
-    "src/app/api/mcp/tokens/[id]/route.ts :: ctx.auth": "createApiHandler: Firebase user, not the MCP bearer",
-    "src/app/api/mcp/oauth/mint-test-token/route.ts :: ctx.auth": "createApiHandler: Firebase user, not the MCP bearer",
+    // the MCP bearer, and it is not touched by the SDK move. Each file may hold
+    // exactly the number of such reads it holds today; one more fails.
+    "src/app/api/mcp/tokens/route.ts": [{ text: "ctx.auth", count: 3, why: "createApiHandler: Firebase user, not the MCP bearer" }],
+    "src/app/api/mcp/tokens/[id]/route.ts": [{ text: "ctx.auth", count: 1, why: "createApiHandler: Firebase user, not the MCP bearer" }],
+    "src/app/api/mcp/oauth/mint-test-token/route.ts": [{ text: "ctx.auth", count: 2, why: "createApiHandler: Firebase user, not the MCP bearer" }],
 }
+
+/**
+ * Names a handler context or request usually goes by. Reading one of these by
+ * a computed key, iterating it, or spreading it could reach the bearer without
+ * ever spelling `authInfo`, so those are flagged too.
+ */
+const CONTEXT_NAMES = new Set(["extra", "ctx", "context", "req", "request"])
 
 const NAMES = new Set(["authInfo", "auth"])
 
@@ -80,10 +88,35 @@ function bearerReads(source: string, fileName = "x.ts"): string[] {
             // Reflect.get(x, "authInfo"), Object.getOwnPropertyDescriptor(x, "auth"), _.get(x, "authInfo")…
             hit(node)
         }
+        else if (isContextRead(node)) hit(node)
         ts.forEachChild(node, visit)
     }
     visit(sf)
     return hits
+}
+
+function isContextName(n: ts.Node | undefined): boolean {
+    return !!n && ts.isIdentifier(n) && CONTEXT_NAMES.has(n.text)
+}
+
+/**
+ * extra[k] / ctx[someExpr] (any key that is not a string literal), spreading
+ * `...extra` / `{ ...ctx }`, and Object.entries / values / keys / assign /
+ * getOwnPropertyNames / getOwnPropertyDescriptors over one of those names.
+ */
+function isContextRead(node: ts.Node): boolean {
+    if (ts.isElementAccessExpression(node) && isContextName(node.expression) && literal(node.argumentExpression) === null) return true
+    if ((ts.isSpreadElement(node) || ts.isSpreadAssignment(node)) && isContextName(node.expression)) return true
+    if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) &&
+        node.expression.expression.text === "Object" &&
+        ["entries", "values", "keys", "assign", "getOwnPropertyNames", "getOwnPropertyDescriptors"].includes(node.expression.name.text) &&
+        node.arguments.some(isContextName)
+    )
+        return true
+    return false
 }
 
 function walk(dir: string): string[] {
@@ -129,6 +162,19 @@ describe("request-auth is the only reader of the verified bearer", () => {
             "function f({ http: { authInfo } }: Ctx) {}",
         ]
         for (const s of spellings) expect(bearerReads(s), s).toHaveLength(1)
+        // A context read by a computed key, iterated, or spread.
+        for (const s of [
+            'const k = "authInfo"; const a = extra[k]',
+            "const a = ctx[keyFor()]",
+            "const pairs = Object.entries(extra)",
+            "for (const v of Object.values(ctx)) {}",
+            "const copy = { ...request }",
+            "fn(...context)",
+            "Object.assign(target, req)",
+        ])
+            expect(bearerReads(s), s).toHaveLength(1)
+        // Not reads: a literal key that is not auth, other object names.
+        expect(bearerReads('const h = req["headers"]\nconst x = other[k]\nconst o = { ...opts }')).toEqual([])
         // Not reads: declaring the property, comments, other names.
         expect(
             bearerReads(
@@ -147,24 +193,29 @@ describe("request-auth is the only reader of the verified bearer", () => {
         expect(bearerReads(fs.readFileSync(path.join(ROOT, ACCESSOR), "utf8")).length).toBeGreaterThanOrEqual(3)
     })
 
-    it("no other file reads authInfo or auth", () => {
+    it("no other file reads authInfo or auth, and each allow-listed file holds exactly its listed count", () => {
         const offenders: string[] = []
         for (const f of files) {
             const r = rel(f)
             if (r === ACCESSOR) continue
+            const left = new Map((UNRELATED[r] ?? []).map((e) => [e.text, e.count]))
             for (const h of bearerReads(fs.readFileSync(f, "utf8"), f)) {
                 const text = h.replace(/^\d+: /, "")
-                if (UNRELATED[`${r} :: ${text}`] !== undefined) continue
+                const n = left.get(text) ?? 0
+                if (n > 0) {
+                    left.set(text, n - 1)
+                    continue
+                }
                 offenders.push(`${r}:${h}`)
             }
+            // Fewer than listed: the allow-list is stale and must shrink.
+            for (const [text, n] of left) if (n > 0) offenders.push(`${r}: allow-list expects ${n} more "${text}" than the file has`)
         }
         expect(offenders).toEqual([])
     })
 
-    it("every allow-list entry still matches something (no stale exemptions)", () => {
-        const all = new Set(
-            files.flatMap((f) => bearerReads(fs.readFileSync(f, "utf8"), f).map((h) => `${rel(f)} :: ${h.replace(/^\d+: /, "")}`)),
-        )
-        expect(Object.keys(UNRELATED).filter((k) => !all.has(k))).toEqual([])
+    it("every allow-listed file is still scanned (no stale exemptions)", () => {
+        const scanned = new Set(files.map(rel))
+        expect(Object.keys(UNRELATED).filter((f) => !scanned.has(f))).toEqual([])
     })
 })

@@ -159,15 +159,43 @@ function createSurfaceHandler(
  * Desktop config and it must keep working), and ops is `/api/ops` →
  * `/api/ops/mcp`.
  */
-export function buildMcpHandler(surface: Surface, basePath: string) {
+export interface BuildMcpHandlerOptions {
+    /**
+     * Off (default, and every route today): the caller comes ONLY from the
+     * bearer withMcpAuth verifies; the exported handler drops any second
+     * argument (Next.js passes its own context there), so nothing a caller
+     * supplies can choose a tenant.
+     *
+     * On: the route module verifies the bearer itself and passes
+     * `{ authInfo }` as the second argument (the SDK v2 shape); the tenant
+     * dispatcher reads only that, and ignores the Request's AuthInfo. A
+     * constant in the route module, never derived from the request.
+     */
+    routeVerifiesBearer?: boolean
+}
+
+export function buildMcpHandler(surface: Surface, basePath: string, options: BuildMcpHandlerOptions = {}) {
+    const explicit = options.routeVerifiesBearer === true
+
+    // mcp-handler's own 401 for this route (the challenge pinned by
+    // mt-p3-mcp-challenge.golden.test.ts): withMcpAuth with a verifier that
+    // finds no bearer. The dispatcher answers with it when it has no caller.
+    const challenge = async (req: Request): Promise<Response> =>
+        withMcpAuth(
+            async () => new Response(null, { status: 500 }),
+            async () => undefined,
+            { required: true, resourceUrl: await mcpPublicOrigin(req) },
+        )(req)
+
     // Multi-tenant phase 4: the authoring surface dispatches by the token's
     // tenant (the AuthInfo withMcpAuth below sets on the request, read through
     // request-auth.ts) to a cached handler with that tenant's instructions and
     // tool list. Ops keeps one handler.
     const baseHandler =
         surface === "authoring"
-            ? createTenantDispatcher((plan) =>
-                  createSurfaceHandler(surface, basePath, plan.instructions, plan.dropTools, plan.orgId),
+            ? createTenantDispatcher(
+                  (plan) => createSurfaceHandler(surface, basePath, plan.instructions, plan.dropTools, plan.orgId),
+                  { authSource: explicit ? "explicit" : "request", unauthenticated: challenge },
               )
             : createSurfaceHandler(surface, basePath, OPS_INSTRUCTIONS)
 
@@ -175,10 +203,9 @@ export function buildMcpHandler(surface: Surface, basePath: string) {
     // request tenant's address (mcpPublicOrigin), the same origin the
     // .well-known metadata routes use.
     //
-    // The optional second argument (`{ authInfo }`, how SDK v2's route hands
-    // over the verified bearer) is carried through every wrapper to the
-    // dispatcher unchanged. On v1 it is always absent and withMcpAuth's
-    // `req.auth` is what the dispatcher reads.
+    // With routeVerifiesBearer the route's `{ authInfo }` is carried through
+    // every wrapper to the dispatcher unchanged; without it there is no second
+    // argument anywhere below the exported handler.
     const authedHandler = async (req: Request, opts?: RouteOpts): Promise<Response> =>
         withMcpAuth(
             (r: Request) => (opts ? baseHandler(r, opts) : baseHandler(r)),
@@ -200,8 +227,8 @@ export function buildMcpHandler(surface: Surface, basePath: string) {
     // bodies and the `text/event-stream` frames mcp-handler returns.
     const remapped = wrapWithValidationRemap(scopedHandler)
 
-    // The exported route handler. Next.js calls it with its own context as the
-    // second argument; routeAuthOpts keeps only a real `{ authInfo }`.
+    // The exported route handler.
+    if (!explicit) return (req: Request, _ctx?: unknown): Promise<Response> => remapped(req)
     return (req: Request, ctx?: unknown): Promise<Response> => {
         const opts = routeAuthOpts(ctx)
         return opts ? remapped(req, opts) : remapped(req)

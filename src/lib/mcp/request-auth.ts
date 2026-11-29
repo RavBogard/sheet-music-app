@@ -122,8 +122,23 @@ export function routeCaller(req: Request, opts?: RouteAuthSource): McpCaller {
  *     leaves the field out.
  */
 export function routeTenant(req: Request, opts?: RouteAuthSource): OrgId | null {
-    const c = routeCaller(req, opts)
+    return tenantOf(routeAuthInfo(req, opts))
+}
+
+/** The same fail-closed tenant rule, for an AuthInfo already chosen. */
+export function tenantOf(info: AuthInfoLike | undefined): OrgId | null {
+    const c = callerOf(info)
     return c.uid ? c.orgId : null
+}
+
+/** Only the AuthInfo mcp-handler v1's withMcpAuth set on the Request (never a passed argument). */
+export function requestAuthInfo(req: Request): AuthInfoLike | undefined {
+    return (req as RequestWithAuth).auth
+}
+
+/** Only an explicitly passed `{ authInfo }` (never the Request's). */
+export function explicitAuthInfo(opts: unknown): AuthInfoLike | undefined {
+    return routeAuthOpts(opts)?.authInfo
 }
 
 /**

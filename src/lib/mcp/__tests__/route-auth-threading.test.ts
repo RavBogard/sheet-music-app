@@ -45,18 +45,21 @@ import { buildMcpHandler } from "@/lib/mcp/build-handler"
 import { withTenantPin } from "@/lib/mcp/tenant-tools"
 
 type RouteFn = (req: Request, ctx?: unknown) => Promise<Response>
+/** Every route today: the switch is off. */
 const authoring = buildMcpHandler("authoring", "/api") as RouteFn
+/** What a v2 route that verifies the bearer itself would build. */
+const optIn = buildMcpHandler("authoring", "/api", { routeVerifiesBearer: true }) as RouteFn
 
-function rpc(body: unknown, token = "crl_live_x"): Request {
+function rpc(body: unknown, token: string | null = "crl_live_x", host = "www.centralreform.live"): Request {
     return new Request("https://internal.vercel/api/mcp", {
         method: "POST",
         headers: {
-            host: "www.centralreform.live",
-            "x-forwarded-host": "www.centralreform.live",
+            host,
+            "x-forwarded-host": host,
             "x-forwarded-proto": "https",
             "content-type": "application/json",
             accept: "application/json, text/event-stream",
-            authorization: `Bearer ${token}`,
+            ...(token ? { authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify(body),
     })
@@ -84,35 +87,18 @@ beforeEach(() => {
     state.kind = null
 })
 
-describe("the { authInfo } argument reaches the tenant dispatcher through every wrapper", () => {
-    it("a v2-style call with a Brothers Lazaroff AuthInfo is served by BL's server (no mixer tools)", async () => {
-        const crcList = await toolNames(await authoring(rpc(LIST)))
-        expect(crcList).toContain("get_mix")
-        // The verifier says crc; the explicit argument says brotherslazaroff.
-        const blList = await toolNames(await authoring(rpc(LIST), v2("brotherslazaroff")))
-        expect(blList).not.toContain("get_mix")
-        expect(blList.length).toBeLessThan(crcList.length)
-        // Same answer as a v1 BL bearer.
-        state.orgId = "brotherslazaroff"
-        expect(await toolNames(await authoring(rpc(LIST)))).toEqual(blList)
+describe("switch OFF (every route today): a caller-supplied second argument is dropped at the exported handler", () => {
+    it("the review's probe: a valid CRC bearer plus an injected BL { authInfo } gets CRC's own tools", async () => {
+        const plain = await toolNames(await authoring(rpc(LIST)))
+        expect(plain).toContain("get_mix")
+        const probed = await toolNames(await authoring(rpc(LIST), v2("brotherslazaroff")))
+        expect(probed).toEqual(plain)
     })
 
-    it("also through the crl_read_ gate's scoped branch (tools/list filtered, then served by BL)", async () => {
-        state.kind = "setlist_reader"
-        const names = await toolNames(await authoring(rpc(LIST, "crl_read_x"), v2("brotherslazaroff")))
-        expect(names.sort()).toEqual(["get_congregation_context", "get_setlist", "list_setlists"])
-    })
-
-    it("a Next.js route context in the second slot is ignored, never taken for auth", async () => {
+    it("a Next.js route context in the second slot changes nothing", async () => {
         state.orgId = "brotherslazaroff"
         const viaCtx = await toolNames(await authoring(rpc(LIST), { params: Promise.resolve({}) }))
         expect(viaCtx).not.toContain("get_mix") // the verifier's BL, not a crc default
-    })
-
-    it("FAILS CLOSED: an explicit AuthInfo with no verified uid is refused 401, not served as crc", async () => {
-        const res = await authoring(rpc(LIST), v2("crc", null))
-        expect(res.status).toBe(401)
-        expect(await res.json()).toEqual({ error: "invalid_token", error_description: "No authorization provided" })
     })
 
     it("a verified caller whose AuthInfo carries no orgId is served as crc (the legacy rule)", async () => {
@@ -121,9 +107,52 @@ describe("the { authInfo } argument reaches the tenant dispatcher through every 
     })
 })
 
+describe("switch ON (routeVerifiesBearer): only the explicit { authInfo }, carried through every wrapper", () => {
+    it("an explicit BL AuthInfo is served by BL's server; the verifier's crc on req.auth is ignored", async () => {
+        const crcList = await toolNames(await authoring(rpc(LIST)))
+        const blList = await toolNames(await optIn(rpc(LIST), v2("brotherslazaroff")))
+        expect(blList).not.toContain("get_mix")
+        expect(blList.length).toBeLessThan(crcList.length)
+        state.orgId = "brotherslazaroff"
+        expect(await toolNames(await authoring(rpc(LIST)))).toEqual(blList)
+    })
+
+    it("also through the crl_read_ gate's scoped branch", async () => {
+        state.kind = "setlist_reader"
+        const names = await toolNames(await optIn(rpc(LIST, "crl_read_x"), v2("brotherslazaroff")))
+        expect(names.sort()).toEqual(["get_congregation_context", "get_setlist", "list_setlists"])
+    })
+
+    it("req.auth alone is not enough: no explicit AuthInfo (or a Next.js context) is refused 401", async () => {
+        expect((await optIn(rpc(LIST))).status).toBe(401)
+        expect((await optIn(rpc(LIST), { params: Promise.resolve({}) })).status).toBe(401)
+    })
+
+    it("FAILS CLOSED: an explicit AuthInfo with no verified uid is refused 401, not served as crc", async () => {
+        const res = await optIn(rpc(LIST), v2("crc", null))
+        expect(res.status).toBe(401)
+        expect(await res.json()).toEqual({ error: "invalid_token", error_description: "No authorization provided" })
+    })
+
+    it("the dispatcher's 401 carries the same challenge as mcp-handler's own 401, on both tenants' addresses", async () => {
+        for (const host of ["www.centralreform.live", "www.brotherslazaroff.live"]) {
+            const theirs = await authoring(rpc(LIST, null, host)) // no bearer: mcp-handler answers
+            const ours = await optIn(rpc(LIST, "crl_live_x", host)) // bearer, no explicit AuthInfo: the dispatcher answers
+            expect(theirs.status).toBe(401)
+            expect(ours.status).toBe(401)
+            const www = theirs.headers.get("www-authenticate")
+            expect(www).toContain("resource_metadata=")
+            expect(www).toContain(host === "www.centralreform.live" ? "centralreform" : "brotherslazaroff")
+            expect(ours.headers.get("www-authenticate")).toBe(www)
+            expect(ours.headers.get("content-type")).toBe(theirs.headers.get("content-type"))
+            expect(await ours.text()).toBe(await theirs.text())
+        }
+    })
+})
+
 describe("a tool context whose tenant differs from the route's tenant is refused (withTenantPin)", () => {
     it("through the real handler: routed to BL by the explicit AuthInfo, the tool sees crc → tenant_mismatch, tool not run", async () => {
-        const res = await authoring(
+        const res = await optIn(
             rpc({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_setlists", arguments: {} } }),
             v2("brotherslazaroff"),
         )
@@ -136,7 +165,7 @@ describe("a tool context whose tenant differs from the route's tenant is refused
 
     it("a malformed call is still answered with the validation envelope first", async () => {
         const r = await result(
-            await authoring(
+            await optIn(
                 rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_setlist", arguments: {} } }),
                 v2("brotherslazaroff"),
             ),
