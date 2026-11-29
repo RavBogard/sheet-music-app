@@ -1,4 +1,6 @@
 import { z } from "zod"
+import { uidFrom } from "@/lib/mcp/request-auth"
+import type { AuthExtra } from "@/lib/mcp/org-context"
 import { registerPeopleAccessTools } from "./people-access"
 import { DurationSecSchema, GigPatchSchema, SingerKeysSchema, TranspositionSchema } from "@/lib/gig/model"
 import { KNOWN_COLLECTIONS, LIBRARY_DISPLAY_ORDER } from "@/lib/library/collections"
@@ -526,24 +528,14 @@ export const bulkPatchEntrySchema = z.object({
 })
 
 /**
- * Registers the MCP tools. Each tool resolves the authenticated uid from
- * `extra.authInfo` (set by withMcpAuth → verifyBearer in the route) and
+ * Registers the MCP tools. Each tool resolves the authenticated uid from its
+ * handler context through `uidFrom` (request-auth.ts, the one reader of the
+ * bearer verifyBearer checked in the route) and
  * delegates to the plain functions in ./setlists, ./library, ./setlist-write.
  *
  * Phase 4a — read tools (registerReadTools). Phase 4b — write tools
  * (registerWriteTools), owner-scoped to the caller's own setlists.
  */
-
-/** Minimal structural type — decoupled from the SDK's internal extra shape. */
-type AuthExtra = { authInfo?: { extra?: Record<string, unknown> } }
-
-function uidFrom(extra: AuthExtra): string {
-    const uid = extra.authInfo?.extra?.uid
-    if (typeof uid !== "string" || !uid) {
-        throw new Error("Unauthenticated MCP request")
-    }
-    return uid
-}
 
 /**
  * Cycle-3 REG-002 — uniform rich-error normalizer applied to every MCP

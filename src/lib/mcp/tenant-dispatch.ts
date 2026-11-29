@@ -3,10 +3,10 @@ import { logger } from "@/lib/logger"
 import { getOrgConfig } from "@/lib/org/get-org-config"
 import { listTenantMembers } from "@/lib/org/access"
 import type { OrgConfig } from "@/lib/org/config-schema"
-import { DEFAULT_ORG_ID } from "@/lib/org/registry"
 import type { OrgId } from "@/lib/org/types"
 import { agentGuideModeOf, tenantInstructions } from "@/lib/mcp/agent-guide"
 import { droppedToolsFor } from "@/lib/mcp/tenant-tools"
+import { routeCaller, type RouteAuthSource } from "@/lib/mcp/request-auth"
 
 /**
  * Multi-tenant phase 4: the authoring MCP server answers each request with the
@@ -16,7 +16,15 @@ import { droppedToolsFor } from "@/lib/mcp/tenant-tools"
  * features remove (phase 6: every tenant).
  */
 
-export type RouteHandler = (req: Request) => Promise<Response>
+/**
+ * The second argument is how the verified bearer arrives once the route
+ * verifies it itself (SDK v2's `handler.fetch(req, { authInfo })`). Today
+ * mcp-handler v1's withMcpAuth calls the dispatcher with the Request alone and
+ * the bearer rides on the Request; request-auth.ts reads whichever is there.
+ */
+export type RouteOpts = RouteAuthSource
+
+export type RouteHandler = (req: Request, opts?: RouteOpts) => Promise<Response>
 
 export interface TenantMcpPlan {
     orgId: OrgId
@@ -80,10 +88,9 @@ export async function planTenantMcp(orgId: OrgId): Promise<TenantMcpPlan> {
 
 export const TENANT_HANDLER_MAX = 50
 
-/** The token's tenant as withMcpAuth stashed it on the request. */
-export function tokenOrgOf(req: Request): OrgId {
-    const orgId = (req as Request & { auth?: { extra?: Record<string, unknown> } }).auth?.extra?.orgId
-    return typeof orgId === "string" && orgId ? orgId : DEFAULT_ORG_ID
+/** The token's tenant: from the AuthInfo passed in, else the one withMcpAuth stashed on the request. */
+export function tokenOrgOf(req: Request, opts?: RouteOpts): OrgId {
+    return routeCaller(req, opts).orgId
 }
 
 export function createTenantDispatcher(
@@ -94,8 +101,8 @@ export function createTenantDispatcher(
     const max = opts?.max ?? TENANT_HANDLER_MAX
     const cache = new Map<string, RouteHandler>()
 
-    const dispatch = async (req: Request): Promise<Response> => {
-        const p = await plan(tokenOrgOf(req))
+    const dispatch = async (req: Request, routeOpts?: RouteOpts): Promise<Response> => {
+        const p = await plan(tokenOrgOf(req, routeOpts))
         let handler = cache.get(p.key)
         if (handler) {
             cache.delete(p.key)
@@ -108,7 +115,7 @@ export function createTenantDispatcher(
             if (oldest === undefined) break
             cache.delete(oldest)
         }
-        return handler(req)
+        return routeOpts ? handler(req, routeOpts) : handler(req)
     }
     return Object.assign(dispatch, { cacheSize: () => cache.size })
 }

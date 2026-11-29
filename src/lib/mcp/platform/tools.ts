@@ -3,6 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { richError } from "@/lib/mcp/errors"
 import type { AuthExtra } from "@/lib/mcp/org-context"
+import { toolCaller, UNAUTHENTICATED } from "@/lib/mcp/request-auth"
 import { FEATURE_KEYS } from "@/lib/org/config-schema"
 import { TenantAddressError } from "@/lib/platform/tenant-address"
 import { VercelApiError } from "@/lib/platform/vercel"
@@ -44,10 +45,9 @@ import { logger } from "@/lib/logger"
  */
 
 function actorFrom(extra: AuthExtra): Actor {
-    const e = extra.authInfo?.extra
-    const uid = e?.uid
-    if (typeof uid !== "string" || !uid) throw new Error("Unauthenticated MCP request")
-    return { uid, email: typeof e?.email === "string" ? e.email : null, via: "claude" }
+    const { uid, email } = toolCaller(extra)
+    if (!uid) throw new Error(UNAUTHENTICATED)
+    return { uid, email, via: "claude" }
 }
 
 function result(data: unknown) {

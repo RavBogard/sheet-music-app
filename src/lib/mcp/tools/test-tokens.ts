@@ -1,4 +1,6 @@
 import { z } from "zod"
+import { uidFrom } from "@/lib/mcp/request-auth"
+import type { AuthExtra } from "@/lib/mcp/org-context"
 import * as Sentry from "@sentry/nextjs"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { randomBytes } from "crypto"
@@ -1498,16 +1500,6 @@ export async function disableExpiredLoginableAccounts(
 }
 
 // ─── MCP tool registration ──────────────────────────────────────────────────
-
-type AuthExtra = { authInfo?: { extra?: Record<string, unknown> } }
-
-function uidFrom(extra: AuthExtra): string {
-    const uid = extra.authInfo?.extra?.uid
-    if (typeof uid !== "string" || !uid) {
-        throw new Error("Unauthenticated MCP request")
-    }
-    return uid
-}
 
 export const createTestAccountSchema = {
     role: TEST_ROLE.describe(

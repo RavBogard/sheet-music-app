@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { uidFrom } from "@/lib/mcp/request-auth"
 import { KNOWN_COLLECTIONS } from "@/lib/library/collections"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import {
@@ -58,15 +59,6 @@ function batchResult(result: unknown) {
         structuredContent: result as Record<string, unknown>,
         isError: isErrorEnvelope(result),
     }
-}
-
-/** Same uid extraction as every other tool in `tools/index.ts`. */
-function uidFrom(extra: AuthExtra): string {
-    const uid = extra.authInfo?.extra?.uid
-    if (typeof uid !== "string" || !uid) {
-        throw new Error("Unauthenticated MCP request")
-    }
-    return uid
 }
 
 // ─── shared schema fragments ─────────────────────────────────────────────────

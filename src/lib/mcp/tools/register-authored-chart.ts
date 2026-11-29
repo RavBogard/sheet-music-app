@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { uidFrom } from "@/lib/mcp/request-auth"
 import { KNOWN_COLLECTIONS } from "@/lib/library/collections"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { orgFrom, type AuthExtra } from "@/lib/mcp/org-context"
@@ -14,12 +15,6 @@ import { createChart, type CreateChartArgs, type CreateChartResult } from "./aut
  * commit only when they say so) because a fresh conversation learns the
  * workflow from `tools/list` alone.
  */
-
-function uidFrom(extra: AuthExtra): string {
-    const uid = extra.authInfo?.extra?.uid
-    if (typeof uid !== "string" || !uid) throw new Error("Unauthenticated MCP request")
-    return uid
-}
 
 const chordProLine = z
     .string()

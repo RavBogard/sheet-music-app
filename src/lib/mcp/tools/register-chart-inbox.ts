@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { uidFrom } from "@/lib/mcp/request-auth"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 
 import { getFirestore, initAdmin } from "@/lib/firebase-admin"
@@ -47,14 +48,6 @@ function jsonResult(result: unknown) {
         structuredContent: result as Record<string, unknown>,
         isError: isErrorEnvelope(result),
     }
-}
-
-function uidFrom(extra: AuthExtra): string {
-    const uid = extra.authInfo?.extra?.uid
-    if (typeof uid !== "string" || !uid) {
-        throw new Error("Unauthenticated MCP request")
-    }
-    return uid
 }
 
 function db(): FirebaseFirestore.Firestore {

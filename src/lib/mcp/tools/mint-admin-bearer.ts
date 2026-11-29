@@ -1,4 +1,6 @@
 import { z } from "zod"
+import { uidFrom, tokenIdentityFrom } from "@/lib/mcp/request-auth"
+import type { AuthExtra } from "@/lib/mcp/org-context"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { FieldValue, Timestamp } from "firebase-admin/firestore"
 import { initAdmin, getFirestore } from "@/lib/firebase-admin"
@@ -400,35 +402,6 @@ export async function revokeMintedBearerCore(
 }
 
 // ─── MCP tool registration ───────────────────────────────────────────────────
-
-type AuthExtra = { authInfo?: { extra?: Record<string, unknown> } }
-
-function uidFrom(extra: AuthExtra): string {
-    const uid = extra.authInfo?.extra?.uid
-    if (typeof uid !== "string" || !uid) {
-        throw new Error("Unauthenticated MCP request")
-    }
-    return uid
-}
-
-/**
- * Resolve the caller's full token identity (uid + own tokenId + parentTokenId)
- * from the AuthInfo extras the MCP route plumbs through `verifyBearer`. Required
- * by mint_admin_bearer to enforce root-only minting.
- */
-function tokenIdentityFrom(extra: AuthExtra): MintAdminBearerCaller {
-    const e = extra.authInfo?.extra ?? {}
-    const uid = e.uid
-    const tokenId = e.tokenId
-    if (typeof uid !== "string" || !uid || typeof tokenId !== "string" || !tokenId) {
-        throw new Error("Unauthenticated MCP request")
-    }
-    const parentTokenId =
-        typeof e.parentTokenId === "string" && e.parentTokenId ? e.parentTokenId : null
-    const orgId: OrgId =
-        typeof e.orgId === "string" && e.orgId ? e.orgId : DEFAULT_ORG_ID
-    return { uid, tokenId, parentTokenId, orgId }
-}
 
 function jsonResult(data: unknown) {
     return {

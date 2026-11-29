@@ -1,20 +1,25 @@
 import { DEFAULT_ORG_ID } from "@/lib/org/registry"
 import type { OrgId } from "@/lib/org/types"
 import { stampNewChartIfShared } from "@/lib/library/visibility-job"
+import { toolCaller, UNAUTHENTICATED, type ToolAuthSource } from "@/lib/mcp/request-auth"
 
 /**
  * v11-02-01: the single seam for resolving an MCP caller's tenant inside a tool
  * handler.
  *
  * The MCP route (src/app/api/mcp/route.ts) stashes the verified bearer's
- * resolved `orgId` on `AuthInfo.extra` alongside `uid`. Read/write tools call
+ * resolved `orgId` on the AuthInfo alongside `uid` (read only through
+ * request-auth.ts, which accepts both the SDK v1 and v2 handler shapes). Read/write tools call
  * `orgFrom(extra)` to learn which tenant to filter reads by (v11-02-02) and
  * stamp writes with (v11-02-03). In v11-02-01 this seam exists but no tool
  * consumes it yet — the plan is behavior-neutral (every caller resolves crc).
  */
 
-/** Minimal structural type — decoupled from the SDK's internal extra shape. */
-export type AuthExtra = { authInfo?: { extra?: Record<string, unknown> } }
+/**
+ * What a tool handler gets as its last argument (SDK v1 `extra` or v2 `ctx`).
+ * Read only through request-auth.ts.
+ */
+export type AuthExtra = ToolAuthSource
 
 /**
  * Resolve the caller's tenant from the AuthInfo extras. Returns the bearer's
@@ -27,13 +32,9 @@ export type AuthExtra = { authInfo?: { extra?: Record<string, unknown> } }
  * (unauthenticated) context fails identically to one that resolves uid.
  */
 export function orgFrom(extra: AuthExtra): OrgId {
-    const e = extra.authInfo?.extra
-    const uid = e?.uid
-    if (typeof uid !== "string" || !uid) {
-        throw new Error("Unauthenticated MCP request")
-    }
-    const orgId = e?.orgId
-    return typeof orgId === "string" && orgId ? orgId : DEFAULT_ORG_ID
+    const caller = toolCaller(extra)
+    if (!caller.uid) throw new Error(UNAUTHENTICATED)
+    return caller.orgId
 }
 
 /**
@@ -91,7 +92,5 @@ export async function stampOrg(
  * themselves.
  */
 export function isReadOnlyToken(extra: AuthExtra | null | undefined): boolean {
-    const e = extra?.authInfo?.extra
-    if (!e) return false
-    return e.kind === "view_as" || e.readOnly === true
+    return toolCaller(extra).readOnly
 }

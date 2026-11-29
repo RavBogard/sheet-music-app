@@ -154,8 +154,9 @@ function createSurfaceHandler(
  */
 export function buildMcpHandler(surface: Surface, basePath: string) {
     // Multi-tenant phase 4: the authoring surface dispatches by the token's
-    // tenant (req.auth, set by withMcpAuth below) to a cached handler with that
-    // tenant's instructions and tool list. Ops keeps one handler.
+    // tenant (the AuthInfo withMcpAuth below sets on the request, read through
+    // request-auth.ts) to a cached handler with that tenant's instructions and
+    // tool list. Ops keeps one handler.
     const baseHandler =
         surface === "authoring"
             ? createTenantDispatcher((plan) =>

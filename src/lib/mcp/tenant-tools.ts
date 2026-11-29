@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { OrgConfig, OrgFeatures } from "@/lib/org/config-schema"
 import { featuresOf, type FeatureKey } from "@/lib/org/features-client"
-import { DEFAULT_ORG_ID } from "@/lib/org/registry"
+import { toolCaller, type ToolAuthSource } from "@/lib/mcp/request-auth"
 import type { OrgId } from "@/lib/org/types"
 
 /**
@@ -105,12 +105,9 @@ export function featureOffResult(key: FeatureKey, orgId: OrgId) {
     }
 }
 
-type ExtraLike = { authInfo?: { extra?: Record<string, unknown> } } | undefined
-
 /** The caller's tenant without throwing (the tool's own uid check still runs). */
-function callerOrg(extra: ExtraLike): OrgId {
-    const orgId = extra?.authInfo?.extra?.orgId
-    return typeof orgId === "string" && orgId ? orgId : DEFAULT_ORG_ID
+function callerOrg(extra: ToolAuthSource | undefined): OrgId {
+    return toolCaller(extra).orgId
 }
 
 export type FeatureCheck = (orgId: OrgId, key: FeatureKey) => Promise<boolean>
@@ -134,7 +131,7 @@ export function withFeatureGates(server: McpServer, isOn: FeatureCheck): McpServ
                 if (key && typeof args[last] === "function") {
                     const handler = args[last] as (...a: unknown[]) => unknown
                     args[last] = async (...callArgs: unknown[]) => {
-                        const orgId = callerOrg(callArgs[callArgs.length - 1] as ExtraLike)
+                        const orgId = callerOrg(callArgs[callArgs.length - 1] as ToolAuthSource | undefined)
                         if (!(await isOn(orgId, key))) return featureOffResult(key, orgId)
                         return handler(...callArgs)
                     }

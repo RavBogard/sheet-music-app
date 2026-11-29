@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { uidFrom, emailFrom } from "@/lib/mcp/request-auth";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import { getTenantAccess, hasTenantRole } from "@/lib/org/access";
@@ -30,18 +31,6 @@ function jsonResult(data: unknown) {
     structuredContent: data as Record<string, unknown>,
     isError: isErrorEnvelope(data),
   };
-}
-
-function uidFrom(extra: AuthExtra): string {
-  const uid = extra.authInfo?.extra?.uid;
-  if (typeof uid !== "string" || !uid)
-    throw new Error("Unauthenticated MCP request");
-  return uid;
-}
-
-function emailFrom(extra: AuthExtra): string | null {
-  const e = extra.authInfo?.extra?.email;
-  return typeof e === "string" && e ? e : null;
 }
 
 const KIND_CODE: Record<PlatformError["kind"], string> = {
