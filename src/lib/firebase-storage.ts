@@ -63,8 +63,10 @@ export function getRecordingStoragePath(recordingId: string, ext: string): strin
 /**
  * Build the list of candidate paths for a file ID,
  * trying both the original and hyphenated variant.
+ * Exported so download_chart can sign a read URL on the object it found
+ * (src/lib/mcp/tools/chart-download-url.ts) instead of carrying its bytes.
  */
-function getCandidatePaths(fileId: string, mimeType?: string): string[] {
+export function getCandidatePaths(fileId: string, mimeType?: string): string[] {
     const altFileId = fileId.replace(/_/g, '-')
     const fileIdsToTry = fileId === altFileId ? [fileId] : [fileId, altFileId]
 

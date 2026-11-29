@@ -310,11 +310,11 @@ describe("wait_for_setlist_change (emulator)", () => {
         const result = await waitForSetlistChange("u", {
             setlistId: SETLIST_ID,
             sinceVersion: 1,
-            timeoutSec: 9999, // would be clamped to 60
+            timeoutSec: 9999, // would be clamped to the 45 s ceiling
         })
         if ("error" in result) throw new Error(typeof result.error === "string" ? result.error : JSON.stringify(result.error))
         expect(result.changed).toBe(true)
         // Sanity check that the constant is exposed.
-        expect(WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC).toBe(60)
+        expect(WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC).toBe(45)
     })
 })

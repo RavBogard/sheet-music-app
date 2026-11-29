@@ -19,7 +19,7 @@ import {
  *
  * Fits cleanly inside MCP's request/response model — no SSE plumbing, no
  * reconnect logic, no token-refresh dance. Agents chain successive calls
- * if they want to wait longer than 60 seconds.
+ * if they want to wait longer than WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC.
  *
  * Why long-poll over real SSE: see `.paul/research/w-plans/W-004-bidirectional-sync.md`.
  * In short — MCP's transport doesn't have a clean streaming idiom yet, and
@@ -30,7 +30,7 @@ import {
 export interface WaitForSetlistChangeArgs {
     setlistId: string
     sinceVersion: number
-    /** Default 30, clamped to [1, 60]. Vercel function timeout headroom. */
+    /** Default 30, clamped to [1, WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC]. */
     timeoutSec?: number
     /** When true, the response includes the full get_setlist payload. */
     includeFullState?: boolean
@@ -51,13 +51,28 @@ export interface WaitForSetlistChangeResult {
     setlist?: unknown // full get_setlist payload when includeFullState
     /** Tool will set `timedOut: true` instead of `changed: false` for clarity. */
     timedOut?: boolean
+    /** On a timeout: what to do next (call again). */
+    hint?: string
 }
 
 // Cycle-2 REG-001b: errors return the canonical rich envelope.
 export type WaitForSetlistChangeError = RichErrorEnvelope
 
-export const WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC = 60
+/**
+ * The real ceiling on one wait. Every MCP route has `maxDuration = 60`
+ * (src/app/api/{mcp,ops/mcp,platform/mcp}/route.ts); a 60-second wait plus
+ * auth, the tenant plan and the Firestore reads around it was cut off by the
+ * platform and the caller saw a dead call. 45 leaves 15 seconds for all of
+ * that. `wait-for-setlist-change-cap.test.ts` holds this against the routes.
+ */
+export const WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC = 45
+/** What the schema still accepts (older callers pass 60); anything above the ceiling waits the ceiling. */
+export const WAIT_FOR_SETLIST_CHANGE_ACCEPTED_TIMEOUT_SEC = 60
 export const WAIT_FOR_SETLIST_CHANGE_DEFAULT_TIMEOUT_SEC = 30
+
+function timedOutHint(currentVersion: number): string {
+    return `No change yet. Call wait_for_setlist_change again with sinceVersion ${currentVersion} to keep waiting.`
+}
 
 /**
  * Take a single snapshot of setlist + tracks state and synthesize the
@@ -150,6 +165,9 @@ export async function waitForSetlistChange(
         WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC,
         Math.max(1, args.timeoutSec ?? WAIT_FOR_SETLIST_CHANGE_DEFAULT_TIMEOUT_SEC),
     )
+    // The wait is measured from here, so the reads before the listeners go
+    // live count against it and the whole call stays inside the ceiling.
+    const deadlineMs = Date.now() + timeoutSec * 1000
 
     initAdmin()
     const db = getFirestore()
@@ -265,6 +283,7 @@ export async function waitForSetlistChange(
                         changed: false,
                         currentVersion: freshVersion,
                         timedOut: true,
+                        hint: timedOutHint(freshVersion),
                     })
                     return
                 }
@@ -353,7 +372,7 @@ export async function waitForSetlistChange(
             }
             timer = setTimeout(() => {
                 resolveOnce(true)
-            }, timeoutSec * 1000)
+            }, Math.max(0, deadlineMs - Date.now()))
         })()
     })
 }

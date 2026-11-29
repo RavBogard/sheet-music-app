@@ -103,6 +103,7 @@ import {
     deleteChart,
     importChartFromDrive,
 } from "../tools/library-upload"
+import { MCP_INLINE_FILE_MAX_BYTES } from "../tools/inline-file-limit"
 import { driveSourceIsConvertible } from "@/lib/google-drive"
 import { getSongById } from "../server-songs"
 import { mirrorLegacyRoles } from "@/test-stubs/mirror-legacy-roles"
@@ -697,6 +698,25 @@ describe("MCP chart-upload tools (emulator)", () => {
         expect(ok).toMatchObject({ ok: true })
 
         expect(mockUploadToStorage).toHaveBeenCalledTimes(1)
+    })
+
+    it("upload_chart refuses a file over one MCP request's inline ceiling and names the paths that work", async () => {
+        const tooBig = Buffer.alloc(MCP_INLINE_FILE_MAX_BYTES + 1, 0x41)
+        const r = await uploadChart(ADMIN, {
+            title: "Too Big For Inline",
+            fileBase64: tooBig.toString("base64"),
+            mimeType: "application/pdf",
+        })
+        expect(r).toMatchObject({
+            ok: false,
+            error: { machine_code: "payload_too_large" },
+            sizeBytes: tooBig.byteLength,
+            maxBytes: MCP_INLINE_FILE_MAX_BYTES,
+        })
+        const hint = (r as { hint?: string }).hint ?? ""
+        for (const tool of ["import_chart_from_drive", "request_chart_upload_url", "begin_chunked_chart_upload"])
+            expect(hint).toContain(tool)
+        expect(mockUploadToStorage).not.toHaveBeenCalled()
     })
 
     // ─── save_scraped_chart ─────────────────────────────────────────────────

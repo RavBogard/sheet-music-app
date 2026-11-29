@@ -1,5 +1,6 @@
 import { initAdmin, getFirestore } from "@/lib/firebase-admin"
 import { checkUserRateLimit } from "@/lib/rate-limit"
+import { MCP_INLINE_FILE_MAX_BYTES, MCP_INLINE_FILE_MAX_LABEL } from "@/lib/mcp/tools/inline-file-limit"
 import {
     processChartUpload,
     DEDUPE_EXACT_SCAN,
@@ -192,6 +193,10 @@ export interface UploadChartArgs {
     revisionOf?: string
 }
 
+/** Where a file too big for upload_chart goes instead. */
+export const UPLOAD_LARGE_FILE_HINT =
+    "For a file in Google Drive use import_chart_from_drive (only the id crosses MCP). Otherwise use request_chart_upload_url, PUT the bytes to the signed URL, then finalize_chart_upload; where that PUT is blocked, use begin_chunked_chart_upload / append_chart_upload_chunk / commit_chunked_chart_upload. All three take files up to 25 MB."
+
 export async function uploadChart(
     uid: string,
     args: UploadChartArgs,
@@ -246,6 +251,16 @@ export async function uploadChart(
             "empty_file",
             "Decoded file is empty.",
             { field: "fileBase64" },
+        )
+    // One MCP request body cannot carry more than this (inline-file-limit.ts).
+    // A larger file is refused with the paths that do work, rather than half
+    // arriving or never arriving.
+    if (buffer.byteLength > MCP_INLINE_FILE_MAX_BYTES)
+        return richError(
+            "payload_too_large",
+            `This file is ${buffer.byteLength} bytes; upload_chart carries at most ${MCP_INLINE_FILE_MAX_BYTES} bytes (${MCP_INLINE_FILE_MAX_LABEL}) inline.`,
+            { field: "fileBase64", sizeBytes: buffer.byteLength, maxBytes: MCP_INLINE_FILE_MAX_BYTES },
+            UPLOAD_LARGE_FILE_HINT,
         )
 
     const fileName =

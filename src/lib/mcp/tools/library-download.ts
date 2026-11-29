@@ -18,6 +18,8 @@ import { orgString } from "@/lib/org/strings"
 import { readTenantRole } from "@/lib/org/access"
 import type { OrgId } from "@/lib/org/types"
 import { DEFAULT_ORG_ID } from "@/lib/org/registry"
+import { MCP_INLINE_FILE_MAX_BYTES, MCP_INLINE_FILE_MAX_LABEL } from "@/lib/mcp/tools/inline-file-limit"
+import { signChartDownloadUrl } from "@/lib/mcp/tools/chart-download-url"
 import { assertEditor } from "@/lib/mcp/server-tracks-write"
 import { buildContactPartPdf, readContactPart, type ContactPartInfo } from "./contact-part"
 
@@ -43,26 +45,30 @@ import { buildContactPartPdf, readContactPart, type ContactPartInfo } from "./co
 // generate_gig_packet uses its own rich shape (GigPacketErrorEnvelope) for
 // the extra `sizeBytes` / `storagePath` context fields below.
 
-/** Hard cap on raw bytes returned. ~20 MB ≈ ~27 MB base64 — well above any
- *  realistic single chart, but bounded so a runaway scan doesn't blow the
- *  MCP response budget. Caller gets a clear error suggesting they fetch a
- *  smaller version. */
-export const DOWNLOAD_CHART_MAX_BYTES = 20 * 1024 * 1024
+/** The most raw bytes returned inline as base64. It was 20 MB, but one MCP
+ *  response cannot carry more than about 4.5 MB (inline-file-limit.ts), so a
+ *  chart over ~3.3 MB answered with a dead call. Above this a chart whose
+ *  bytes are in Storage comes back as a 10-minute signed URL instead; a legacy
+ *  Drive-only chart is refused with a reason. */
+export const DOWNLOAD_CHART_MAX_BYTES = MCP_INLINE_FILE_MAX_BYTES
 
 export interface DownloadChartArgs {
     fileId: string
 }
 
-export interface DownloadChartResult {
+interface DownloadChartCommon {
     ok: true
     fileId: string
     title: string
     fileName: string | null
     mimeType: string
-    contentBase64: string
     sizeBytes: number
     source: "firebase-storage" | "google-drive-fallback"
 }
+
+export type DownloadChartResult =
+    | (DownloadChartCommon & { delivery: "inline"; contentBase64: string })
+    | (DownloadChartCommon & { delivery: "signed_url"; downloadUrl: string; expiresAt: string })
 
 // Exported so generate_service_sheet (service-sheet.ts) can reuse the exact
 // same trusted-leader lookup + rate-limit-bypass logic instead of a second
@@ -149,15 +155,34 @@ export async function downloadChart(
     }
 
     if (fetched.buffer.byteLength > DOWNLOAD_CHART_MAX_BYTES) {
+        // Too big for one MCP response. Hand back a short-lived signed URL on
+        // the Storage object instead of bytes (nothing is written).
+        const signed =
+            fetched.source === "firebase-storage" ? await signChartDownloadUrl(args.fileId, indexMimeHint) : null
+        if (signed) {
+            logger.info("[mcp] chart download signed", { fileId: args.fileId, size: fetched.buffer.byteLength })
+            return {
+                ok: true,
+                fileId: args.fileId,
+                title,
+                fileName: indexFileName,
+                mimeType: fetched.contentType,
+                sizeBytes: fetched.buffer.byteLength,
+                source: fetched.source,
+                delivery: "signed_url",
+                downloadUrl: signed.downloadUrl,
+                expiresAt: signed.expiresAt,
+            }
+        }
         return richError(
             "chart_too_large",
-            `Chart is ${fetched.buffer.byteLength} bytes — exceeds the ${DOWNLOAD_CHART_MAX_BYTES}-byte download cap.`,
+            `Chart is ${fetched.buffer.byteLength} bytes — exceeds the ${DOWNLOAD_CHART_MAX_BYTES}-byte (${MCP_INLINE_FILE_MAX_LABEL}) inline download cap, and it has no Storage copy to sign a download link for.`,
             {
                 fileId: args.fileId,
                 sizeBytes: fetched.buffer.byteLength,
                 maxBytes: DOWNLOAD_CHART_MAX_BYTES,
             },
-            "Ask an admin to re-upload a compressed version, or fetch the original from the library URL directly.",
+            "Open the chart in the app's library, or bond it to a setlist row and call generate_gig_packet, which returns a signed download link.",
         )
     }
 
@@ -173,6 +198,7 @@ export async function downloadChart(
         title,
         fileName: indexFileName,
         mimeType: fetched.contentType,
+        delivery: "inline",
         contentBase64: fetched.buffer.toString("base64"),
         sizeBytes: fetched.buffer.byteLength,
         source: fetched.source,

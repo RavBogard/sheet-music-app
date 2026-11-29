@@ -127,6 +127,7 @@ import {
 import {
     waitForSetlistChange,
     WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC,
+    WAIT_FOR_SETLIST_CHANGE_ACCEPTED_TIMEOUT_SEC,
     WAIT_FOR_SETLIST_CHANGE_DEFAULT_TIMEOUT_SEC,
 } from "./wait-for-setlist-change"
 import {
@@ -175,6 +176,7 @@ export { registerAuthoredChartTools } from "./register-authored-chart"
 // scope reads by tenant; re-exported so tools resolve org from the same import
 // site they use for uid. Imported locally too (a bare re-export isn't in-scope).
 import { orgFrom } from "@/lib/mcp/org-context"
+import { MCP_INLINE_FILE_MAX_LABEL } from "@/lib/mcp/tools/inline-file-limit"
 export { orgFrom }
 
 /**
@@ -2201,7 +2203,7 @@ export function registerWriteTools(server: McpServer): void {
         "wait_for_setlist_change",
         {
             description:
-                "W-04 long-poll setlist change observer. Blocks server-side until either the setlist's `version` (or any of its tracks') advances past `sinceVersion`, or `timeoutSec` elapses. Use to passively watch for concurrent edits from the web app or another agent — chain successive calls if you need to wait longer than 60 seconds. Returns `{changed: true, currentVersion, changes: [...], setlist?}` on a real change, or `{changed: false, currentVersion, timedOut: true}` on timeout. The `version` to pass is the one returned by `get_setlist` or `list_setlists`. Cheap: no byte transfer, single subscribe + race against a setTimeout.",
+                `W-04 long-poll setlist change observer. Blocks server-side until either the setlist's \`version\` (or any of its tracks') advances past \`sinceVersion\`, or \`timeoutSec\` elapses. One call waits at most ${WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC} seconds, so it always answers inside the server's time limit; to wait longer, call again with \`sinceVersion\` set to the \`currentVersion\` it returned. Use to passively watch for concurrent edits from the web app or another agent. Returns \`{changed: true, currentVersion, changes: [...], setlist?}\` on a real change, or \`{changed: false, currentVersion, timedOut: true, hint}\` when nothing changed in time (an ordinary answer, not an error). The \`version\` to pass is the one returned by \`get_setlist\` or \`list_setlists\`. Cheap: no byte transfer, single subscribe + race against a setTimeout.`,
             inputSchema: {
                 setlistId: z.string().min(1).describe("Setlist id"),
                 sinceVersion: z
@@ -2215,10 +2217,10 @@ export function registerWriteTools(server: McpServer): void {
                     .number()
                     .int()
                     .min(1)
-                    .max(WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC)
+                    .max(WAIT_FOR_SETLIST_CHANGE_ACCEPTED_TIMEOUT_SEC)
                     .optional()
                     .describe(
-                        `How long to wait before returning {changed: false, timedOut: true} (default ${WAIT_FOR_SETLIST_CHANGE_DEFAULT_TIMEOUT_SEC}s, max ${WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC}s)`,
+                        `How long to wait before returning {changed: false, timedOut: true} (default ${WAIT_FOR_SETLIST_CHANGE_DEFAULT_TIMEOUT_SEC}s). The real ceiling is ${WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC}s: a larger value (up to ${WAIT_FOR_SETLIST_CHANGE_ACCEPTED_TIMEOUT_SEC}, accepted for older callers) waits ${WAIT_FOR_SETLIST_CHANGE_MAX_TIMEOUT_SEC}s.`,
                     ),
                 includeFullState: z
                     .boolean()
@@ -3731,7 +3733,7 @@ export function registerChartUploadTools(server: McpServer): void {
         "upload_chart",
         {
             description:
-                "Upload a chart file (PDF, image, MusicXML, MuseScore, text) to the library. Send the bytes base64-encoded with a mimeType. Returns the new fileId, which can be passed as songId to add_track_to_setlist to bond the chart onto a setlist row. The same dedup, conversion (MuseScore→MusicXML, HEIC→JPEG), and indexing logic as the in-app upload runs.",
+                `Upload a chart file (PDF, image, MusicXML, MuseScore, text) to the library. Send the bytes base64-encoded with a mimeType. Returns the new fileId, which can be passed as songId to add_track_to_setlist to bond the chart onto a setlist row. The same dedup, conversion (MuseScore→MusicXML, HEIC→JPEG), and indexing logic as the in-app upload runs. Files up to ${MCP_INLINE_FILE_MAX_LABEL} only: one MCP request cannot carry more, and a larger file is refused with payload_too_large. For a bigger file use import_chart_from_drive (file in Drive), request_chart_upload_url + finalize_chart_upload (signed PUT), or the begin/append/commit chunked upload; each takes up to 25 MB.`,
             inputSchema: {
                 title: z
                     .string()
@@ -3741,7 +3743,7 @@ export function registerChartUploadTools(server: McpServer): void {
                     .string()
                     .min(1)
                     .describe(
-                        "File bytes encoded as base64. Max 25 MB after decoding.",
+                        `File bytes encoded as base64. Max ${MCP_INLINE_FILE_MAX_LABEL} after decoding (one MCP request body); use import_chart_from_drive or request_chart_upload_url for anything larger.`,
                     ),
                 mimeType: z
                     .string()
@@ -4176,7 +4178,7 @@ export function registerChartUploadTools(server: McpServer): void {
         "download_chart",
         {
             description:
-                "Download one chart's bytes from the library — returns base64-encoded content plus mimeType so Claude Desktop can save or print it. Charts are pulled from Firebase Storage first (fast), with Google Drive fallback for legacy entries. Hard cap at 20 MB per chart; oversized scans get a clear error suggesting re-upload as a compressed version. Use this when the user asks for a specific chart, wants to print one chart, or asks to see the actual notation. For a full setlist as a printable packet, use generate_gig_packet instead.",
+                `Download one chart's bytes from the library — returns base64-encoded content plus mimeType so Claude Desktop can save or print it. Charts are pulled from Firebase Storage first (fast), with Google Drive fallback for legacy entries. Inline bytes stop at ${MCP_INLINE_FILE_MAX_LABEL} (one MCP response cannot carry more). A bigger chart comes back with delivery:'signed_url' and a 10-minute \`downloadUrl\` + \`expiresAt\` instead of \`contentBase64\`; fetch it promptly. A bigger legacy chart that exists only in Drive is refused with chart_too_large. Use this when the user asks for a specific chart, wants to print one chart, or asks to see the actual notation. For a full setlist as a printable packet, use generate_gig_packet instead.`,
             inputSchema: {
                 fileId: z
                     .string()

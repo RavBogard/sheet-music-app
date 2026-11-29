@@ -85,6 +85,7 @@ import {
 } from "@/lib/intake/drive-folder"
 import { processBatchItem } from "@/lib/intake/import-batch-job"
 import { enqueueImportBatch } from "@/lib/intake/enqueue"
+import { MCP_INLINE_FILE_MAX_BYTES } from "@/lib/mcp/tools/inline-file-limit"
 import type {
     AppendChunkResult,
     AttentionRow,
@@ -101,8 +102,8 @@ import type {
 
 // ─── caps ────────────────────────────────────────────────────────────────────
 
-/** Per-call ceiling for the chunk fallback — one Vercel request body. */
-export const MAX_CHUNK_BYTES = 3 * 1024 * 1024
+/** Per-call ceiling for the chunk fallback — one Vercel request body (inline-file-limit.ts). */
+export const MAX_CHUNK_BYTES = MCP_INLINE_FILE_MAX_BYTES
 /** How many imported rows a `get_upload_batch` result carries by default. */
 export const MAX_IMPORTED_ROWS = 20
 /**

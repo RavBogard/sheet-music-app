@@ -24,6 +24,13 @@ vi.mock("@/lib/rate-limit", () => ({
     checkUserRateLimit: vi.fn().mockResolvedValue(null),
 }))
 
+// The signed-URL way out for a chart over the inline ceiling. Real signing
+// needs a service-account key the emulator does not have.
+const mockSignChartDownloadUrl = vi.fn()
+vi.mock("@/lib/mcp/tools/chart-download-url", () => ({
+    signChartDownloadUrl: (...args: unknown[]) => mockSignChartDownloadUrl(...args),
+}))
+
 import { downloadChart, DOWNLOAD_CHART_MAX_BYTES } from "../tools/library-download"
 
 /**
@@ -37,7 +44,7 @@ import { downloadChart, DOWNLOAD_CHART_MAX_BYTES } from "../tools/library-downlo
  *  - Source field carried through (firebase-storage vs drive fallback)
  *  - Missing library_index doc → 'Chart not found'
  *  - file-fetcher returns null (Storage miss, no Drive) → underlying-bytes error
- *  - Size cap rejection above 20 MB
+ *  - Over the inline ceiling: a signed URL for a Storage chart, a refusal for a Drive-only one
  *  - Empty fileId rejected
  *  - Any authenticated uid may download (no role gate per chart-access policy)
  */
@@ -78,6 +85,7 @@ describe("MCP download_chart (emulator)", () => {
 
     beforeEach(async () => {
         mockFetchFileById.mockReset()
+        mockSignChartDownloadUrl.mockReset()
         const snap = await db().collection("library_index").get()
         await Promise.all(snap.docs.map((d) => d.ref.delete()))
     })
@@ -115,6 +123,8 @@ describe("MCP download_chart (emulator)", () => {
         expect(r.sizeBytes).toBe(buffer.byteLength)
         expect(r.source).toBe("firebase-storage")
         // Round-trip the base64 and verify it matches the original buffer.
+        expect(r.delivery).toBe("inline")
+        if (r.delivery !== "inline") return
         expect(Buffer.from(r.contentBase64, "base64").toString()).toBe(
             buffer.toString(),
         )
@@ -180,25 +190,54 @@ describe("MCP download_chart (emulator)", () => {
         })
     })
 
-    it("rejects oversized charts above the 20 MB cap", async () => {
+    it("over the inline ceiling, a Storage chart comes back as a signed URL with no bytes", async () => {
         const fileId = "upload-huge"
         await seedIndex(fileId, {
             name: "Huge Chart",
             mimeType: "application/pdf",
         })
-        // Build a buffer larger than the cap. Allocate sparse to keep test fast.
         const oversized = Buffer.alloc(DOWNLOAD_CHART_MAX_BYTES + 1)
         mockFetchFileById.mockResolvedValueOnce({
             buffer: oversized,
             contentType: "application/pdf",
             source: "firebase-storage",
         })
+        mockSignChartDownloadUrl.mockResolvedValueOnce({
+            downloadUrl: "https://storage.googleapis.com/bucket/library/upload-huge.pdf?X-Goog-Signature=x",
+            expiresAt: "2026-11-29T12:10:00.000Z",
+            storagePath: "library/upload-huge.pdf",
+        })
+
+        const r = await downloadChart(ADMIN, { fileId })
+        expect(r).toMatchObject({
+            ok: true,
+            delivery: "signed_url",
+            sizeBytes: oversized.byteLength,
+            downloadUrl: expect.stringContaining("https://"),
+        })
+        expect(r).not.toHaveProperty("contentBase64")
+        expect(mockSignChartDownloadUrl).toHaveBeenCalledWith(fileId, "application/pdf")
+    })
+
+    it("over the inline ceiling, a Drive-only chart is refused with chart_too_large", async () => {
+        const fileId = "drive-id-huge"
+        await seedIndex(fileId, {
+            name: "Huge Drive Chart",
+            mimeType: "application/pdf",
+        })
+        mockFetchFileById.mockResolvedValueOnce({
+            buffer: Buffer.alloc(DOWNLOAD_CHART_MAX_BYTES + 1),
+            contentType: "application/pdf",
+            source: "google-drive-fallback",
+        })
 
         const r = await downloadChart(ADMIN, { fileId })
         expect(r).toMatchObject({
             ok: false,
-            error: { machine_code: "chart_too_large", message: expect.stringContaining("exceeds the") },
+            error: { machine_code: "chart_too_large" },
+            maxBytes: DOWNLOAD_CHART_MAX_BYTES,
         })
+        expect(mockSignChartDownloadUrl).not.toHaveBeenCalled()
     })
 
     it("rejects an empty fileId", async () => {
