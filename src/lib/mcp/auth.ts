@@ -8,6 +8,7 @@ import {
     VIEW_AS_KIND,
     VIEW_AS_PREFIX,
 } from "@/lib/mcp/tokens"
+import { isOAuthBearerDoc, oauthBearerRefusal } from "@/lib/mcp/oauth-tokens"
 import { logger } from "@/lib/logger"
 import { noteRateLimitIdentity } from "@/lib/rate-limit-identity"
 import { DEFAULT_ORG_ID } from "@/lib/org/registry"
@@ -202,6 +203,18 @@ async function verifyBearerUncached(req: Request, opts: VerifyBearerOptions): Pr
                 parentRevoked: !!parent?.revokedAt,
                 parentExpired,
             })
+            return unauthorized()
+        }
+    }
+
+    // OAuth access tokens only (kind "oauth", and the kind-less OAuth tokens
+    // minted before expiry existed): expiry, tenant and resource binding, and
+    // the legacy cutoff (oauth-tokens.ts). isOAuthBearerDoc is false for every
+    // other credential kind, which therefore skips this block entirely.
+    if (isOAuthBearerDoc(data, raw)) {
+        const refusal = await oauthBearerRefusal(req, data, raw)
+        if (refusal) {
+            logger.warn("[mcp-auth] bearer rejected: oauth token refused", { tokenId: doc.id, reason: refusal })
             return unauthorized()
         }
     }

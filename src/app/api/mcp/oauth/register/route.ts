@@ -11,8 +11,10 @@ import { logger } from "@/lib/logger"
  * web) self-registers before the authorization flow. We only support public
  * PKCE clients, so no `client_secret` is issued.
  *
- * Unauthenticated by design (RFC 7591 open registration). Rate-limited; input
- * is strictly validated (redirect_uris must be https or loopback).
+ * Unauthenticated by design (RFC 7591 open registration). Rate-limited (the
+ * shared `api` tier, 60 a minute per caller); input is strictly validated:
+ * at most 5 redirect_uris, each https or loopback and at most 2048 characters,
+ * and a client_name of at most 100 characters with control characters removed.
  */
 
 const CORS = { "Access-Control-Allow-Origin": "*" }
@@ -56,7 +58,7 @@ export async function POST(req: NextRequest): Promise<Response> {
                 redirect_uris: client.redirectUris,
                 client_name: client.clientName ?? undefined,
                 token_endpoint_auth_method: "none",
-                grant_types: ["authorization_code"],
+                grant_types: ["authorization_code", "refresh_token"],
                 response_types: ["code"],
             },
             { status: 201, headers: CORS },
