@@ -111,6 +111,33 @@ export function routeCaller(req: Request, opts?: RouteAuthSource): McpCaller {
     return callerOf(routeAuthInfo(req, opts))
 }
 
+/**
+ * The tenant a route-level request is served as, FAIL CLOSED:
+ *   - no AuthInfo at all, or one without a verified uid → null, and the caller
+ *     must refuse (never "crc");
+ *   - a verified caller whose AuthInfo has no orgId → DEFAULT_ORG_ID ("crc").
+ *     That is the legacy rule verifyBearer (auth.ts) already applies to a token
+ *     row with no `orgId`, so every AuthInfo built from a verified bearer
+ *     carries an orgId; this branch only repeats the rule for a verifier that
+ *     leaves the field out.
+ */
+export function routeTenant(req: Request, opts?: RouteAuthSource): OrgId | null {
+    const c = routeCaller(req, opts)
+    return c.uid ? c.orgId : null
+}
+
+/**
+ * Keep only the auth argument of a route-level call. A Next.js route handler
+ * is called with its own context (`{ params }`) as the second argument, which
+ * must never be mistaken for, or forwarded as, the auth argument; anything that
+ * is not `{ authInfo: <object> }` becomes undefined.
+ */
+export function routeAuthOpts(opts: unknown): RouteAuthSource | undefined {
+    if (!opts || typeof opts !== "object") return undefined
+    const info = (opts as RouteAuthSource).authInfo
+    return info && typeof info === "object" ? { authInfo: info } : undefined
+}
+
 /** The message every tool throws when its context carries no verified uid. */
 export const UNAUTHENTICATED = "Unauthenticated MCP request"
 

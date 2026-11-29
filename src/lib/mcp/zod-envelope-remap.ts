@@ -239,11 +239,13 @@ export function remapValidationSseBody(body: string): string {
  * recompute Content-Length. We DO preserve Content-Type — both branches
  * keep the same media type.
  */
-export function wrapWithValidationRemap(
-    handler: (req: Request) => Promise<Response>,
-): (req: Request) => Promise<Response> {
-    return async (req: Request) => {
-        const res = await handler(req)
+export function wrapWithValidationRemap<Rest extends unknown[]>(
+    handler: (req: Request, ...rest: Rest) => Promise<Response>,
+): (req: Request, ...rest: Rest) => Promise<Response> {
+    // Any argument after the Request (the route's `{ authInfo }`) is passed
+    // through untouched.
+    return async (req: Request, ...rest: Rest) => {
+        const res = await handler(req, ...rest)
         const contentType = res.headers.get("content-type") ?? ""
         if (contentType.includes("application/json")) {
             const text = await res.clone().text()

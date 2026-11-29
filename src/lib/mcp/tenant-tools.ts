@@ -160,3 +160,53 @@ export function withoutTools(server: McpServer, drop: ReadonlySet<string>): McpS
         },
     }) as McpServer
 }
+
+/** What a tool returns when the caller's tenant is not the tenant whose server answered. */
+export function tenantMismatchResult(served: OrgId, caller: OrgId) {
+    const body = {
+        ok: false,
+        error: {
+            code: "FORBIDDEN",
+            machine_code: "tenant_mismatch",
+            message: `This request was routed to ${served}'s server but its credential belongs to ${caller}. Nothing was read or changed.`,
+        },
+    }
+    return { content: [{ type: "text" as const, text: JSON.stringify(body, null, 2) }], isError: true as const }
+}
+
+/**
+ * Wrap an authoring server built for ONE tenant so every tool handler first
+ * checks that the caller's tenant (read from the handler context through
+ * request-auth.ts) is that tenant, and refuses otherwise.
+ *
+ * On SDK v1 the dispatcher and the tool read the same AuthInfo (req.auth and
+ * extra.authInfo are one object), so this never fires. After the SDK v2 move
+ * the dispatcher reads the AuthInfo the route passes and the tool reads
+ * ctx.http.authInfo; if those ever disagree, the tool must not run against the
+ * wrong tenant's server. A verified caller with no orgId is "crc" on both
+ * sides (the legacy rule), so it passes on crc's server.
+ *
+ * Apply it directly outside withInputValidation, so a malformed call is still
+ * answered with the validation envelope first, as before.
+ */
+export function withTenantPin(server: McpServer, orgId: OrgId): McpServer {
+    return new Proxy(server, {
+        get(target, prop, receiver) {
+            if (prop !== "registerTool") return Reflect.get(target, prop, receiver)
+            const original = Reflect.get(target, prop, receiver) as (...args: unknown[]) => unknown
+            return function registerToolPinned(this: unknown, ...args: unknown[]) {
+                const last = args.length - 1
+                if (typeof args[last] === "function") {
+                    const handler = args[last] as (...a: unknown[]) => unknown
+                    args = [...args]
+                    args[last] = function tenantPinned(this: unknown, ...callArgs: unknown[]) {
+                        const caller = toolCaller(callArgs[callArgs.length - 1] as ToolAuthSource | undefined)
+                        if (caller.uid && caller.orgId !== orgId) return tenantMismatchResult(orgId, caller.orgId)
+                        return handler.apply(this, callArgs)
+                    }
+                }
+                return original.apply(target, args)
+            }
+        },
+    }) as McpServer
+}

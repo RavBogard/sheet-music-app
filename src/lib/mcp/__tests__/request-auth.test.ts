@@ -2,7 +2,9 @@
 import { describe, expect, it, vi } from "vitest"
 import {
     emailFrom,
+    routeAuthOpts,
     routeCaller,
+    routeTenant,
     tokenIdentityFrom,
     toolAuthInfo,
     toolCaller,
@@ -130,16 +132,32 @@ describe("routeCaller / tokenOrgOf: v1 req.auth and an AuthInfo passed beside th
     it("reads an explicitly passed AuthInfo (v2), which wins over req.auth", () => {
         const plain = new Request("https://x.test/api/mcp", { method: "POST" })
         expect(tokenOrgOf(plain, { authInfo: { extra: { uid: "u", orgId: "brotherslazaroff" } } })).toBe("brotherslazaroff")
-        expect(tokenOrgOf(withAuth({ orgId: "crc" }), { authInfo: { extra: { orgId: "brotherslazaroff" } } })).toBe(
-            "brotherslazaroff",
-        )
+        expect(
+            tokenOrgOf(withAuth({ uid: "u", orgId: "crc" }), { authInfo: { extra: { uid: "u", orgId: "brotherslazaroff" } } }),
+        ).toBe("brotherslazaroff")
     })
 
-    it("missing auth: crc, no uid", () => {
+    it("missing auth FAILS CLOSED at the route: no AuthInfo, or no verified uid, is null — never crc", () => {
         const plain = new Request("https://x.test/api/mcp", { method: "POST" })
-        expect(tokenOrgOf(plain)).toBe("crc")
+        expect(tokenOrgOf(plain)).toBeNull()
+        expect(routeTenant(plain)).toBeNull()
         expect(routeCaller(plain).uid).toBeNull()
-        expect(tokenOrgOf(withAuth({ orgId: "" }))).toBe("crc")
+        expect(tokenOrgOf(withAuth({ orgId: "brotherslazaroff" }))).toBeNull()
+        expect(tokenOrgOf(plain, { authInfo: {} })).toBeNull()
+    })
+
+    it("a VERIFIED caller whose AuthInfo has no orgId is crc (the legacy rule verifyBearer also applies)", () => {
+        expect(tokenOrgOf(withAuth({ uid: "u" }))).toBe("crc")
+        expect(tokenOrgOf(withAuth({ uid: "u", orgId: "" }))).toBe("crc")
+    })
+
+    it("routeAuthOpts keeps only a real { authInfo } (a Next.js route context is dropped)", () => {
+        const authInfo = { extra: { uid: "u" } }
+        expect(routeAuthOpts({ authInfo })).toEqual({ authInfo })
+        expect(routeAuthOpts({ authInfo, params: Promise.resolve({}) })).toEqual({ authInfo })
+        expect(routeAuthOpts({ params: Promise.resolve({}) })).toBeUndefined()
+        expect(routeAuthOpts({ authInfo: "x" })).toBeUndefined()
+        expect(routeAuthOpts(undefined)).toBeUndefined()
     })
 
     it("the tenant dispatcher picks the handler from an explicit AuthInfo and forwards it", async () => {
@@ -164,6 +182,9 @@ describe("routeCaller / tokenOrgOf: v1 req.auth and an AuthInfo passed beside th
         // v1: no second argument, the tenant comes off req.auth.
         await dispatch(withAuth({ uid: "u", orgId: "crc" }))
         expect(seen[1]).toEqual({ org: "crc", opts: undefined })
+        // A Next.js route context in the second slot is not forwarded.
+        await dispatch(withAuth({ uid: "u", orgId: "crc" }), { params: Promise.resolve({}) } as never)
+        expect(seen[2]).toEqual({ org: "crc", opts: undefined })
     })
 })
 

@@ -6,7 +6,7 @@ import type { OrgConfig } from "@/lib/org/config-schema"
 import type { OrgId } from "@/lib/org/types"
 import { agentGuideModeOf, tenantInstructions } from "@/lib/mcp/agent-guide"
 import { droppedToolsFor } from "@/lib/mcp/tenant-tools"
-import { routeCaller, type RouteAuthSource } from "@/lib/mcp/request-auth"
+import { routeAuthOpts, routeTenant, type RouteAuthSource } from "@/lib/mcp/request-auth"
 
 /**
  * Multi-tenant phase 4: the authoring MCP server answers each request with the
@@ -88,9 +88,27 @@ export async function planTenantMcp(orgId: OrgId): Promise<TenantMcpPlan> {
 
 export const TENANT_HANDLER_MAX = 50
 
-/** The token's tenant: from the AuthInfo passed in, else the one withMcpAuth stashed on the request. */
-export function tokenOrgOf(req: Request, opts?: RouteOpts): OrgId {
-    return routeCaller(req, opts).orgId
+/**
+ * The token's tenant: from the AuthInfo passed in, else the one withMcpAuth
+ * stashed on the request. NULL when there is no verified caller at all — the
+ * dispatcher refuses rather than serving such a request as "crc". A verified
+ * caller without an orgId is "crc" (the legacy rule; see routeTenant).
+ */
+export function tokenOrgOf(req: Request, opts?: RouteOpts): OrgId | null {
+    return routeTenant(req, opts)
+}
+
+/**
+ * What the dispatcher answers when it is reached with no verified caller. On
+ * SDK v1 withMcpAuth (required) has already answered 401 before this point, so
+ * this only fires if a wrapper drops the auth (on v2: a route that forgets to
+ * pass `{ authInfo }`).
+ */
+function noCallerResponse(): Response {
+    return new Response(
+        JSON.stringify({ error: "invalid_token", error_description: "No authorization provided" }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+    )
 }
 
 export function createTenantDispatcher(
@@ -101,8 +119,14 @@ export function createTenantDispatcher(
     const max = opts?.max ?? TENANT_HANDLER_MAX
     const cache = new Map<string, RouteHandler>()
 
-    const dispatch = async (req: Request, routeOpts?: RouteOpts): Promise<Response> => {
-        const p = await plan(tokenOrgOf(req, routeOpts))
+    const dispatch = async (req: Request, rawOpts?: RouteOpts): Promise<Response> => {
+        const routeOpts = routeAuthOpts(rawOpts)
+        const orgId = tokenOrgOf(req, routeOpts)
+        if (orgId === null) {
+            logger.error("[mcp] tenant dispatcher reached with no verified caller; refused")
+            return noCallerResponse()
+        }
+        const p = await plan(orgId)
         let handler = cache.get(p.key)
         if (handler) {
             cache.delete(p.key)

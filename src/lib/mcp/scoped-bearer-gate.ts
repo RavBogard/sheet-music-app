@@ -49,12 +49,14 @@ function isToolsListRequest(body: unknown): boolean {
     return requestedMethods(body).includes("tools/list")
 }
 
-export function withScopedBearer(
-    handler: (req: Request) => Promise<Response>,
-): (req: Request) => Promise<Response> {
-    return async (req: Request) => {
+export function withScopedBearer<Rest extends unknown[]>(
+    handler: (req: Request, ...rest: Rest) => Promise<Response>,
+): (req: Request, ...rest: Rest) => Promise<Response> {
+    // Any argument after the Request (the route's `{ authInfo }`) is passed
+    // through untouched to the inner handler.
+    return async (req: Request, ...rest: Rest) => {
         const raw = bearerFrom(req)
-        if (!isSetlistReaderToken(raw)) return handler(req)
+        if (!isSetlistReaderToken(raw)) return handler(req, ...rest)
 
         const verified = await verifyBearer(req)
         if (verified instanceof Response) return unauthorized()
@@ -86,7 +88,7 @@ export function withScopedBearer(
             } catch {
                 // Unparseable body — let the inner handler emit its own
                 // protocol error rather than masking it.
-                return handler(req)
+                return handler(req, ...rest)
             }
             const decision = evaluateScopedJsonRpc(body, allowedTools)
             if (!decision.allow) {
@@ -100,7 +102,7 @@ export function withScopedBearer(
             }
         }
 
-        const res = await handler(req)
+        const res = await handler(req, ...rest)
         if (!isToolsListRequest(body)) return res
 
         const contentType = res.headers.get("content-type") ?? ""

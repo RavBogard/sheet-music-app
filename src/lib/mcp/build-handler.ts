@@ -1,5 +1,5 @@
 import { createMcpHandler, withMcpAuth } from "mcp-handler"
-import type { AuthInfo } from "@/lib/mcp/sdk"
+import type { AuthInfo, McpServer } from "@/lib/mcp/sdk"
 import { verifyBearer } from "@/lib/mcp/auth"
 import { mcpPublicOrigin } from "@/lib/mcp/public-origin"
 import {
@@ -21,9 +21,10 @@ import { wrapWithValidationRemap } from "@/lib/mcp/zod-envelope-remap"
 import { withInputValidation } from "@/lib/mcp/input-validation"
 import { withScopedBearer } from "@/lib/mcp/scoped-bearer-gate"
 import { forSurface, type Surface } from "@/lib/mcp/surfaces"
-import { withFeatureGates, withoutTools } from "@/lib/mcp/tenant-tools"
+import { withFeatureGates, withoutTools, withTenantPin } from "@/lib/mcp/tenant-tools"
 import { hasFeature } from "@/lib/org/features"
-import { createTenantDispatcher } from "@/lib/mcp/tenant-dispatch"
+import { createTenantDispatcher, type RouteOpts } from "@/lib/mcp/tenant-dispatch"
+import { routeAuthOpts } from "@/lib/mcp/request-auth"
 import { titleWordsFor, withAnnotations } from "@/lib/mcp/tool-annotations"
 import type { OrgId } from "@/lib/org/types"
 
@@ -117,10 +118,12 @@ function createSurfaceHandler(
     orgId?: OrgId,
 ) {
     const words = titleWordsFor(orgId)
+    // A server built for one tenant refuses a caller of another (withTenantPin).
+    const pinned = (s: McpServer) => (orgId ? withTenantPin(s, orgId) : s)
     return createMcpHandler(
         (rawServer) => {
             const server = withoutTools(
-                withFeatureGates(forSurface(withAnnotations(withInputValidation(rawServer), words), surface), hasFeature),
+                withFeatureGates(forSurface(withAnnotations(pinned(withInputValidation(rawServer)), words), surface), hasFeature),
                 dropTools,
             )
             registerReadTools(server)
@@ -171,8 +174,17 @@ export function buildMcpHandler(surface: Surface, basePath: string) {
     // Multi-tenant phase 3: the 401 challenge's `resource_metadata` names the
     // request tenant's address (mcpPublicOrigin), the same origin the
     // .well-known metadata routes use.
-    const authedHandler = async (req: Request): Promise<Response> =>
-        withMcpAuth(baseHandler, verifyToken, { required: true, resourceUrl: await mcpPublicOrigin(req) })(req)
+    //
+    // The optional second argument (`{ authInfo }`, how SDK v2's route hands
+    // over the verified bearer) is carried through every wrapper to the
+    // dispatcher unchanged. On v1 it is always absent and withMcpAuth's
+    // `req.auth` is what the dispatcher reads.
+    const authedHandler = async (req: Request, opts?: RouteOpts): Promise<Response> =>
+        withMcpAuth(
+            (r: Request) => (opts ? baseHandler(r, opts) : baseHandler(r)),
+            verifyToken,
+            { required: true, resourceUrl: await mcpPublicOrigin(req) },
+        )(req)
 
     // `setlist_reader` gate (read-only, long-lived `crl_read_` credentials).
     // Wrapped INSIDE the Zod remap so a refusal we emit here still flows
@@ -186,5 +198,12 @@ export function buildMcpHandler(surface: Surface, basePath: string) {
     // validation error:" prose stays only as the fallback for a tool not
     // registered through that wrapper. It handles both `application/json`
     // bodies and the `text/event-stream` frames mcp-handler returns.
-    return wrapWithValidationRemap(scopedHandler)
+    const remapped = wrapWithValidationRemap(scopedHandler)
+
+    // The exported route handler. Next.js calls it with its own context as the
+    // second argument; routeAuthOpts keeps only a real `{ authInfo }`.
+    return (req: Request, ctx?: unknown): Promise<Response> => {
+        const opts = routeAuthOpts(ctx)
+        return opts ? remapped(req, opts) : remapped(req)
+    }
 }

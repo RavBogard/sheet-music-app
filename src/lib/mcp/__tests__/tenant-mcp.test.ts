@@ -199,7 +199,7 @@ describe("tenant dispatcher cache", () => {
     }
     function authed(orgId?: string): Request {
         const r = new Request("http://localhost/api/mcp", { method: "POST" })
-        if (orgId !== undefined) Object.assign(r, { auth: { extra: { orgId } } })
+        if (orgId !== undefined) Object.assign(r, { auth: { extra: { uid: "u", orgId } } })
         return r
     }
 
@@ -241,10 +241,20 @@ describe("tenant dispatcher cache", () => {
         expect(build).toHaveBeenCalledTimes(4)
     })
 
-    it("a request without a token tenant is crc", () => {
-        expect(tokenOrgOf(authed())).toBe("crc")
+    it("a VERIFIED request without a token tenant is crc (the legacy rule); no verified caller is refused, never crc", async () => {
         expect(tokenOrgOf(authed(""))).toBe("crc")
         expect(tokenOrgOf(authed("brotherslazaroff"))).toBe("brotherslazaroff")
+        // Fail closed (follow-up item 1): no AuthInfo, or one without a uid.
+        expect(tokenOrgOf(authed())).toBeNull()
+        const noUid = Object.assign(new Request("http://localhost/api/mcp", { method: "POST" }), {
+            auth: { extra: { orgId: "crc" } },
+        })
+        expect(tokenOrgOf(noUid)).toBeNull()
+        const build = vi.fn((p: TenantMcpPlan) => async () => new Response(p.orgId))
+        const d = createTenantDispatcher(build, { plan: async (o) => fakePlan(o) })
+        const res = await d(authed())
+        expect(res.status).toBe(401)
+        expect(build).not.toHaveBeenCalled()
     })
 
     it("the real handler reads tenant authors once per TTL, never for crc", async () => {
