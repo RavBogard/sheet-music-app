@@ -4,19 +4,16 @@ import type { OrgId } from "@/lib/org/types"
 /**
  * The ONLY place MCP code reads the verified caller off a request.
  *
- * Today (`@modelcontextprotocol/sdk` v1 + `mcp-handler` v1):
- *   - a tool handler is called as `(args, extra)` and the verified bearer is at
- *     `extra.authInfo`;
- *   - mcp-handler's `withMcpAuth` stashes the same AuthInfo on the Request as
- *     `req.auth`, which the authoring tenant dispatcher reads.
+ * On `@modelcontextprotocol/server` 2.x (since the 2026-11 transport swap):
+ *   - a tool handler is called as `(args, ctx)` and the verified AuthInfo is
+ *     at `ctx.http.authInfo`;
+ *   - at the route, our own wrapper verifies the bearer and passes the
+ *     AuthInfo explicitly (`(req, { authInfo })`, ending in
+ *     `handler.fetch(req, { authInfo })`). Nothing reads `req.auth`.
  *
- * After the SDK v2 move (`@modelcontextprotocol/server` 2.x):
- *   - a tool handler is called as `(args, ctx)` and the AuthInfo is at
- *     `ctx.http.authInfo`;
- *   - there is no `req.auth`; the route verifies the bearer itself and passes
- *     the AuthInfo explicitly (`handler.fetch(req, { authInfo })`).
- *
- * Every function here accepts BOTH shapes, so the swap changes no caller.
+ * Tool-level readers still accept SDK v1's `(args, extra)` shape
+ * (`extra.authInfo`) too, because unit tests across the repo build fixtures in
+ * that shape; no SDK calls a handler that way any more.
  * `tests` sweep src/lib/mcp and the three MCP routes and fail if anything else
  * reads `.authInfo` or `req.auth` (request-auth-sweep.test.ts).
  *
@@ -43,13 +40,10 @@ export interface ToolAuthSource {
     http?: { authInfo?: AuthInfoLike }
 }
 
-/** What a route passes beside the Request once it verifies the bearer itself (SDK v2). */
+/** What our verifying wrapper passes beside the Request (`handler.fetch(req, { authInfo })`). */
 export interface RouteAuthSource {
     authInfo?: AuthInfoLike
 }
-
-/** A Request as mcp-handler v1's `withMcpAuth` leaves it. */
-type RequestWithAuth = Request & { auth?: AuthInfoLike }
 
 /** The normalised caller. Every field is read from the verified bearer. */
 export interface McpCaller {
@@ -79,12 +73,13 @@ export function toolAuthInfo(src: ToolAuthSource | null | undefined): AuthInfoLi
 }
 
 /**
- * The AuthInfo for a route-level request: the one passed explicitly (SDK v2,
- * where the route verifies the bearer itself), else the one mcp-handler v1's
- * `withMcpAuth` set on the Request.
+ * The AuthInfo for a route-level request: ONLY the one passed explicitly by
+ * our own verifying wrapper (build-handler.ts / platform/handler.ts). Nothing
+ * on the Request is read: mcp-handler's withMcpAuth still sets `req.auth` as a
+ * side effect, and that is deliberately ignored.
  */
-export function routeAuthInfo(req: Request, opts?: RouteAuthSource): AuthInfoLike | undefined {
-    return opts?.authInfo ?? (req as RequestWithAuth).auth
+export function routeAuthInfo(_req: Request, opts?: RouteAuthSource): AuthInfoLike | undefined {
+    return explicitAuthInfo(opts)
 }
 
 /** Normalise an AuthInfo into the caller every MCP tool and gate reads. */
@@ -129,11 +124,6 @@ export function routeTenant(req: Request, opts?: RouteAuthSource): OrgId | null 
 export function tenantOf(info: AuthInfoLike | undefined): OrgId | null {
     const c = callerOf(info)
     return c.uid ? c.orgId : null
-}
-
-/** Only the AuthInfo mcp-handler v1's withMcpAuth set on the Request (never a passed argument). */
-export function requestAuthInfo(req: Request): AuthInfoLike | undefined {
-    return (req as RequestWithAuth).auth
 }
 
 /** Only an explicitly passed `{ authInfo }` (never the Request's). */

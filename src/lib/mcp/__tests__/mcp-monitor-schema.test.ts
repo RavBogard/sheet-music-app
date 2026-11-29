@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { z } from "zod"
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { McpServer } from "@/lib/mcp/sdk"
 import { registerMonitorTools } from "@/lib/mcp/tools"
 
 /**

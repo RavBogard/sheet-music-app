@@ -81,6 +81,19 @@ export async function listToolNames(handler: Handler, opts: RpcOpts = {}): Promi
     return (await listTools(handler, opts)).map((t) => t.name)
 }
 
+/** tools/call; returns the whole JSON-RPC message (a `result` or an `error`). */
+export async function callToolMessage(
+    handler: Handler,
+    name: string,
+    args: Record<string, unknown>,
+    opts: RpcOpts = {},
+): Promise<{ result?: Record<string, unknown>; error?: { code: number; message: string } }> {
+    const res = await handler(req({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name, arguments: args } }, opts))
+    const text = await res.text()
+    const line = text.split("\n").find((l) => l.startsWith("data: "))
+    return JSON.parse(line ? line.slice(6) : text)
+}
+
 /** tools/call; returns the tool result (content / isError). */
 export async function callTool(
     handler: Handler,

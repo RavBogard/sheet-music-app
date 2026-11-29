@@ -15,7 +15,7 @@ import {
  *
  * Lives outside `route.ts` because Next.js App Router only lets a route module
  * export HTTP handlers + segment config — the wrapper has to be importable by
- * unit tests (same reason `zod-envelope-remap` lives in its own module).
+ * unit tests.
  *
  * Fast path: any Authorization bearer that does NOT start with `crl_read_`
  * falls straight through to the inner handler — no body clone, no extra
@@ -35,6 +35,13 @@ import {
 
 function unauthorized(): Response {
     return new Response("Unauthorized", { status: 401 })
+}
+
+function parseError(): Response {
+    return new Response(JSON.stringify({ jsonrpc: "2.0", error: { code: -32700, message: "Parse error: Invalid JSON" }, id: null }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+    })
 }
 
 function bearerFrom(req: Request): string | null {
@@ -86,9 +93,11 @@ export function withScopedBearer<Rest extends unknown[]>(
             try {
                 body = await req.clone().json()
             } catch {
-                // Unparseable body — let the inner handler emit its own
-                // protocol error rather than masking it.
-                return handler(req, ...rest)
+                // Unparseable (or empty) body: FAIL CLOSED. Answered here with
+                // the same 400 + -32700 the SDK gives every caller, so a body
+                // this gate cannot read never reaches a parser that might read
+                // it differently.
+                return parseError()
             }
             const decision = evaluateScopedJsonRpc(body, allowedTools)
             if (!decision.allow) {

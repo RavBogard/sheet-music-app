@@ -6,8 +6,9 @@
  * before or after our code runs (the same limit the recordings upload and the
  * public reader chart already design around: src/lib/recordings/direct-upload-server.ts,
  * src/lib/reader-music-public.ts). Nothing in next.config.ts, vercel.json or
- * the route config raises it, and the MCP response is not streamed: the
- * validation remap (zod-envelope-remap.ts) buffers the whole body.
+ * the route config raises it. The MCP transport (transport.ts) sets its own
+ * request body limit to this same number, so the platform's limit is the only
+ * one a call meets.
  *
  * Base64 is 4/3 of the raw bytes, and the JSON-RPC envelope, the tool result's
  * JSON and any SSE framing sit around it. 3 MiB raw is 4 MiB of base64, which

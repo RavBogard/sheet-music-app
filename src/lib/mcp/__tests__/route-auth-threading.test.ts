@@ -1,17 +1,17 @@
 // @vitest-environment node
 /**
- * The route-level auth argument, end to end through the REAL buildMcpHandler.
+ * The route-level auth argument, end to end through the REAL buildMcpHandler,
+ * on SDK v2.
  *
- * After the SDK v2 move the route verifies the bearer itself and passes
- * `{ authInfo }` as the handler's second argument; there is no `req.auth`. So
- * that argument has to survive every wrapper between the route export and the
- * tenant dispatcher (zod-envelope-remap, the crl_read_ gate, withMcpAuth), and
- * the dispatcher must refuse, not default to crc, when there is no verified
- * caller. On v1 the second argument is always absent and nothing changes.
- *
- * Here the bearer verifier (verifyBearer) returns one tenant and the explicit
- * `{ authInfo }` names another, so which tenant's server answered shows which
- * one reached the dispatcher.
+ * build-handler.ts verifies the bearer itself (verifyBearer, through
+ * withMcpAuth) and passes the verified AuthInfo explicitly, as `{ authInfo }`,
+ * through the crl_read_ gate to the tenant dispatcher and on to the SDK's
+ * handler. So:
+ *   - the exported route handler takes the Request only: a caller-supplied
+ *     second argument (or Next.js's own `{ params }`) changes nothing;
+ *   - the tenant that answers is the VERIFIED bearer's;
+ *   - the dispatcher refuses, never defaulting to crc, when the verified
+ *     AuthInfo has no uid, with the same 401 challenge withMcpAuth gives.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -24,10 +24,10 @@ vi.mock("@/lib/firebase-admin", () => ({
     getAuth: vi.fn(),
     getStorage: vi.fn(),
 }))
-const state = vi.hoisted(() => ({ orgId: "crc" as string | undefined, kind: null as string | null }))
+const state = vi.hoisted(() => ({ orgId: "crc" as string | undefined, kind: null as string | null, uid: "u-route" as string | null }))
 vi.mock("@/lib/mcp/auth", () => ({
     verifyBearer: vi.fn(async () => ({
-        uid: "u-route",
+        uid: state.uid,
         tokenId: "tok",
         parentTokenId: null,
         orgId: state.orgId,
@@ -45,10 +45,7 @@ import { buildMcpHandler } from "@/lib/mcp/build-handler"
 import { withTenantPin } from "@/lib/mcp/tenant-tools"
 
 type RouteFn = (req: Request, ctx?: unknown) => Promise<Response>
-/** Every route today: the switch is off. */
 const authoring = buildMcpHandler("authoring", "/api") as RouteFn
-/** What a v2 route that verifies the bearer itself would build. */
-const optIn = buildMcpHandler("authoring", "/api", { routeVerifiesBearer: true }) as RouteFn
 
 function rpc(body: unknown, token: string | null = "crl_live_x", host = "www.centralreform.live"): Request {
     return new Request("https://internal.vercel/api/mcp", {
@@ -85,9 +82,10 @@ const v2 = (orgId: string | undefined, uid: string | null = "u-route") => ({
 beforeEach(() => {
     state.orgId = "crc"
     state.kind = null
+    state.uid = "u-route"
 })
 
-describe("switch OFF (every route today): a caller-supplied second argument is dropped at the exported handler", () => {
+describe("a caller-supplied second argument is dropped at the exported handler", () => {
     it("the review's probe: a valid CRC bearer plus an injected BL { authInfo } gets CRC's own tools", async () => {
         const plain = await toolNames(await authoring(rpc(LIST)))
         expect(plain).toContain("get_mix")
@@ -107,37 +105,30 @@ describe("switch OFF (every route today): a caller-supplied second argument is d
     })
 })
 
-describe("switch ON (routeVerifiesBearer): only the explicit { authInfo }, carried through every wrapper", () => {
-    it("an explicit BL AuthInfo is served by BL's server; the verifier's crc on req.auth is ignored", async () => {
+describe("the verified AuthInfo is the one carried through every wrapper", () => {
+    it("a verified BL bearer is served by BL's server", async () => {
         const crcList = await toolNames(await authoring(rpc(LIST)))
-        const blList = await toolNames(await optIn(rpc(LIST), v2("brotherslazaroff")))
+        state.orgId = "brotherslazaroff"
+        const blList = await toolNames(await authoring(rpc(LIST)))
         expect(blList).not.toContain("get_mix")
         expect(blList.length).toBeLessThan(crcList.length)
-        state.orgId = "brotherslazaroff"
-        expect(await toolNames(await authoring(rpc(LIST)))).toEqual(blList)
+        // and an injected crc { authInfo } beside it changes nothing
+        expect(await toolNames(await authoring(rpc(LIST), v2("crc")))).toEqual(blList)
     })
 
     it("also through the crl_read_ gate's scoped branch", async () => {
         state.kind = "setlist_reader"
-        const names = await toolNames(await optIn(rpc(LIST, "crl_read_x"), v2("brotherslazaroff")))
+        state.orgId = "brotherslazaroff"
+        const names = await toolNames(await authoring(rpc(LIST, "crl_read_x")))
         expect(names.sort()).toEqual(["get_congregation_context", "get_setlist", "list_setlists"])
     })
 
-    it("req.auth alone is not enough: no explicit AuthInfo (or a Next.js context) is refused 401", async () => {
-        expect((await optIn(rpc(LIST))).status).toBe(401)
-        expect((await optIn(rpc(LIST), { params: Promise.resolve({}) })).status).toBe(401)
-    })
-
-    it("FAILS CLOSED: an explicit AuthInfo with no verified uid is refused 401, not served as crc", async () => {
-        const res = await optIn(rpc(LIST), v2("crc", null))
-        expect(res.status).toBe(401)
-        expect(await res.json()).toEqual({ error: "invalid_token", error_description: "No authorization provided" })
-    })
-
-    it("the dispatcher's 401 carries the same challenge as mcp-handler's own 401, on both tenants' addresses", async () => {
+    it("FAILS CLOSED: a verified AuthInfo with no uid is refused by the dispatcher with withMcpAuth's own challenge, on both tenants' addresses", async () => {
         for (const host of ["www.centralreform.live", "www.brotherslazaroff.live"]) {
-            const theirs = await authoring(rpc(LIST, null, host)) // no bearer: mcp-handler answers
-            const ours = await optIn(rpc(LIST, "crl_live_x", host)) // bearer, no explicit AuthInfo: the dispatcher answers
+            state.uid = "u-route"
+            const theirs = await authoring(rpc(LIST, null, host)) // no bearer: withMcpAuth answers
+            state.uid = null
+            const ours = await authoring(rpc(LIST, "crl_live_x", host)) // an AuthInfo without a uid: the dispatcher answers
             expect(theirs.status).toBe(401)
             expect(ours.status).toBe(401)
             const www = theirs.headers.get("www-authenticate")
@@ -151,24 +142,10 @@ describe("switch ON (routeVerifiesBearer): only the explicit { authInfo }, carri
 })
 
 describe("a tool context whose tenant differs from the route's tenant is refused (withTenantPin)", () => {
-    it("through the real handler: routed to BL by the explicit AuthInfo, the tool sees crc → tenant_mismatch, tool not run", async () => {
-        const res = await optIn(
-            rpc({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_setlists", arguments: {} } }),
-            v2("brotherslazaroff"),
-        )
-        const r = await result(res)
-        expect(r.isError).toBe(true)
-        const body = JSON.parse((r.content as Array<{ text: string }>)[0].text)
-        expect(body.error.machine_code).toBe("tenant_mismatch")
-        // (getFirestore throws if the tool body ran; the refusal came first.)
-    })
-
-    it("a malformed call is still answered with the validation envelope first", async () => {
+    it("through the real handler, a malformed call is answered with the validation envelope first", async () => {
+        state.orgId = "brotherslazaroff"
         const r = await result(
-            await optIn(
-                rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_setlist", arguments: {} } }),
-                v2("brotherslazaroff"),
-            ),
+            await authoring(rpc({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_setlist", arguments: {} } })),
         )
         expect(JSON.parse((r.content as Array<{ text: string }>)[0].text).error.machine_code).toBe("validation_error")
     })

@@ -80,15 +80,27 @@ export interface JsonRpcCall {
     method: string | null
     /** `params.name` for a tools/call, "" when absent. */
     toolName: string
+    /**
+     * The message claims MCP revision 2026-07-28 or later (its
+     * `params._meta["io.modelcontextprotocol/protocolVersion"]` is a string).
+     * Only shapes the refusal (a 2026 result carries `resultType`); it never
+     * decides what is allowed.
+     */
+    modern: boolean
 }
 
+/** The 2026-07-28 per-request envelope's protocol-version key. */
+const PROTOCOL_VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion"
+
 function parseOne(msg: unknown): JsonRpcCall {
-    if (!msg || typeof msg !== "object" || Array.isArray(msg)) return { id: null, method: null, toolName: "" }
+    if (!msg || typeof msg !== "object" || Array.isArray(msg)) return { id: null, method: null, toolName: "", modern: false }
     const m = msg as JsonRpcMessage
     const method = typeof m.method === "string" && m.method ? m.method : null
     const params = (m.params ?? {}) as Record<string, unknown>
     const toolName = typeof params.name === "string" ? params.name : ""
-    return { id: m.id ?? null, method, toolName }
+    const meta = params && typeof params === "object" ? (params as { _meta?: unknown })._meta : undefined
+    const modern = !!meta && typeof meta === "object" && typeof (meta as Record<string, unknown>)[PROTOCOL_VERSION_META_KEY] === "string"
+    return { id: m.id ?? null, method, toolName, modern }
 }
 
 /**
@@ -114,7 +126,7 @@ export function requestedMethods(body: unknown): string[] {
  * `isError: true`), so an agent doing `JSON.parse(content[0].text)` sees the
  * canonical `{ok:false, error:{...}, hint}` shape it already handles.
  */
-function forbiddenScopeResult(tool: string, allowedTools: readonly string[]) {
+function forbiddenScopeResult(tool: string, allowedTools: readonly string[], modern = false) {
     const envelope = richError(
         "forbidden_scope",
         "This credential can only call list_setlists, get_setlist and get_congregation_context.",
@@ -124,6 +136,8 @@ function forbiddenScopeResult(tool: string, allowedTools: readonly string[]) {
     return {
         content: [{ type: "text", text: JSON.stringify(envelope, null, 2) }],
         isError: true,
+        // MCP 2026-07-28: every result names its type; a tool failure is "complete".
+        ...(modern ? { resultType: "complete" } : {}),
     }
 }
 
@@ -175,7 +189,7 @@ function evaluateOne(call: JsonRpcCall, allowedTools: readonly string[]): unknow
         return {
             jsonrpc: "2.0",
             id: call.id,
-            result: forbiddenScopeResult(call.toolName, allowedTools),
+            result: forbiddenScopeResult(call.toolName, allowedTools, call.modern),
         }
     }
 
@@ -206,7 +220,7 @@ export function evaluateScopedJsonRpc(
             return {
                 jsonrpc: "2.0",
                 id: c.id,
-                result: forbiddenScopeResult(c.toolName, allowedTools),
+                result: forbiddenScopeResult(c.toolName, allowedTools, c.modern),
             }
         })
         return { allow: false, response }
@@ -249,10 +263,9 @@ export function filterToolsList(
 }
 
 /**
- * SSE-framed variant of `filterToolsList`. mcp-handler writes each JSON-RPC
- * message as one `data: <json>` line inside an event separated by `\n\n` — the
- * same framing `zod-envelope-remap.remapValidationSseBody` handles. Identity is
- * preserved when nothing needed rewriting.
+ * SSE-framed variant of `filterToolsList`. The SDK's streamable HTTP transport
+ * writes each JSON-RPC message as one `data: <json>` line inside an event
+ * separated by `\n\n`. Identity is preserved when nothing needed rewriting.
  */
 export function filterToolsListSseBody(
     body: string,

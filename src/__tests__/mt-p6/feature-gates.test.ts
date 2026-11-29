@@ -304,17 +304,17 @@ describe("MCP: tools dropped, and refused at the handler", () => {
         for (const n of bet4) expect(blDropped.has(n), n).toBe(true)
 
         const { buildMcpHandler } = await import("@/lib/mcp/build-handler")
-        const { callTool } = await import("@/lib/mcp/__tests__/helpers/mcp-rpc")
+        const { callToolMessage } = await import("@/lib/mcp/__tests__/helpers/mcp-rpc")
         const authoring = buildMcpHandler("authoring", "/api")
         t.tokenOrg = "brotherslazaroff"
         for (const n of bet4) {
-            const r = (await callTool(authoring, n, { snapshotId: "s" }, { orgHeader: "brotherslazaroff", host: "www.brotherslazaroff.live" })) as {
-                isError: boolean
-                content: Array<{ text: string }>
-            }
-            expect(r.isError, n).toBe(true)
-            // Dropped from BL's list, so the call never reaches a handler.
-            expect(r.content[0].text, n).toMatch(/not found|feature_off/)
+            const m = await callToolMessage(authoring, n, { snapshotId: "s" }, { orgHeader: "brotherslazaroff", host: "www.brotherslazaroff.live" })
+            // Dropped from BL's list, so the call never reaches a handler: SDK v2
+            // answers an unregistered tool with JSON-RPC -32602 "Tool X not found"
+            // (v1 wrapped the same text in an isError result).
+            expect(m.result, n).toBeUndefined()
+            expect(m.error?.code, n).toBe(-32602)
+            expect(m.error?.message, n).toMatch(/not found/)
         }
     })
 

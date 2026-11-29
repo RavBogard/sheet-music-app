@@ -1,4 +1,4 @@
-import { createMcpHandler, withMcpAuth } from "mcp-handler"
+import { withMcpAuth } from "mcp-handler"
 import type { AuthInfo, McpServer } from "@/lib/mcp/sdk"
 import { verifyBearer } from "@/lib/mcp/auth"
 import { mcpPublicOrigin } from "@/lib/mcp/public-origin"
@@ -17,14 +17,14 @@ import {
     registerAuthoredChartTools,
     registerCollectionAdminTools,
 } from "@/lib/mcp/tools"
-import { wrapWithValidationRemap } from "@/lib/mcp/zod-envelope-remap"
 import { withInputValidation } from "@/lib/mcp/input-validation"
 import { withScopedBearer } from "@/lib/mcp/scoped-bearer-gate"
 import { forSurface, type Surface } from "@/lib/mcp/surfaces"
 import { withFeatureGates, withoutTools, withTenantPin } from "@/lib/mcp/tenant-tools"
 import { hasFeature } from "@/lib/org/features"
-import { createTenantDispatcher, type RouteOpts } from "@/lib/mcp/tenant-dispatch"
-import { routeAuthOpts } from "@/lib/mcp/request-auth"
+import { createTenantDispatcher, type RouteHandler, type RouteOpts } from "@/lib/mcp/tenant-dispatch"
+import { explicitAuthInfo } from "@/lib/mcp/request-auth"
+import { createMcpTransport, withNoStore } from "@/lib/mcp/transport"
 import { titleWordsFor, withAnnotations } from "@/lib/mcp/tool-annotations"
 import type { OrgId } from "@/lib/org/types"
 
@@ -100,7 +100,7 @@ async function verifyToken(
 }
 
 /**
- * Multi-tenant phase 4: one surface's mcp-handler with the given instructions,
+ * Multi-tenant phase 4: one surface's MCP server with the given instructions,
  * minus `dropTools` (a tenant's switched-off features; empty for ops).
  * Phase 6: every feature tool's handler also checks the caller's tenant
  * (withFeatureGates), on both surfaces.
@@ -109,18 +109,22 @@ async function verifyToken(
  * Every tool validates its own input (input-validation.ts, innermost so it
  * runs before any gate) and answers a bad call with the validation_error
  * envelope directly.
+ *
+ * The transport (transport.ts) is the SDK's createMcpHandler: 2026-07-28 and
+ * the 2025 revisions from one endpoint, the exact address only, the AuthInfo
+ * our own code verified passed explicitly.
  */
 function createSurfaceHandler(
     surface: Surface,
-    basePath: string,
+    endpoint: string,
     instructions: string | undefined,
     dropTools: ReadonlySet<string> = new Set(),
     orgId?: OrgId,
-) {
+): RouteHandler {
     const words = titleWordsFor(orgId)
     // A server built for one tenant refuses a caller of another (withTenantPin).
     const pinned = (s: McpServer) => (orgId ? withTenantPin(s, orgId) : s)
-    return createMcpHandler(
+    const served = createMcpTransport(
         (rawServer) => {
             const server = withoutTools(
                 withFeatureGates(forSurface(withAnnotations(pinned(withInputValidation(rawServer)), words), surface), hasFeature),
@@ -141,41 +145,54 @@ function createSurfaceHandler(
             registerCollectionAdminTools(server)
         },
         {
+            endpoint,
             serverInfo: {
                 name: surface === "ops" ? "centralreform-live-ops" : "centralreform-live",
                 version: "1.0.0",
             },
             ...(instructions ? { instructions } : {}),
         },
-        { basePath, disableSse: true, verboseLogs: false },
     )
+    // Only the explicitly passed, verified AuthInfo; nothing else is served.
+    return async (req: Request, opts?: RouteOpts): Promise<Response> => {
+        const authInfo = explicitAuthInfo(opts)
+        if (!authInfo) return unauthenticatedFallback()
+        return served(req, { authInfo: authInfo as AuthInfo })
+    }
+}
+
+/** Reached only if a wrapper above drops the verified caller; never served. */
+function unauthenticatedFallback(): Response {
+    return new Response(JSON.stringify({ error: "invalid_token", error_description: "No authorization provided" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+    })
 }
 
 /**
- * Build the route handlers for one surface.
+ * Build the route handler for one surface.
  *
- * `basePath` is what mcp-handler appends `/mcp` to, so the authoring server is
- * `/api` → `/api/mcp` (unchanged, because that is the URL in Daniel's Claude
- * Desktop config and it must keep working), and ops is `/api/ops` →
- * `/api/ops/mcp`.
+ * `basePath` + "/mcp" is the one address the surface answers on, so the
+ * authoring server is `/api` → `/api/mcp` (unchanged, because that is the URL
+ * in Daniel's Claude Desktop config and it must keep working), and ops is
+ * `/api/ops` → `/api/ops/mcp`. Any other path reaching the handler gets the
+ * same 404 mcp-handler 1.x gave it (after auth, as before).
+ *
+ * The chain, outermost first:
+ *   1. the exported handler drops any second argument (Next.js passes its own
+ *      `{ params }` context there), so nothing a caller supplies can choose a
+ *      caller or a tenant;
+ *   2. `Cache-Control: no-store` on whatever comes back (transport.ts);
+ *   3. the `crl_read_` gate (scoped-bearer-gate.ts), unchanged;
+ *   4. the bearer verified in OUR code (verifyBearer through verifyToken),
+ *      with mcp-handler's withMcpAuth answering the same 401 +
+ *      WWW-Authenticate + resource_metadata as before when there is none;
+ *   5. the verified AuthInfo passed explicitly as `{ authInfo }`: to the
+ *      tenant dispatcher (authoring), which picks the token's tenant's server,
+ *      or straight to the ops server; then to the SDK's handler.
  */
-export interface BuildMcpHandlerOptions {
-    /**
-     * Off (default, and every route today): the caller comes ONLY from the
-     * bearer withMcpAuth verifies; the exported handler drops any second
-     * argument (Next.js passes its own context there), so nothing a caller
-     * supplies can choose a tenant.
-     *
-     * On: the route module verifies the bearer itself and passes
-     * `{ authInfo }` as the second argument (the SDK v2 shape); the tenant
-     * dispatcher reads only that, and ignores the Request's AuthInfo. A
-     * constant in the route module, never derived from the request.
-     */
-    routeVerifiesBearer?: boolean
-}
-
-export function buildMcpHandler(surface: Surface, basePath: string, options: BuildMcpHandlerOptions = {}) {
-    const explicit = options.routeVerifiesBearer === true
+export function buildMcpHandler(surface: Surface, basePath: string) {
+    const endpoint = `${basePath.replace(/\/$/, "")}/mcp`
 
     // mcp-handler's own 401 for this route (the challenge pinned by
     // mt-p3-mcp-challenge.golden.test.ts): withMcpAuth with a verifier that
@@ -188,49 +205,42 @@ export function buildMcpHandler(surface: Surface, basePath: string, options: Bui
         )(req)
 
     // Multi-tenant phase 4: the authoring surface dispatches by the token's
-    // tenant (the AuthInfo withMcpAuth below sets on the request, read through
-    // request-auth.ts) to a cached handler with that tenant's instructions and
-    // tool list. Ops keeps one handler.
-    const baseHandler =
+    // tenant (the verified AuthInfo passed to it) to a cached handler with
+    // that tenant's instructions and tool list. Ops keeps one handler.
+    const baseHandler: RouteHandler =
         surface === "authoring"
             ? createTenantDispatcher(
-                  (plan) => createSurfaceHandler(surface, basePath, plan.instructions, plan.dropTools, plan.orgId),
-                  { authSource: explicit ? "explicit" : "request", unauthenticated: challenge },
+                  (plan) => createSurfaceHandler(surface, endpoint, plan.instructions, plan.dropTools, plan.orgId),
+                  { unauthenticated: challenge },
               )
-            : createSurfaceHandler(surface, basePath, OPS_INSTRUCTIONS)
+            : createSurfaceHandler(surface, endpoint, OPS_INSTRUCTIONS)
 
     // Multi-tenant phase 3: the 401 challenge's `resource_metadata` names the
     // request tenant's address (mcpPublicOrigin), the same origin the
     // .well-known metadata routes use.
     //
-    // With routeVerifiesBearer the route's `{ authInfo }` is carried through
-    // every wrapper to the dispatcher unchanged; without it there is no second
-    // argument anywhere below the exported handler.
-    const authedHandler = async (req: Request, opts?: RouteOpts): Promise<Response> =>
-        withMcpAuth(
-            (r: Request) => (opts ? baseHandler(r, opts) : baseHandler(r)),
-            verifyToken,
+    // withMcpAuth calls our verifier on every request and, only when it
+    // returns an AuthInfo (and not otherwise), calls the inner function. The
+    // AuthInfo handed on is the one OUR verifier returned for THIS request,
+    // captured here; `req.auth`, which withMcpAuth also sets, is never read.
+    const authedHandler = async (req: Request): Promise<Response> => {
+        let verified: AuthInfo | undefined
+        const verify = async (r: Request, bearer?: string): Promise<AuthInfo | undefined> => {
+            verified = await verifyToken(r, bearer)
+            return verified
+        }
+        return withMcpAuth(
+            (r: Request) => (verified ? baseHandler(r, { authInfo: verified }) : challenge(r)),
+            verify,
             { required: true, resourceUrl: await mcpPublicOrigin(req) },
         )(req)
+    }
 
     // `setlist_reader` gate (read-only, long-lived `crl_read_` credentials).
-    // Wrapped INSIDE the Zod remap so a refusal we emit here still flows
-    // through the same response pipeline, and so every allowed call keeps the
-    // existing validation-error contract. Non-`crl_read_` bearers pass through.
+    // Non-`crl_read_` bearers pass straight through.
     const scopedHandler = withScopedBearer(authedHandler)
 
-    // F-02 (2026-05-16 bugstomp) + F-02-regression (v6): the validation_error
-    // envelope now comes from the tool's own handler (input-validation.ts).
-    // This Response-layer rewrite of the SDK's "MCP error -32602: Input
-    // validation error:" prose stays only as the fallback for a tool not
-    // registered through that wrapper. It handles both `application/json`
-    // bodies and the `text/event-stream` frames mcp-handler returns.
-    const remapped = wrapWithValidationRemap(scopedHandler)
-
-    // The exported route handler.
-    if (!explicit) return (req: Request, _ctx?: unknown): Promise<Response> => remapped(req)
-    return (req: Request, ctx?: unknown): Promise<Response> => {
-        const opts = routeAuthOpts(ctx)
-        return opts ? remapped(req, opts) : remapped(req)
-    }
+    // The exported route handler: the Request only.
+    const routed = withNoStore(scopedHandler)
+    return (req: Request, _ctx?: unknown): Promise<Response> => routed(req)
 }

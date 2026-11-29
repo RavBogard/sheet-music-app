@@ -1,31 +1,25 @@
 // @vitest-environment node
 /**
- * Input validation moved from "the SDK validates, then zod-envelope-remap
- * rewrites its prose" to "the registration wrapper validates and returns the
- * envelope" (input-validation.ts). Proven here:
+ * Input validation is done by the registration wrapper (input-validation.ts),
+ * which returns the house validation_error envelope itself; the SDK is handed
+ * a pass-through schema so its own check never refuses first. Proven here, on
+ * SDK v2 (`@modelcontextprotocol/server`):
  *
- *   (a) the same bad requests, sent through the OLD pipeline (SDK validation +
- *       remap; withInputValidation mocked to the identity) and the NEW one, on
- *       the authoring (crc and brotherslazaroff), ops and platform servers,
- *       give the same status, content type and SSE framing, a byte-identical
- *       tool result (the `content[0].text` envelope agents parse, and the whole
- *       `result` object serialised), and a deep-equal JSON-RPC message.
+ *   (a) bad requests on the authoring (crc and brotherslazaroff), ops and
+ *       platform servers get the envelope (not SDK prose), before any gate;
+ *       the exact bytes, against the SDK v1 stack's answers, are pinned by
+ *       transport-parity.test.ts (its `validation:` cases);
+ *   (b) valid requests reach the tool with the PARSED input (unknown keys
+ *       stripped), once;
+ *   (c) a later RegisteredTool.update() cannot slip past the check;
+ *   (d) the pass-through schema advertises exactly the real schema's JSON.
  *
- *       The ONE byte difference, measured here: the remap rebuilt the message
- *       as `{jsonrpc, id, result}`, while the SDK serialises `{result,
- *       jsonrpc, id}`, so the old frame and the new frame list the same three
- *       keys in a different order. No JSON reader can see key order; the test
- *       pins exactly that difference and nothing else.
- *   (b) the new path does not depend on the SDK's "MCP error" text: with the
- *       remap switched off it still answers the envelope, and the module never
- *       mentions that text, while the old path without the remap shows it.
- *
- * The advertised tools/list entries are pinned separately, byte for byte, by
+ * The advertised tools/list entries are pinned separately, field by field, by
  * tool-list-schemas.golden.test.ts.
  */
 import fs from "node:fs"
 import path from "node:path"
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import { McpServer } from "@modelcontextprotocol/server"
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
@@ -92,20 +86,7 @@ interface Pipeline {
     platform: Handler
 }
 
-async function build(opts: { oldValidation: boolean; remap: boolean }): Promise<Pipeline> {
-    vi.resetModules()
-    vi.doUnmock("@/lib/mcp/input-validation")
-    vi.doUnmock("@/lib/mcp/zod-envelope-remap")
-    if (opts.oldValidation)
-        vi.doMock("@/lib/mcp/input-validation", async (orig) => ({
-            ...(await orig<typeof import("@/lib/mcp/input-validation")>()),
-            withInputValidation: (s: unknown) => s,
-        }))
-    if (!opts.remap)
-        vi.doMock("@/lib/mcp/zod-envelope-remap", async (orig) => ({
-            ...(await orig<typeof import("@/lib/mcp/zod-envelope-remap")>()),
-            wrapWithValidationRemap: (h: Handler) => h,
-        }))
+async function build(): Promise<Pipeline> {
     const { buildMcpHandler } = await import("@/lib/mcp/build-handler")
     const { buildPlatformMcpHandler } = await import("@/lib/mcp/platform/handler")
     return {
@@ -166,20 +147,6 @@ async function send(p: Pipeline, c: Case) {
     return { status: res.status, type: res.headers.get("content-type"), body: await res.text() }
 }
 
-type RpcMessage = { result: { content: Array<{ text: string }>; isError: boolean }; jsonrpc: string; id: number }
-
-/** Split an SSE body around its one data line. */
-function frame(body: string): { before: string; message: RpcMessage; after: string } {
-    const start = body.indexOf("data: ")
-    expect(start).toBeGreaterThanOrEqual(0)
-    const end = body.indexOf("\n", start)
-    return {
-        before: body.slice(0, start),
-        message: JSON.parse(body.slice(start + 6, end === -1 ? undefined : end)) as RpcMessage,
-        after: end === -1 ? "" : body.slice(end),
-    }
-}
-
 function toolText(body: string): string {
     const line = body.split("\n").find((l) => l.startsWith("data: "))
     const msg = JSON.parse(line ? line.slice(6) : body) as { result: { content: Array<{ text: string }>; isError: boolean } }
@@ -187,53 +154,25 @@ function toolText(body: string): string {
     return msg.result.content[0].text
 }
 
-describe("validation envelopes: old pipeline vs new, byte for byte", () => {
-    const out: Record<string, Record<string, Awaited<ReturnType<typeof send>>>> = {}
+describe("validation envelopes, on every surface", () => {
+    const out: Record<string, Awaited<ReturnType<typeof send>>> = {}
 
     beforeAll(async () => {
-        const variants = {
-            old: await build({ oldValidation: true, remap: true }),
-            oldNoRemap: await build({ oldValidation: true, remap: false }),
-            neu: await build({ oldValidation: false, remap: true }),
-            neuNoRemap: await build({ oldValidation: false, remap: false }),
-        }
-        for (const [v, p] of Object.entries(variants)) {
-            out[v] = {}
-            for (const c of CASES) out[v][c.label] = await send(p, c)
-        }
+        const p = await build()
+        for (const c of CASES) out[c.label] = await send(p, c)
     }, 60_000)
 
     for (const c of CASES) {
-        it(`${c.label}: the new path answers exactly what the old one did`, () => {
-            const old = out.old[c.label]
-            const neu = out.neu[c.label]
-            expect(neu.status).toBe(old.status)
-            expect(neu.type).toBe(old.type)
-            const o = frame(old.body)
-            const n = frame(neu.body)
-            expect(n.before).toBe(o.before) // the "event: message" framing
-            expect(n.after).toBe(o.after)
-            expect(n.message).toEqual(o.message)
-            expect(JSON.stringify(n.message.result)).toBe(JSON.stringify(o.message.result))
-            expect(toolText(neu.body)).toBe(toolText(old.body))
-            // The only byte difference is the order of the frame's top-level keys.
-            expect(Object.keys(o.message)).toEqual(["jsonrpc", "id", "result"])
-            expect(Object.keys(n.message)).toEqual(["result", "jsonrpc", "id"])
-            const { result, ...rest } = n.message
-            expect(JSON.stringify({ ...rest, result })).toBe(JSON.stringify(o.message))
-            // And it is the house envelope, not prose.
-            const env = JSON.parse(toolText(neu.body))
+        it(`${c.label}: the house envelope, not the SDK's prose`, () => {
+            const res = out[c.label]
+            expect(res.status).toBe(200)
+            const env = JSON.parse(toolText(res.body))
             expect(env.ok).toBe(false)
             expect(env.error.machine_code).toBe("validation_error")
             expect(env.toolName).toBe(c.params.name)
             expect(env.issues.length).toBeGreaterThan(0)
-        })
-
-        it(`${c.label}: the new path needs neither the remap nor the SDK's "MCP error" text`, () => {
-            expect(out.neuNoRemap[c.label].body).toBe(out.neu[c.label].body)
-            expect(out.neu[c.label].body).not.toContain("MCP error")
-            // The old path really was the SDK's: without the remap it is prose.
-            expect(toolText(out.oldNoRemap[c.label].body).startsWith("MCP error -32602: Input validation error:")).toBe(true)
+            expect(res.body).not.toContain("MCP error")
+            expect(res.body).not.toContain("Input validation error")
         })
     }
 })
@@ -248,33 +187,35 @@ const VALID: Case[] = [
     { label: "platform get_tenant", surface: "platform", path: "/api/platform/mcp", orgId: "crc", kind: "platform", params: { name: "get_tenant", arguments: { orgId: "crc", junk: 1 } } },
 ]
 
-describe("valid input: old pipeline vs new, identical answers and identical parsed input", () => {
-    const out: Record<string, Record<string, { res: Awaited<ReturnType<typeof send>>; calls: unknown[] }>> = {}
+/** What each valid call's library function was handed (the tool's parsed input and tenant). */
+const EXPECTED_CALLS: Record<string, unknown[]> = {
+    "authoring crc list_setlists": [{ fn: "listSetlists", args: { args: { limit: 5, sort: "recent_event" }, org: "crc" } }],
+    "authoring crc get_setlist": [{ fn: "getSetlist", args: { args: { id: "s1" }, org: "crc" } }],
+    "authoring brotherslazaroff get_setlist": [{ fn: "getSetlist", args: { args: { id: "s2" }, org: "brotherslazaroff" } }],
+    "ops backfill_heal_metadata": [{ fn: "backfillHealMetadata", args: { args: { fileId: "f1" }, org: "crc" } }],
+    "platform list_tenants": [{ fn: "listTenants", args: null }],
+    "platform get_tenant": [{ fn: "getTenant", args: "crc" }],
+}
+
+describe("valid input: the tool runs once with the parsed input", () => {
+    const out: Record<string, { res: Awaited<ReturnType<typeof send>>; calls: unknown[] }> = {}
 
     beforeAll(async () => {
-        const variants = {
-            old: await build({ oldValidation: true, remap: true }),
-            neu: await build({ oldValidation: false, remap: true }),
-        }
-        for (const [v, p] of Object.entries(variants)) {
-            out[v] = {}
-            for (const c of VALID) {
-                seen.calls = []
-                const res = await send(p, c)
-                out[v][c.label] = { res, calls: seen.calls }
-            }
+        const p = await build()
+        for (const c of VALID) {
+            seen.calls = []
+            const res = await send(p, c)
+            out[c.label] = { res, calls: seen.calls }
         }
     }, 60_000)
 
     for (const c of VALID) {
-        it(`${c.label}: byte-identical response, and the tool got the same parsed input`, () => {
-            const old = out.old[c.label]
-            const neu = out.neu[c.label]
-            expect(neu.res).toEqual(old.res) // status, content type, body bytes
-            expect(neu.calls).toEqual(old.calls)
-            expect(neu.calls).toHaveLength(1) // the tool really ran
-            expect(JSON.stringify(neu.calls)).not.toContain("junk") // unknown keys stripped, as before
-            expect(JSON.parse(toolText2(neu.res.body)).ok).not.toBe(false)
+        it(`${c.label}: one call, unknown keys stripped, a real result`, () => {
+            const { res, calls } = out[c.label]
+            expect(res.status).toBe(200)
+            expect(calls).toEqual(EXPECTED_CALLS[c.label])
+            expect(JSON.stringify(calls)).not.toContain("junk")
+            expect(JSON.parse(toolText2(res.body)).ok).not.toBe(false)
         })
     }
 })
@@ -359,7 +300,7 @@ describe("withInputValidation, unit", () => {
         expect(src).not.toMatch(/MCP error|-32602|Input validation error/)
     })
 
-    it("takes over validation on the installed SDK's McpServer (the hook exists)", async () => {
+    it("takes over validation on the installed SDK's McpServer: the SDK's own check passes anything", async () => {
         const { withInputValidation, validatesHere } = await import("@/lib/mcp/input-validation")
         const raw = new McpServer({ name: "t", version: "0" })
         const server = withInputValidation(raw)
@@ -367,13 +308,15 @@ describe("withInputValidation, unit", () => {
         server.registerTool("t1", { inputSchema: { a: z.string() } }, async () => ({ content: [] }))
         expect(validatesHere(raw, "t1")).toBe(true)
         expect(validatesHere(raw, "other")).toBe(false)
+        const v = (raw as unknown as { validateToolInput: (t: unknown, a: unknown, n: string) => Promise<unknown> }).validateToolInput
+        const tool = (raw as unknown as { _registeredTools: Record<string, unknown> })._registeredTools.t1
+        await expect(v.call(raw, tool, { a: 1 }, "t1")).resolves.toEqual({ a: 1 })
     })
 
     it("hands the tool the PARSED input (defaults applied, unknown keys stripped), as the SDK did", async () => {
         const { withInputValidation } = await import("@/lib/mcp/input-validation")
         const seen: unknown[] = []
         const fake = {
-            validateToolInput: async (_t: unknown, a: unknown) => a,
             registerTool(_n: string, _c: unknown, h: (...a: unknown[]) => unknown) {
                 ;(fake as { h?: typeof h }).h = h
             },
@@ -411,9 +354,17 @@ describe("withInputValidation, unit", () => {
         await expect(v.call(raw, tool, { a: 1 }, "direct")).rejects.toThrow(/Input validation error/)
     })
 
-    it("an SDK without the hook keeps its own validation: the wrapper steps aside", async () => {
-        const { withInputValidation } = await import("@/lib/mcp/input-validation")
-        const bare = { registerTool: vi.fn() }
-        expect(withInputValidation(bare as never)).toBe(bare)
+    it("the pass-through schema advertises exactly the real schema's JSON Schema, and validates nothing", async () => {
+        const { passThroughSchema } = await import("@/lib/mcp/input-validation")
+        const real = z.object({ a: z.string().min(1).describe("A"), n: z.number().int().default(3), e: z.enum(["x", "y"]).optional() })
+        const pass = passThroughSchema(real) as unknown as {
+            "~standard": { validate: (v: unknown) => unknown; jsonSchema: { input: (o: unknown) => unknown; output: (o: unknown) => unknown } }
+        }
+        const std = (real as unknown as { "~standard": { jsonSchema: { input: (o: unknown) => unknown; output: (o: unknown) => unknown } } })["~standard"]
+        for (const target of ["draft-2020-12", "draft-07"]) {
+            expect(pass["~standard"].jsonSchema.input({ target })).toEqual(std.jsonSchema.input({ target }))
+            expect(pass["~standard"].jsonSchema.output({ target })).toEqual(std.jsonSchema.output({ target }))
+        }
+        expect(pass["~standard"].validate({ a: 5, junk: 1 })).toEqual({ value: { a: 5, junk: 1 } })
     })
 })

@@ -197,11 +197,11 @@ describe("tenant dispatcher cache", () => {
     function fakePlan(orgId: string, key = `${orgId}:k`): TenantMcpPlan {
         return { orgId, instructions: `guide for ${orgId}`, dropTools: new Set(), key }
     }
-    function authed(orgId?: string): Request {
-        const r = new Request("http://localhost/api/mcp", { method: "POST" })
-        if (orgId !== undefined) Object.assign(r, { auth: { extra: { uid: "u", orgId } } })
-        return r
+    /** The verified AuthInfo build-handler.ts passes beside the Request (none when orgId is undefined). */
+    function authed(orgId?: string): { authInfo: { extra: Record<string, unknown> } } | undefined {
+        return orgId === undefined ? undefined : { authInfo: { extra: { uid: "u", orgId } } }
     }
+    const req = () => new Request("http://localhost/api/mcp", { method: "POST" })
 
     beforeEach(() => {
         members.calls = 0
@@ -210,9 +210,9 @@ describe("tenant dispatcher cache", () => {
     it("builds one handler per tenant key and reuses it", async () => {
         const build = vi.fn((p: TenantMcpPlan) => async () => new Response(p.orgId))
         const d = createTenantDispatcher(build, { plan: async (o) => fakePlan(o) })
-        expect(await (await d(authed("crc"))).text()).toBe("crc")
-        expect(await (await d(authed("crc"))).text()).toBe("crc")
-        expect(await (await d(authed("brotherslazaroff"))).text()).toBe("brotherslazaroff")
+        expect(await (await d(req(), authed("crc"))).text()).toBe("crc")
+        expect(await (await d(req(), authed("crc"))).text()).toBe("crc")
+        expect(await (await d(req(), authed("brotherslazaroff"))).text()).toBe("brotherslazaroff")
         expect(build).toHaveBeenCalledTimes(2)
         expect(d.cacheSize()).toBe(2)
     })
@@ -221,23 +221,23 @@ describe("tenant dispatcher cache", () => {
         let version = 1
         const build = vi.fn((p: TenantMcpPlan) => async () => new Response(p.key))
         const d = createTenantDispatcher(build, { plan: async (o) => fakePlan(o, `${o}:v${version}`) })
-        expect(await (await d(authed("testshul"))).text()).toBe("testshul:v1")
+        expect(await (await d(req(), authed("testshul"))).text()).toBe("testshul:v1")
         version = 2
-        expect(await (await d(authed("testshul"))).text()).toBe("testshul:v2")
+        expect(await (await d(req(), authed("testshul"))).text()).toBe("testshul:v2")
         expect(build).toHaveBeenCalledTimes(2)
     })
 
     it("is LRU-bounded", async () => {
         const build = vi.fn((p: TenantMcpPlan) => async () => new Response(p.orgId))
         const d = createTenantDispatcher(build, { plan: async (o) => fakePlan(o), max: 2 })
-        await d(authed("a1"))
-        await d(authed("a2"))
-        await d(authed("a1")) // a1 most recent
-        await d(authed("a3")) // evicts a2
+        await d(req(), authed("a1"))
+        await d(req(), authed("a2"))
+        await d(req(), authed("a1")) // a1 most recent
+        await d(req(), authed("a3")) // evicts a2
         expect(d.cacheSize()).toBe(2)
-        await d(authed("a1"))
+        await d(req(), authed("a1"))
         expect(build).toHaveBeenCalledTimes(3)
-        await d(authed("a2"))
+        await d(req(), authed("a2"))
         expect(build).toHaveBeenCalledTimes(4)
     })
 
@@ -246,13 +246,10 @@ describe("tenant dispatcher cache", () => {
         expect(tokenOrgOf(authed("brotherslazaroff"))).toBe("brotherslazaroff")
         // Fail closed (follow-up item 1): no AuthInfo, or one without a uid.
         expect(tokenOrgOf(authed())).toBeNull()
-        const noUid = Object.assign(new Request("http://localhost/api/mcp", { method: "POST" }), {
-            auth: { extra: { orgId: "crc" } },
-        })
-        expect(tokenOrgOf(noUid)).toBeNull()
+        expect(tokenOrgOf({ authInfo: { extra: { orgId: "crc" } } })).toBeNull()
         const build = vi.fn((p: TenantMcpPlan) => async () => new Response(p.orgId))
         const d = createTenantDispatcher(build, { plan: async (o) => fakePlan(o) })
-        const res = await d(authed())
+        const res = await d(req(), authed())
         expect(res.status).toBe(401)
         expect(build).not.toHaveBeenCalled()
     })

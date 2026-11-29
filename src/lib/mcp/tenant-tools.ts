@@ -179,11 +179,10 @@ export function tenantMismatchResult(served: OrgId, caller: OrgId) {
  * checks that the caller's tenant (read from the handler context through
  * request-auth.ts) is that tenant, and refuses otherwise.
  *
- * On SDK v1 the dispatcher and the tool read the same AuthInfo (req.auth and
- * extra.authInfo are one object), so this never fires. After the SDK v2 move
- * the dispatcher reads the AuthInfo the route passes and the tool reads
- * ctx.http.authInfo; if those ever disagree, the tool must not run against the
- * wrong tenant's server. A verified caller with no orgId is "crc" on both
+ * On SDK v2 the dispatcher reads the AuthInfo build-handler.ts passes it and
+ * the tool reads ctx.http.authInfo; they are the same object (passed on
+ * explicitly down to the SDK's handler.fetch), so this never fires. If they
+ * ever disagree, the tool must not run against the wrong tenant's server. A verified caller with no orgId is "crc" on both
  * sides (the legacy rule), so it passes on crc's server.
  *
  * Apply it directly outside withInputValidation, so a malformed call is still

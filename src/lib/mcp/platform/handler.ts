@@ -1,13 +1,13 @@
 import "server-only"
-import { createMcpHandler, withMcpAuth } from "mcp-handler"
+import { withMcpAuth } from "mcp-handler"
 import type { AuthInfo } from "@/lib/mcp/sdk"
 import { initAdmin, getAuth, getFirestore } from "@/lib/firebase-admin"
 import { verifyBearer } from "@/lib/mcp/auth"
 import { mcpPublicOrigin } from "@/lib/mcp/public-origin"
 import { forSurface } from "@/lib/mcp/surfaces"
 import { withAnnotations } from "@/lib/mcp/tool-annotations"
-import { wrapWithValidationRemap } from "@/lib/mcp/zod-envelope-remap"
 import { withInputValidation } from "@/lib/mcp/input-validation"
+import { createMcpTransport, withNoStore } from "@/lib/mcp/transport"
 import { readOwners } from "@/lib/org/claims"
 import { registerPlatformTools } from "@/lib/mcp/platform/tools"
 import { logger } from "@/lib/logger"
@@ -82,32 +82,45 @@ export async function platformGate(req: Request): Promise<PlatformCaller | Respo
     return { uid: r.uid, tokenId: r.tokenId, email }
 }
 
+/**
+ * The platform route handler. The chain, outermost first: the exported
+ * handler takes the Request only (Next.js's `{ params }` is dropped);
+ * `Cache-Control: no-store`; platformGate (above) on every request;
+ * mcp-handler's withMcpAuth with a verifier that returns the gate's verified
+ * caller; that AuthInfo passed explicitly to the SDK's handler (transport.ts),
+ * which answers only on `<basePath>/mcp`.
+ */
 export function buildPlatformMcpHandler(basePath = "/api/platform") {
-    const base = createMcpHandler(
+    const served = createMcpTransport(
         (raw) => {
             registerPlatformTools(forSurface(withAnnotations(withInputValidation(raw)), "platform"))
         },
-        { serverInfo: { name: "centralreform-live-platform", version: "1.0.0" }, instructions: PLATFORM_INSTRUCTIONS },
-        { basePath, disableSse: true, verboseLogs: false },
+        {
+            endpoint: `${basePath.replace(/\/$/, "")}/mcp`,
+            serverInfo: { name: "centralreform-live-platform", version: "1.0.0" },
+            instructions: PLATFORM_INSTRUCTIONS,
+        },
     )
-
-    const callers = new WeakMap<Request, PlatformCaller>()
-    const verifyToken = async (req: Request, bearer?: string): Promise<AuthInfo | undefined> => {
-        if (!bearer) return undefined
-        let c = callers.get(req)
-        if (!c) {
-            const g = await platformGate(req)
-            if (g instanceof Response) return undefined
-            c = g
-        }
-        return { token: bearer, clientId: c.uid, scopes: [], extra: { uid: c.uid, tokenId: c.tokenId, kind: "platform", email: c.email } }
-    }
 
     const handler = async (req: Request): Promise<Response> => {
         const gate = await platformGate(req)
         if (gate instanceof Response) return gate
-        callers.set(req, gate)
-        return withMcpAuth(base, verifyToken, { required: true, resourceUrl: await mcpPublicOrigin(req) })(req)
+        // The AuthInfo is built from the gate's verified caller for THIS
+        // request and handed on explicitly; `req.auth`, which withMcpAuth also
+        // sets, is never read.
+        let verified: AuthInfo | undefined
+        const verifyToken = async (_r: Request, bearer?: string): Promise<AuthInfo | undefined> => {
+            verified = bearer
+                ? { token: bearer, clientId: gate.uid, scopes: [], extra: { uid: gate.uid, tokenId: gate.tokenId, kind: "platform", email: gate.email } }
+                : undefined
+            return verified
+        }
+        return withMcpAuth(
+            (r: Request) => (verified ? served(r, { authInfo: verified }) : Promise.resolve(new Response(null, { status: 401 }))),
+            verifyToken,
+            { required: true, resourceUrl: await mcpPublicOrigin(req) },
+        )(req)
     }
-    return wrapWithValidationRemap(handler)
+    const routed = withNoStore(handler)
+    return (req: Request, _ctx?: unknown): Promise<Response> => routed(req)
 }

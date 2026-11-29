@@ -173,12 +173,12 @@ export type WriteRejection =
  * `issues[]` shape (path, message, optional code) so an agent can surface
  * per-field guidance without parsing prose.
  *
- * Wire path: the SDK swallows the ZodError into a CallToolResult and
- * prefixes the content text with "MCP error -32602: Input validation
- * error: Invalid arguments for tool <name>: <JSON-stringified issues>".
- * `zod-envelope-remap.remapValidationResult` parses that prose, extracts
- * the issues array via `zodFormatterFromSdkProse`, and emits this rich
- * envelope on the wire so every tool sees a uniform validation shape.
+ * Wire path: every MCP tool validates its own input with its zod schema
+ * (input-validation.ts) and returns this envelope as an isError result, so
+ * every tool sees a uniform validation shape. (Until the 2026-11 SDK v2
+ * swap the envelope came from a response rewrite of SDK v1's prose,
+ * zod-envelope-remap.ts, now retired; `zodFormatterFromSdkProse` below is
+ * what that rewrite used.)
  */
 export interface ValidationErrorEnvelope extends RichErrorEnvelope {
     error: RichErrorBody & { machine_code: "validation_error" }
@@ -239,7 +239,7 @@ export function zodFormatter(
  *   "Input validation error: Invalid arguments for tool <name>: <JSON>"
  *
  * (after the `MCP error -32602: ` prefix has been stripped by the
- * remap caller). The JSON tail is `JSON.stringify(zodError.issues)`,
+ * caller; the retired zod-envelope-remap.ts was that caller). The JSON tail is `JSON.stringify(zodError.issues)`,
  * so we extract the tool name + issues and feed them through
  * `zodFormatter`. When the prose doesn't parse cleanly we fall back to
  * a one-issue envelope carrying the raw text so the agent still sees
@@ -280,10 +280,9 @@ export function zodFormatterFromSdkProse(
 /**
  * Legacy 1-key envelope kept ONLY for back-compat with callers that
  * already parse the older `{error: "Validation error — ..."}` shape.
- * New code MUST call `zodFormatter` and emit the rich envelope. The
- * wire-level remap (`zod-envelope-remap.remapValidationResult`) lifts
- * the SDK prose directly into the rich envelope, so this function
- * isn't on any hot path today.
+ * New code MUST call `zodFormatter` and emit the rich envelope
+ * (input-validation.ts does), so this function isn't on any hot path
+ * today.
  *
  * @deprecated Cycle-2 REG-001 — use `zodFormatter` for the rich envelope.
  */

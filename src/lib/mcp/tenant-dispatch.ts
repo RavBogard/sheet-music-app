@@ -6,7 +6,7 @@ import type { OrgConfig } from "@/lib/org/config-schema"
 import type { OrgId } from "@/lib/org/types"
 import { agentGuideModeOf, tenantInstructions } from "@/lib/mcp/agent-guide"
 import { droppedToolsFor } from "@/lib/mcp/tenant-tools"
-import { explicitAuthInfo, requestAuthInfo, routeAuthOpts, tenantOf, type RouteAuthSource } from "@/lib/mcp/request-auth"
+import { explicitAuthInfo, routeAuthOpts, tenantOf, type RouteAuthSource } from "@/lib/mcp/request-auth"
 
 /**
  * Multi-tenant phase 4: the authoring MCP server answers each request with the
@@ -17,10 +17,10 @@ import { explicitAuthInfo, requestAuthInfo, routeAuthOpts, tenantOf, type RouteA
  */
 
 /**
- * The second argument is how the verified bearer arrives once the route
- * verifies it itself (SDK v2's `handler.fetch(req, { authInfo })`). Today
- * mcp-handler v1's withMcpAuth calls the dispatcher with the Request alone and
- * the bearer rides on the Request; request-auth.ts reads whichever is there.
+ * The second argument is how the verified bearer arrives: build-handler.ts
+ * verifies it and passes `{ authInfo }`, which the dispatcher forwards to the
+ * tenant's handler (ending in the SDK's `handler.fetch(req, { authInfo })`).
+ * It is the ONLY place the dispatcher takes the caller from.
  */
 export type RouteOpts = RouteAuthSource
 
@@ -89,20 +89,20 @@ export async function planTenantMcp(orgId: OrgId): Promise<TenantMcpPlan> {
 export const TENANT_HANDLER_MAX = 50
 
 /**
- * The token's tenant as withMcpAuth stashed it on the Request. NULL when there
- * is no verified caller at all — the dispatcher refuses rather than serving
- * such a request as "crc". A verified caller without an orgId is "crc" (the
- * legacy rule; see routeTenant in request-auth.ts).
+ * The token's tenant from the explicitly passed `{ authInfo }`. NULL when
+ * there is no verified caller at all — the dispatcher refuses rather than
+ * serving such a request as "crc". A verified caller without an orgId is "crc"
+ * (the legacy rule; see routeTenant in request-auth.ts).
  */
-export function tokenOrgOf(req: Request): OrgId | null {
-    return tenantOf(requestAuthInfo(req))
+export function tokenOrgOf(opts: unknown): OrgId | null {
+    return tenantOf(explicitAuthInfo(opts))
 }
 
 /**
  * What the dispatcher answers when it is reached with no verified caller, if
  * the builder gives it nothing better (build-handler.ts passes mcp-handler's
- * own 401 challenge). On SDK v1 withMcpAuth (required) has already answered
- * 401 before this point, so this only fires if a wrapper drops the auth.
+ * own 401 challenge). withMcpAuth (required) has already answered 401 before
+ * this point, so this only fires if a wrapper drops the auth.
  */
 function noCallerResponse(): Response {
     return new Response(
@@ -111,22 +111,9 @@ function noCallerResponse(): Response {
     )
 }
 
-/**
- * Where the dispatcher takes the caller from. Never both:
- *   - "request" (the default, and every route today): only the AuthInfo
- *     mcp-handler v1's withMcpAuth set on the Request. A second argument is
- *     ignored and not forwarded, so nothing a caller passes can pick a tenant.
- *   - "explicit": only the `{ authInfo }` passed as the second argument (the
- *     SDK v2 shape, where the route verifies the bearer itself); the Request's
- *     AuthInfo is ignored. Chosen by the route module, never by the request
- *     (buildMcpHandler's `routeVerifiesBearer`).
- */
-export type AuthSource = "request" | "explicit"
-
 export interface TenantDispatcherOptions {
     plan?: (orgId: OrgId) => Promise<TenantMcpPlan>
     max?: number
-    authSource?: AuthSource
     /** The 401 to answer when there is no verified caller. */
     unauthenticated?: (req: Request) => Response | Promise<Response>
 }
@@ -137,14 +124,13 @@ export function createTenantDispatcher(
 ): RouteHandler & { cacheSize: () => number } {
     const plan = opts?.plan ?? planTenantMcp
     const max = opts?.max ?? TENANT_HANDLER_MAX
-    const source: AuthSource = opts?.authSource ?? "request"
     const cache = new Map<string, RouteHandler>()
 
     const dispatch = async (req: Request, rawOpts?: RouteOpts): Promise<Response> => {
-        const routeOpts = source === "explicit" ? routeAuthOpts(rawOpts) : undefined
-        const info = source === "explicit" ? explicitAuthInfo(rawOpts) : requestAuthInfo(req)
-        const orgId = tenantOf(info)
-        if (orgId === null) {
+        // Only the explicitly passed { authInfo }; the Request is never read for auth.
+        const routeOpts = routeAuthOpts(rawOpts)
+        const orgId = tenantOf(explicitAuthInfo(rawOpts))
+        if (orgId === null || !routeOpts) {
             logger.error("[mcp] tenant dispatcher reached with no verified caller; refused")
             return opts?.unauthenticated ? opts.unauthenticated(req) : noCallerResponse()
         }
@@ -161,7 +147,7 @@ export function createTenantDispatcher(
             if (oldest === undefined) break
             cache.delete(oldest)
         }
-        return routeOpts ? handler(req, routeOpts) : handler(req)
+        return handler(req, routeOpts)
     }
     return Object.assign(dispatch, { cacheSize: () => cache.size })
 }

@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest"
 import {
     emailFrom,
     explicitAuthInfo,
-    requestAuthInfo,
     routeAuthOpts,
     routeCaller,
     routeTenant,
@@ -18,10 +17,11 @@ import { withFeatureGates } from "../tenant-tools"
 import { createTenantDispatcher, tokenOrgOf, type TenantMcpPlan } from "../tenant-dispatch"
 
 /**
- * request-auth.ts is the one reader of the verified bearer. It must read the
- * SDK v1 shapes the server runs on today (`extra.authInfo`, `req.auth`) and the
- * v2 shapes it will run on (`ctx.http.authInfo`, an AuthInfo passed beside the
- * Request), and give the same answer for both.
+ * request-auth.ts is the one reader of the verified bearer. Tool handlers: the
+ * SDK v2 shape the server runs on (`ctx.http.authInfo`) and the v1 shape unit
+ * fixtures still use (`extra.authInfo`) give the same answer. Routes: ONLY an
+ * AuthInfo passed explicitly beside the Request; `req.auth` (which
+ * mcp-handler's withMcpAuth still sets) is never read.
  */
 
 const BEARER = {
@@ -122,37 +122,41 @@ describe("uidFrom / tokenIdentityFrom / emailFrom / orgFrom", () => {
     })
 })
 
-describe("routeCaller / tokenOrgOf: v1 req.auth and an AuthInfo passed beside the Request", () => {
+describe("routeCaller / tokenOrgOf: only an AuthInfo passed beside the Request", () => {
     const withAuth = (extra: Record<string, unknown>) =>
         Object.assign(new Request("https://x.test/api/mcp", { method: "POST" }), { auth: { extra } })
+    const passed = (extra: Record<string, unknown>) => ({ authInfo: { extra } })
 
-    it("reads mcp-handler v1's req.auth", () => {
-        expect(tokenOrgOf(withAuth({ uid: "u", orgId: "brotherslazaroff" }))).toBe("brotherslazaroff")
-        expect(routeCaller(withAuth(BEARER)).tokenId).toBe("tok-1")
-    })
-
-    it("routeTenant reads an explicitly passed AuthInfo; the dispatcher's tokenOrgOf reads only req.auth", () => {
-        const plain = new Request("https://x.test/api/mcp", { method: "POST" })
+    it("reads the passed AuthInfo", () => {
+        expect(tokenOrgOf(passed({ uid: "u", orgId: "brotherslazaroff" }))).toBe("brotherslazaroff")
+        expect(routeCaller(new Request("https://x.test/api/mcp"), passed(BEARER)).tokenId).toBe("tok-1")
         const bl = { authInfo: { extra: { uid: "u", orgId: "brotherslazaroff" } } }
-        expect(routeTenant(plain, bl)).toBe("brotherslazaroff")
+        expect(routeTenant(new Request("https://x.test/api/mcp"), bl)).toBe("brotherslazaroff")
         expect(explicitAuthInfo(bl)).toBe(bl.authInfo)
         expect(explicitAuthInfo({ params: {} })).toBeUndefined()
-        expect(requestAuthInfo(withAuth({ uid: "u", orgId: "crc" }))).toEqual({ extra: { uid: "u", orgId: "crc" } })
-        expect(tokenOrgOf(withAuth({ uid: "u", orgId: "crc" }))).toBe("crc")
+    })
+
+    it("never reads req.auth: a Request carrying one, with nothing passed, has no caller", () => {
+        const req = withAuth({ uid: "u", orgId: "crc" })
+        expect(routeTenant(req)).toBeNull()
+        expect(routeCaller(req).uid).toBeNull()
+        expect(tokenOrgOf(undefined)).toBeNull()
+        // and a passed AuthInfo wins over whatever the Request carries
+        expect(routeTenant(req, passed({ uid: "u", orgId: "brotherslazaroff" }))).toBe("brotherslazaroff")
     })
 
     it("missing auth FAILS CLOSED at the route: no AuthInfo, or no verified uid, is null — never crc", () => {
         const plain = new Request("https://x.test/api/mcp", { method: "POST" })
-        expect(tokenOrgOf(plain)).toBeNull()
+        expect(tokenOrgOf({})).toBeNull()
         expect(routeTenant(plain)).toBeNull()
         expect(routeCaller(plain).uid).toBeNull()
-        expect(tokenOrgOf(withAuth({ orgId: "brotherslazaroff" }))).toBeNull()
+        expect(tokenOrgOf(passed({ orgId: "brotherslazaroff" }))).toBeNull()
         expect(routeTenant(plain, { authInfo: {} })).toBeNull()
     })
 
     it("a VERIFIED caller whose AuthInfo has no orgId is crc (the legacy rule verifyBearer also applies)", () => {
-        expect(tokenOrgOf(withAuth({ uid: "u" }))).toBe("crc")
-        expect(tokenOrgOf(withAuth({ uid: "u", orgId: "" }))).toBe("crc")
+        expect(tokenOrgOf(passed({ uid: "u" }))).toBe("crc")
+        expect(tokenOrgOf(passed({ uid: "u", orgId: "" }))).toBe("crc")
     })
 
     it("routeAuthOpts keeps only a real { authInfo } (a Next.js route context is dropped)", () => {
@@ -170,32 +174,21 @@ describe("routeCaller / tokenOrgOf: v1 req.auth and an AuthInfo passed beside th
         dropTools: new Set(),
         key: orgId,
     })
-    function recorder(authSource?: "request" | "explicit") {
+    function recorder() {
         const seen: Array<{ org: string; opts: unknown }> = []
         const dispatch = createTenantDispatcher(
             (p) => async (_req, opts) => {
                 seen.push({ org: p.orgId, opts })
                 return new Response(p.orgId)
             },
-            { plan, authSource },
+            { plan },
         )
         return { seen, dispatch }
     }
     const blInfo = { extra: { uid: "u", orgId: "brotherslazaroff" } }
 
-    it("default ('request'): the tenant comes only from req.auth; a passed { authInfo } is ignored and not forwarded", async () => {
+    it("the dispatcher: the tenant comes only from the passed { authInfo }, which is forwarded; req.auth is ignored", async () => {
         const { seen, dispatch } = recorder()
-        const res = await dispatch(withAuth({ uid: "u", orgId: "crc" }), { authInfo: blInfo })
-        expect(await res.text()).toBe("crc")
-        expect(seen[0]).toEqual({ org: "crc", opts: undefined })
-        // No req.auth: refused, whatever was passed.
-        const none = await dispatch(new Request("https://x.test/api/mcp", { method: "POST" }), { authInfo: blInfo })
-        expect(none.status).toBe(401)
-        expect(seen).toHaveLength(1)
-    })
-
-    it("'explicit': the tenant comes only from the passed { authInfo }, which is forwarded; req.auth is ignored", async () => {
-        const { seen, dispatch } = recorder("explicit")
         const res = await dispatch(withAuth({ uid: "u", orgId: "crc" }), { authInfo: blInfo })
         expect(await res.text()).toBe("brotherslazaroff")
         expect(seen[0]).toEqual({ org: "brotherslazaroff", opts: { authInfo: blInfo } })

@@ -247,13 +247,34 @@ describe("evaluateScopedJsonRpc — batches", () => {
 
 describe("parseJsonRpcCalls / requestedMethods — the one parse the gate decides from", () => {
     it("reads id, method and tool name from a single message and from each batch member", () => {
-        expect(parseJsonRpcCalls(call("get_setlist", 4))).toEqual([{ id: 4, method: "tools/call", toolName: "get_setlist" }])
+        expect(parseJsonRpcCalls(call("get_setlist", 4))).toEqual([{ id: 4, method: "tools/call", toolName: "get_setlist", modern: false }])
         expect(
             parseJsonRpcCalls([{ jsonrpc: "2.0", method: "notifications/initialized" }, call("list_setlists", "b")]),
         ).toEqual([
-            { id: null, method: "notifications/initialized", toolName: "" },
-            { id: "b", method: "tools/call", toolName: "list_setlists" },
+            { id: null, method: "notifications/initialized", toolName: "", modern: false },
+            { id: "b", method: "tools/call", toolName: "list_setlists", modern: false },
         ])
+    })
+
+    it("marks a message that claims MCP 2026-07-28; a refusal of one carries resultType, nothing else changes", () => {
+        const modern = {
+            jsonrpc: "2.0",
+            id: 9,
+            method: "tools/call",
+            params: { name: "create_setlist", arguments: {}, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
+        }
+        expect(parseJsonRpcCalls(modern)).toEqual([{ id: 9, method: "tools/call", toolName: "create_setlist", modern: true }])
+        // A non-string claim is not a claim.
+        expect(parseJsonRpcCalls({ ...modern, params: { ...modern.params, _meta: { "io.modelcontextprotocol/protocolVersion": 1 } } })[0].modern).toBe(false)
+        const refused = evaluateScopedJsonRpc(modern, ALLOWED)
+        expect(refused.allow).toBe(false)
+        const r = (refused as { response: { result: Record<string, unknown> } }).response.result
+        expect(r.resultType).toBe("complete")
+        expect(r.isError).toBe(true)
+        const legacy = evaluateScopedJsonRpc(call("create_setlist", 9), ALLOWED) as { response: { result: Record<string, unknown> } }
+        expect("resultType" in legacy.response.result).toBe(false)
+        // An allowed tool is allowed on either wire.
+        expect(evaluateScopedJsonRpc({ ...modern, params: { ...modern.params, name: "get_setlist" } }, ALLOWED).allow).toBe(true)
     })
 
     it("an unrecognisable member has no method (and is refused)", () => {
