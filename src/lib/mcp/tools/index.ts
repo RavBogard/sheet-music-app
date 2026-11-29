@@ -4,7 +4,7 @@ import type { AuthExtra } from "@/lib/mcp/org-context"
 import { registerPeopleAccessTools } from "./people-access"
 import { DurationSecSchema, GigPatchSchema, SingerKeysSchema, TranspositionSchema } from "@/lib/gig/model"
 import { KNOWN_COLLECTIONS, LIBRARY_DISPLAY_ORDER } from "@/lib/library/collections"
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { McpServer } from "@/lib/mcp/sdk"
 import {
     listSetlists,
     getSetlist,

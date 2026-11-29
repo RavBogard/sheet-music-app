@@ -1,5 +1,5 @@
 import "server-only"
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { McpServer } from "@/lib/mcp/sdk"
 import { z } from "zod"
 import { richError } from "@/lib/mcp/errors"
 import type { AuthExtra } from "@/lib/mcp/org-context"

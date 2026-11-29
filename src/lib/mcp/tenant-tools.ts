@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { McpServer } from "@/lib/mcp/sdk"
 import type { OrgConfig, OrgFeatures } from "@/lib/org/config-schema"
 import { featuresOf, type FeatureKey } from "@/lib/org/features-client"
 import { toolCaller, type ToolAuthSource } from "@/lib/mcp/request-auth"

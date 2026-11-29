@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { McpServer } from "@/lib/mcp/sdk"
 import { z } from "zod"
 import { safeParseAsync, type $ZodType } from "zod/v4/core"
 import { zodFormatter } from "@/lib/mcp/error-envelopes"

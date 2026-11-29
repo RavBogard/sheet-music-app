@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { uidFrom } from "@/lib/mcp/request-auth"
 import { KNOWN_COLLECTIONS } from "@/lib/library/collections"
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { McpServer } from "@/lib/mcp/sdk"
 import { orgFrom, type AuthExtra } from "@/lib/mcp/org-context"
 import { isErrorEnvelope } from "./result-iserror"
 import { createChart, type CreateChartArgs, type CreateChartResult } from "./authored-chart"

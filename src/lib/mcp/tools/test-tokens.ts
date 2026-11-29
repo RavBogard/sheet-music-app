@@ -2,7 +2,7 @@ import { z } from "zod"
 import { uidFrom } from "@/lib/mcp/request-auth"
 import type { AuthExtra } from "@/lib/mcp/org-context"
 import * as Sentry from "@sentry/nextjs"
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { McpServer } from "@/lib/mcp/sdk"
 import { randomBytes } from "crypto"
 import { FieldValue, Timestamp } from "firebase-admin/firestore"
 import {

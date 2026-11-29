@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { uidFrom, tokenIdentityFrom } from "@/lib/mcp/request-auth"
 import type { AuthExtra } from "@/lib/mcp/org-context"
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { McpServer } from "@/lib/mcp/sdk"
 import { FieldValue, Timestamp } from "firebase-admin/firestore"
 import { initAdmin, getFirestore } from "@/lib/firebase-admin"
 import { generateRawToken, hashToken } from "@/lib/mcp/tokens"

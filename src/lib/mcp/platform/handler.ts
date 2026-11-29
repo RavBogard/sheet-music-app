@@ -1,6 +1,6 @@
 import "server-only"
 import { createMcpHandler, withMcpAuth } from "mcp-handler"
-import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js"
+import type { AuthInfo } from "@/lib/mcp/sdk"
 import { initAdmin, getAuth, getFirestore } from "@/lib/firebase-admin"
 import { verifyBearer } from "@/lib/mcp/auth"
 import { mcpPublicOrigin } from "@/lib/mcp/public-origin"

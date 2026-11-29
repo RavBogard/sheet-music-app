@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { uidFrom, emailFrom } from "@/lib/mcp/request-auth";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@/lib/mcp/sdk";
 
 import { getTenantAccess, hasTenantRole } from "@/lib/org/access";
 import { orgFrom, type AuthExtra } from "@/lib/mcp/org-context";

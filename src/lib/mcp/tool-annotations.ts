@@ -1,5 +1,5 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js"
+import type { McpServer } from "@/lib/mcp/sdk"
+import type { ToolAnnotations } from "@/lib/mcp/sdk"
 import { logger } from "@/lib/logger"
 import { peekOrgConfig } from "@/lib/org/config-cache"
 import { codeOrgConfig } from "@/lib/org/config-code"
