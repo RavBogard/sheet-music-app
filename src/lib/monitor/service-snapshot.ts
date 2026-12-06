@@ -1,6 +1,8 @@
 import { dayInZone, orgTimeZone } from "@/lib/org/locale"
 import { DEFAULT_ORG_ID } from "@/lib/org/registry"
 import { timedServices, type ServiceLike, type TimedService } from "./service-start"
+import { activeOccupants } from "./bus-index"
+import type { BusAssignment } from "@/types/monitor"
 
 /**
  * The end-of-service mix snapshot, built on the SERVER from the mirror the
@@ -86,18 +88,18 @@ export function mirrorCoversService(mirrorUpdatedMs: number | null, startMs: num
     return mirrorUpdatedMs != null && mirrorUpdatedMs >= startMs - MIRROR_FRESH_BEFORE_START_MS
 }
 
-/** Buses with at least one person assigned (the same rule as the bridge's `ownedBuses`). */
-export function ownedBuses(busAssignments: unknown): number[] {
+/**
+ * Buses with at least one person assigned at `at` (the same rule as the
+ * bridge's `ownedBuses`, through `activeOccupants`: a grant outside its window
+ * owns nothing). The cron passes the service's end, so a grant that has since
+ * expired still counts for the service it covered.
+ */
+export function ownedBuses(busAssignments: unknown, at: number = Date.now()): number[] {
     const out: number[] = []
     if (!busAssignments || typeof busAssignments !== "object") return out
     for (const [key, a] of Object.entries(busAssignments as Record<string, unknown>)) {
         if (!a) continue
-        const occupants = Array.isArray(a) ? a : [a]
-        const owned = occupants.some((o) => {
-            const uid = (o as { userId?: unknown } | null)?.userId
-            return typeof uid === "string" && uid.length > 0
-        })
-        if (!owned) continue
+        if (activeOccupants(a as BusAssignment | BusAssignment[], at).length === 0) continue
         const n = parseInt(key, 10)
         if (Number.isInteger(n) && n > 0) out.push(n)
     }

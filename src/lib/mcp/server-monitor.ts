@@ -10,6 +10,7 @@ import {
 import { getTenantAccess } from "@/lib/org/access"
 import type { OrgId } from "@/lib/org/types"
 import { bridgeConfigOrg, MIXER_ORG_ID } from "@/lib/org/mixer"
+import { activeOccupants } from "@/lib/monitor/bus-index"
 
 /**
  * Admin-SDK helpers shared by the MCP monitor tools.
@@ -193,17 +194,18 @@ export function isStateStale(ageSeconds: number | null): boolean {
 }
 
 /**
- * Bus indices the user owns. `busAssignments` is keyed by bus index (as
- * stringified number) and each value is one or more BusAssignment objects.
+ * Bus indices the user owns at `now`. `busAssignments` is keyed by bus index
+ * (as stringified number) and each value is one or more BusAssignment objects.
  * A user may own multiple buses; a bus may be co-owned by multiple users.
+ * Only entries whose window covers `now` count (`activeOccupants`): a stage-map
+ * grant before 06:00 on the service day, or after it expired, owns nothing.
  */
-export function getOwnedBuses(config: MonitorConfig, uid: string): number[] {
+export function getOwnedBuses(config: MonitorConfig, uid: string, now: number = Date.now()): number[] {
     const out: number[] = []
     const assignments = config.busAssignments || {}
     for (const [key, val] of Object.entries(assignments)) {
         if (!val) continue
-        const list: BusAssignment[] = Array.isArray(val) ? val : [val]
-        if (list.some((a) => a.userId === uid)) {
+        if (activeOccupants(val, now).some((a) => a.userId === uid)) {
             const idx = Number(key)
             if (!Number.isNaN(idx)) out.push(idx)
         }
@@ -255,10 +257,11 @@ export function hasMonitorPageAccess(
     privileged: { isAdmin: boolean; isSoundEngineer: boolean },
     config: MonitorConfig | null,
     uid: string,
+    now: number = Date.now(),
 ): boolean {
     if (privileged.isAdmin || privileged.isSoundEngineer) return true
     if (!config) return false
-    return getOwnedBuses(config, uid).length > 0
+    return getOwnedBuses(config, uid, now).length > 0
 }
 
 export type AccessOk = {
@@ -505,9 +508,12 @@ export function computeBusAssignmentAdd(
     entry: BusAssignment,
 ): BusAssignmentMutation {
     const current = normalizeBusAssignmentList(raw)
-    const idx = current.findIndex((a) => a.userId === entry.userId)
+    // A stage-map grant is the plan's, rebuilt by the reconcile: a manual
+    // entry for the same person sits beside it rather than replacing it.
+    const sameSource = (a: BusAssignment) => (a.source === "stage-map") === (entry.source === "stage-map")
+    const idx = current.findIndex((a) => a.userId === entry.userId && sameSource(a))
     if (idx >= 0) {
-        if (current[idx].userName === entry.userName) {
+        if (sameAssignment(current[idx], entry)) {
             return { next: current, matched: true, changed: false }
         }
         const next = current.slice()
@@ -515,6 +521,16 @@ export function computeBusAssignmentAdd(
         return { next, matched: true, changed: true }
     }
     return { next: [...current, entry], matched: false, changed: true }
+}
+
+function sameAssignment(a: BusAssignment, b: BusAssignment): boolean {
+    return (
+        a.userId === b.userId &&
+        a.userName === b.userName &&
+        a.source === b.source &&
+        a.expiresAt === b.expiresAt &&
+        a.startsAt === b.startsAt
+    )
 }
 
 /**

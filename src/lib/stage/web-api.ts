@@ -112,6 +112,7 @@ export async function finalizeStagePlanWeb(db: DB, caller: StageCaller, setlistI
             failed: e.enabled ? e.failed.length : 0,
             wouldSend: e.wouldSend.map((m) => ({ name: m.to.name, view: m.view })),
         },
+        wedges: out.wedges.status,
         page: await freshPage(db, caller, setlistId),
     })
 }

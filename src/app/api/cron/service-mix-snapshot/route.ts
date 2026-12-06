@@ -12,10 +12,12 @@ import {
     buildServiceSnapshot,
     mirrorCoversService,
     ownedBuses,
+    SERVICE_END_OFFSET_MS,
     servicesDueForSnapshot,
     snapshotIdFor,
 } from "@/lib/monitor/service-snapshot"
 import { SNAPSHOTS_ROOT } from "@/lib/monitor/saved-mixes"
+import { saveUsualMixesForService, stageMapForService, type UsualMixSaveReport } from "@/lib/monitor/usual-mix-server"
 
 /**
  * GET /api/cron/service-mix-snapshot — the end-of-service mix snapshot, taken on
@@ -48,6 +50,13 @@ import { SNAPSHOTS_ROOT } from "@/lib/monitor/saved-mixes"
  * A service becomes eligible 2 h after its start and stays eligible for 6 h, so an
  * hourly run always catches it; services can fall on any day, so no day or hour is
  * baked in. The route returns at once when no service is eligible.
+ *
+ * ## Usual mixes (DESIGN-MONITORS.md 3.4)
+ *
+ * For a service whose final stage plan is on a console-linked room, each wedge
+ * bus the plan granted to exactly one person is also merged into that person's
+ * usual mix (`monitor-live/usual/people/{uid}`), once per service. Buses granted
+ * by the plan count as owned for the snapshot too, even after their grant expired.
  *
  * CRC only: the monitor is CRC's and behind its `mixer` flag; any other tenant has
  * none of this. Protected by CRON_SECRET bearer token, like every other cron here.
@@ -105,18 +114,27 @@ export async function GET(req: Request) {
         }
         const state = stateDoc.data() as Record<string, unknown>
         const mirrorMs = toMillis(state.updatedAt)
-        const buses = ownedBuses(monitor?.busAssignments)
-        if (buses.length === 0) {
-            return NextResponse.json({ success: true, skipped: "no_owned_buses" })
-        }
 
         const created: string[] = []
         const existing: string[] = []
         const skipped: Array<{ service: string; reason: string }> = []
+        const usual: Array<{ service: string } & UsualMixSaveReport> = []
 
         for (const service of due) {
             if (mirrorMs == null || !mirrorCoversService(mirrorMs, service.startMs)) {
                 skipped.push({ service: service.key, reason: "bridge_not_up_for_service" })
+                continue
+            }
+            // The stage plan's wedges, when the service has one (never fails the snapshot).
+            let map: Awaited<ReturnType<typeof stageMapForService>> = null
+            try {
+                map = await stageMapForService(db, service.setlistId)
+            } catch (err) {
+                logger.warn("[Cron/ServiceMixSnapshot] could not read the stage plan (snapshot continues):", err)
+            }
+            const buses = [...new Set([...ownedBuses(monitor?.busAssignments, service.startMs + SERVICE_END_OFFSET_MS), ...(map ? map.grants.keys() : [])])].sort((a, b) => a - b)
+            if (buses.length === 0) {
+                skipped.push({ service: service.key, reason: "no_owned_buses" })
                 continue
             }
             const id = snapshotIdFor(service)
@@ -137,6 +155,14 @@ export async function GET(req: Request) {
                 }
                 await pruneAuto(db, col)
             }
+            if (map) {
+                try {
+                    usual.push({ service: service.key, ...(await saveUsualMixesForService(db, service, map, state, mirrorMs, now)) })
+                } catch (err) {
+                    logger.warn("[Cron/ServiceMixSnapshot] usual mixes not saved (snapshot stands):", err)
+                    captureException(err, { source: "cron", location: "service-mix-snapshot/usual-mix" })
+                }
+            }
         }
 
         logger.info(
@@ -145,7 +171,7 @@ export async function GET(req: Request) {
             existing.length,
             skipped.length,
         )
-        return NextResponse.json({ success: true, created, existing, skipped })
+        return NextResponse.json({ success: true, created, existing, skipped, ...(usual.length ? { usual } : {}) })
     } catch (error) {
         logger.error("[Cron/ServiceMixSnapshot] Failed:", error)
         captureException(error, { source: "cron", location: "service-mix-snapshot" })

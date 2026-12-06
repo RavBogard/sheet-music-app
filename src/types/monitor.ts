@@ -50,6 +50,18 @@ export interface BridgeStatus {
 export interface BusAssignment {
     userId: string
     userName: string
+    /** Where the grant came from. Absent = manual (every entry written before stage maps). */
+    source?: "stage-map" | "manual"
+    /** stage-map only: the setlist whose final plan granted it. */
+    setlistId?: string
+    /** stage-map only: the plan revision the grant was derived from. */
+    planRevision?: number
+    /** stage-map only: the position item id in the plan. */
+    positionId?: string
+    /** Epoch ms; the grant is not valid before. Absent = no lower bound. */
+    startsAt?: number
+    /** Epoch ms; the grant is not valid after. Absent = no upper bound. */
+    expiresAt?: number
 }
 
 export interface ChannelInfo {

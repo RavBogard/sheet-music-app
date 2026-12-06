@@ -1,11 +1,10 @@
 import { FieldPath } from "firebase-admin/firestore"
 import { initAdmin, getFirestore } from "@/lib/firebase-admin"
 import { richError, type RichErrorEnvelope } from "@/lib/mcp/error-envelopes"
-import { assertEditor } from "@/lib/mcp/server-tracks-write"
 import {
     assertMonitorAccess,
     isPrivilegedMonitor,
-    BRIDGE_ORG,
+    loadMonitorUser,
     coerceCommandAck,
     commandAckRef,
     computeBusAssignmentAdd,
@@ -16,6 +15,45 @@ import {
     type CommandAck,
 } from "@/lib/mcp/server-monitor"
 import type { BusAssignment } from "@/types/monitor"
+import { manualOverrideExpiry } from "@/lib/monitor/wedge-grants-server"
+
+/** How a bus occupant is shown in a tool result: who, where the grant came from, and its window. */
+export interface AssignedToEntry {
+    userId: string
+    userName: string
+    source: "stage-map" | "manual"
+    startsAt?: string
+    expiresAt?: string
+    /** stage-map: the plan position, for "from the map". */
+    positionId?: string
+}
+
+export function assignedToEntry(a: BusAssignment): AssignedToEntry {
+    return {
+        userId: a.userId,
+        userName: a.userName,
+        source: a.source === "stage-map" ? "stage-map" : "manual",
+        ...(typeof a.startsAt === "number" ? { startsAt: new Date(a.startsAt).toISOString() } : {}),
+        ...(typeof a.expiresAt === "number" ? { expiresAt: new Date(a.expiresAt).toISOString() } : {}),
+        ...(a.positionId ? { positionId: a.positionId } : {}),
+    }
+}
+
+/**
+ * Hand assignment is retired for musicians (owner's decision, 2026-12-06): the
+ * plan grants wedges. assign/unassign stay for the sound engineer and admins,
+ * as Drew's override.
+ */
+async function assertEngineerOrAdmin(db: FirebaseFirestore.Firestore, uid: string): Promise<{ ok: true } | RichErrorEnvelope> {
+    const user = await loadMonitorUser(db, uid)
+    if (isPrivilegedMonitor(user)) return { ok: true }
+    return richError(
+        "monitor_access_denied",
+        "Only the sound engineer or an admin can hand out a wedge. Musicians get their wedge from the final stage plan.",
+        { callerRole: user.role ?? null, soundEngineer: user.soundEngineer },
+        "Put the person on the stage plan at a position wired to that wedge and finalize it, or ask Drew or an admin.",
+    )
+}
 
 /**
  * Monitor Overhaul Phase 2 — MCP observability + bus-assignment tools (Lane
@@ -135,7 +173,9 @@ export interface AssignMonitorBusResult {
     uid: string
     userName: string
     /** The resulting assignment list for this bus after the (planned) write. */
-    assignedTo: Array<{ userId: string; userName: string }>
+    assignedTo: AssignedToEntry[]
+    /** When this override stops (ISO): the end of the current or next service. */
+    expiresAt: string
     /** The uid was already assigned to this bus before this call. */
     alreadyAssigned: boolean
     /** The write changed something (false ⇒ idempotent no-op). */
@@ -152,7 +192,7 @@ export interface AssignMonitorBusResult {
  * Assign a user to a personal wedge monitor bus — writes
  * `config/monitor.busAssignments` in the array form the in-app
  * BusAssignmentPanel uses (co-ownership supported: a bus may hold several
- * users). Trusted-leader gated (admin + band_leader, via `assertEditor`).
+ * users). Sound engineer or admin only (Drew's override; musicians get wedges from the plan); the entry is `source: "manual"` with an `expiresAt` at the end of the current or next service.
  * Validates the bus is 1-5 and the uid is a real user (admin-SDK
  * `users/{uid}` lookup; the assignee's `displayName` is denormalized into the
  * assignment, matching the UI). Idempotent: re-assigning an already-assigned
@@ -186,7 +226,8 @@ export async function assignMonitorBus(
         const db = getFirestore()
 
         // Multi-tenant P2: bus assignment is a mixer decision — bridge tenant (crc).
-        const gate = await assertEditor(db, callerUid, BRIDGE_ORG)
+        // Since stage maps: the sound engineer and admins only (Drew's override).
+        const gate = await assertEngineerOrAdmin(db, callerUid)
         if (!gate.ok) return gate
 
         // Validate the assignee is a real user (admin-SDK lookup) + resolve the
@@ -217,7 +258,8 @@ export async function assignMonitorBus(
             )
         }
 
-        const entry: BusAssignment = { userId: args.uid, userName }
+        const expiresAt = await manualOverrideExpiry(Date.now())
+        const entry: BusAssignment = { userId: args.uid, userName, source: "manual", expiresAt }
         const mutation = computeBusAssignmentAdd(
             config.busAssignments?.[String(args.busIndex)],
             entry,
@@ -237,10 +279,8 @@ export async function assignMonitorBus(
             busIndex: args.busIndex,
             uid: args.uid,
             userName,
-            assignedTo: mutation.next.map((a) => ({
-                userId: a.userId,
-                userName: a.userName,
-            })),
+            assignedTo: mutation.next.map(assignedToEntry),
+            expiresAt: new Date(expiresAt).toISOString(),
             alreadyAssigned: mutation.matched,
             changed: mutation.changed,
             configuredBus,
@@ -274,9 +314,11 @@ export interface UnassignMonitorBusResult {
     busIndex: number
     uid: string
     /** The resulting assignment list for this bus after the (planned) write. */
-    assignedTo: Array<{ userId: string; userName: string }>
+    assignedTo: AssignedToEntry[]
     /** The uid was assigned to this bus before this call. */
     previouslyAssigned: boolean
+    /** Present when a removed entry came from the stage plan: it comes back at the next wedge sync unless the plan changes. */
+    warning?: string
     /** The write changed something (false ⇒ idempotent no-op). */
     changed: boolean
     dryRun: boolean
@@ -284,7 +326,7 @@ export interface UnassignMonitorBusResult {
 }
 
 /**
- * Remove a user from a personal wedge monitor bus. Trusted-leader gated. The
+ * Remove a user from a personal wedge monitor bus. Sound engineer or admin only. The
  * assignee is NOT existence-checked (so you can clean up an orphaned
  * assignment for a deleted user). Idempotent: removing a uid that isn't
  * assigned is a safe no-op (`changed:false`). `dryRun:true` previews without
@@ -311,7 +353,7 @@ export async function unassignMonitorBus(
         initAdmin()
         const db = getFirestore()
 
-        const gate = await assertEditor(db, callerUid, BRIDGE_ORG)
+        const gate = await assertEngineerOrAdmin(db, callerUid)
         if (!gate.ok) return gate
 
         const config = await loadMonitorConfig(db)
@@ -323,6 +365,9 @@ export async function unassignMonitorBus(
                 "Ask an admin to provision config/monitor before changing assignments.",
             )
         }
+        const fromMap = normalizeSlot(config.busAssignments?.[String(args.busIndex)]).some(
+            (a) => a.userId === args.uid && a.source === "stage-map",
+        )
 
         const mutation = computeBusAssignmentRemove(
             config.busAssignments?.[String(args.busIndex)],
@@ -333,12 +378,12 @@ export async function unassignMonitorBus(
             ok: true as const,
             busIndex: args.busIndex,
             uid: args.uid,
-            assignedTo: mutation.next.map((a) => ({
-                userId: a.userId,
-                userName: a.userName,
-            })),
+            assignedTo: mutation.next.map(assignedToEntry),
             previouslyAssigned: mutation.matched,
             changed: mutation.changed,
+            ...(fromMap
+                ? { warning: "This person has the wedge from the final stage plan; the next wedge sync (within 15 minutes) gives it back unless the plan changes." }
+                : {}),
         }
 
         const dryRun = args.dryRun === true
@@ -355,6 +400,11 @@ export async function unassignMonitorBus(
 }
 
 // ─── shared write + error helpers ────────────────────────────────────────────
+
+function normalizeSlot(raw: BusAssignment | BusAssignment[] | null | undefined): BusAssignment[] {
+    if (!raw) return []
+    return (Array.isArray(raw) ? raw : [raw]).filter((a): a is BusAssignment => !!a && typeof a.userId === "string")
+}
 
 /**
  * Write a single bus's assignment slot on `config/monitor`, targeting ONLY
