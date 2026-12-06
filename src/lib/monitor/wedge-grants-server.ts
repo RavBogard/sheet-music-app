@@ -110,6 +110,9 @@ function normalize(raw: unknown): BusAssignment[] {
     return (Array.isArray(raw) ? raw : [raw]).filter((a): a is BusAssignment => !!a && typeof (a as BusAssignment).userId === "string")
 }
 
+/** The stamped-entry repair stops here (2026-12-07 06:00 UTC); a hand assignment made on 2026-12-06 with the same expiry is also made standing until then. */
+const REPAIR_UNTIL_MS = Date.UTC(2026, 11, 7, 6)
+
 /** The end of tomorrow, local (deterministic within a day). */
 export function endOfTomorrow(now: number, tz: string): number {
     const iso = startsAtFor(dayInZone(now + 24 * 60 * 60_000, tz), "23:59", tz)
@@ -235,7 +238,7 @@ export async function reconcileWedgeGrants(db: DB, now: number, deps: ReconcileD
                 // Repair: the first release stamped standing entries on
                 // 2026-12-06 with an expiry at the end of the next day. Those
                 // are put back as standing entries.
-                if (a.source === "manual" && a.expiresAt === firstReleaseStamp) {
+                if (now < REPAIR_UNTIL_MS && a.source === "manual" && a.expiresAt === firstReleaseStamp) {
                     const { source: _source, expiresAt: _expiresAt, ...standing } = a
                     kept.push(standing)
                     continue
