@@ -30,6 +30,7 @@ import { pickLocalIp } from "./get-local-ip"
 import { getMachineId, type LeaseIdentity } from "./lease-identity"
 import type { BridgeControl, MonitorConfig } from "./types"
 import { AutoSnapshotWriter, fetchTodayServices } from "./auto-snapshots"
+import { publishActiveHeartbeat } from "./heartbeat-health"
 import { wireConnectionPublishing } from "./connection-publish"
 import { detectWatchdogInstalled, isLaunchReason, type LaunchReason } from "./launch-info"
 
@@ -340,16 +341,12 @@ async function main() {
         // writes" trap. state-age cross-checks that writes are actually flowing.
         // B3 (verify-only): this state-age cross-check IS the state-freshness
         // liveness B3 asked for (landed in P1-A's C5) — no further change needed.
-        const socketAlive = x32.isConnected()
-        const stateFresh = transport.getStateAgeMs() < STATE_LIVENESS_THRESHOLD_MS
-        const healthy = socketAlive && stateFresh
+        // (sampled below, AFTER the canary wait, so a drop during it is not overwritten)
 
         // B13 — real connected-client count (distinct recently-commanding clients),
         // replacing the hardcoded 0 that misled dashboards.
         const clients = transport.getActiveClientCount()
 
-        // Local Electron UI shows the raw socket state ("connected to X32").
-        internalStatus.x32Connected = socketAlive
         internalStatus.connectedClients = clients
 
         // B10 — only the ACTIVE (lease-holding) bridge publishes the heartbeat and
@@ -360,23 +357,32 @@ async function main() {
             // count, last OSC rx / state write, uptime, queue depth, error count +
             // last error). Pure reads of state the bridge already holds; lets a
             // remote observer split socket-dead from state-wedged at a glance.
-            // W4 — prove the command listener still delivers before reporting.
-            await transport.runCommandCanary().catch(() => false)
-            const diagnostics = collectDiagnostics({ x32, transport, logger: remoteLogger, startedAt })
-
-            // Consumers (iPad / MCP) read the cross-checked health.
-            await config.writeHeartbeat({
-                x32Connected: healthy,
-                clients,
-                localIp: currentIp,
-                diagnostics,
-                launch: { launchReason, watchdogInstalled },
-                commandCanary: transport.getCommandCanary(),
+            // W4 — prove the command listener still delivers, THEN sample health
+            // (see heartbeat-health.ts), then publish what consumers read.
+            await publishActiveHeartbeat({
+                runCommandCanary: () => transport.runCommandCanary(),
+                isConnected: () => x32.isConnected(),
+                getStateAgeMs: () => transport.getStateAgeMs(),
+                stateLivenessMs: STATE_LIVENESS_THRESHOLD_MS,
+                publish: async ({ socketAlive, healthy }) => {
+                    // Local Electron UI shows the raw socket state ("connected to X32").
+                    internalStatus.x32Connected = socketAlive
+                    const diagnostics = collectDiagnostics({ x32, transport, logger: remoteLogger, startedAt })
+                    await config.writeHeartbeat({
+                        x32Connected: healthy,
+                        clients,
+                        localIp: currentIp,
+                        diagnostics,
+                        launch: { launchReason, watchdogInstalled },
+                        commandCanary: transport.getCommandCanary(),
+                    })
+                },
             })
 
             // Clean up stale commands (safety net) + TTL-sweep acks.
             await transport.cleanupStaleCommands()
         } else {
+            internalStatus.x32Connected = x32.isConnected()
             // R1 — a standby used to write NOTHING, anywhere, for its whole
             // window: from the cloud it was indistinguishable from an unplugged
             // PC. Publish the standby-only marker instead. Still not one byte

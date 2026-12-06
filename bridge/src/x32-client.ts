@@ -353,14 +353,20 @@ export class X32Client extends EventEmitter {
             try {
                 // Send /xinfo and wait for response with 5s timeout
                 const responded = await new Promise<boolean>((resolve) => {
-                    const timeout = setTimeout(() => resolve(false), 5000)
                     const handler = (msg: ParsedOSCMessage) => {
                         if (msg.address === "/xinfo") {
                             clearTimeout(timeout)
+                            this.off("raw_message", handler)
                             resolve(true)
                         }
                     }
-                    this.once("raw_message", handler)
+                    const timeout = setTimeout(() => {
+                        // No reply: drop the listener so a desk that stays off
+                        // overnight does not accumulate one per attempt.
+                        this.off("raw_message", handler)
+                        resolve(false)
+                    }, 5000)
+                    this.on("raw_message", handler)
                     this.send("/xinfo")
                 })
 

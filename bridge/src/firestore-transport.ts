@@ -61,6 +61,8 @@ export class FirestoreTransport {
     // come back. sentAt > okAt means the latest canary was never delivered.
     private canaryDocId: string | null = null
     private canaryResolve: (() => void) | null = null
+    private canaryInFlight: Promise<boolean> | null = null
+    private listenerRetryTimer: ReturnType<typeof setTimeout> | null = null
     private commandCanarySentAt = 0
     private commandListenerOkAt = 0
 
@@ -274,6 +276,17 @@ export class FirestoreTransport {
      * Listen for commands from iPads via Firestore.
      */
     private listenForCommands(): void {
+        // Single-flight (re)start: cancel a pending error-retry and drop the old
+        // subscription before subscribing, so two paths can never leave two
+        // live listeners behind.
+        if (this.listenerRetryTimer) {
+            clearTimeout(this.listenerRetryTimer)
+            this.listenerRetryTimer = null
+        }
+        if (this.commandUnsub) {
+            try { this.commandUnsub() } catch { /* already dead */ }
+            this.commandUnsub = null
+        }
         const commandsRef = this.db.collection("monitor-live/commands/pending")
 
         this.commandUnsub = commandsRef
@@ -301,7 +314,11 @@ export class FirestoreTransport {
                 (err) => {
                     console.error("[Transport] Command listener error:", err.message)
                     // Re-establish listener after a delay
-                    setTimeout(() => this.listenForCommands(), 5000)
+                    if (this.listenerRetryTimer) clearTimeout(this.listenerRetryTimer)
+                    this.listenerRetryTimer = setTimeout(() => {
+                        this.listenerRetryTimer = null
+                        this.listenForCommands()
+                    }, 5000)
                 }
             )
 
@@ -328,33 +345,46 @@ export class FirestoreTransport {
      * re-established (a silently stalled stream is otherwise permanent). Active
      * bridge only; a standby returns true without writing.
      */
-    async runCommandCanary(timeoutMs = 8_000): Promise<boolean> {
-        if (!this.isActiveBridge()) return true
+    runCommandCanary(timeoutMs = 8_000): Promise<boolean> {
+        if (!this.isActiveBridge()) return Promise.resolve(true)
+        // Single-flight: a second caller (lease promotion, a stalled earlier run)
+        // shares the run already in progress instead of clobbering its state.
+        if (this.canaryInFlight) return this.canaryInFlight
+        const run = this.doCommandCanary(timeoutMs).finally(() => {
+            this.canaryInFlight = null
+        })
+        this.canaryInFlight = run
+        return run
+    }
+
+    private async doCommandCanary(timeoutMs: number): Promise<boolean> {
         const ref = this.db.collection("monitor-live/commands/pending").doc()
         this.canaryDocId = ref.id
         this.commandCanarySentAt = Date.now()
-        const arrived = new Promise<boolean>((resolve) => {
-            const timer = setTimeout(() => {
-                this.canaryResolve = null
-                resolve(false)
-            }, timeoutMs)
-            this.canaryResolve = () => {
-                clearTimeout(timer)
-                resolve(true)
-            }
+        let timer: ReturnType<typeof setTimeout> | null = null
+        // ONE deadline covers the write and the wait, so a degraded Firestore
+        // cannot stall the heartbeat that calls this.
+        const deadline = new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => resolve(false), timeoutMs)
         })
-        try {
-            await ref.set({ type: CANARY_COMMAND_TYPE, uid: "bridge", createdAt: Date.now() })
-        } catch (err) {
-            console.warn("[Transport] Canary write failed:", (err as Error).message)
-            this.canaryResolve = null
-            this.canaryDocId = null
-            return false
-        }
-        const ok = await arrived
+        const arrived = new Promise<boolean>((resolve) => {
+            this.canaryResolve = () => resolve(true)
+        })
+        const attempt = (async () => {
+            try {
+                await ref.set({ type: CANARY_COMMAND_TYPE, uid: "bridge", createdAt: Date.now() })
+            } catch (err) {
+                console.warn("[Transport] Canary write failed:", (err as Error).message)
+                return false
+            }
+            return arrived
+        })()
+        const ok = await Promise.race([attempt, deadline])
+        if (timer) clearTimeout(timer)
+        this.canaryResolve = null
+        this.canaryDocId = null
         if (!ok) {
             console.warn("[Transport] Command listener did not deliver the canary — re-establishing it")
-            this.canaryDocId = null
             this.restartCommandListener()
             void Promise.resolve(ref.delete()).catch(() => { /* swept later */ })
         }
@@ -367,10 +397,6 @@ export class FirestoreTransport {
     }
 
     private restartCommandListener(): void {
-        if (this.commandUnsub) {
-            try { this.commandUnsub() } catch { /* already dead */ }
-            this.commandUnsub = null
-        }
         this.listenForCommands()
     }
 
@@ -894,6 +920,10 @@ export class FirestoreTransport {
     }
 
     stop(): void {
+        if (this.listenerRetryTimer) {
+            clearTimeout(this.listenerRetryTimer)
+            this.listenerRetryTimer = null
+        }
         if (this.commandUnsub) {
             this.commandUnsub()
             this.commandUnsub = null

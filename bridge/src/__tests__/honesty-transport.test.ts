@@ -12,6 +12,7 @@ let unsubCount = 0
 let commandCb: ((snap: { docChanges: () => unknown[] }) => void) | null = null
 // When true, writing the canary doc makes the "listener" deliver it back.
 let deliverCanary = true
+let hangWrite = false
 let nextId = 0
 
 vi.mock("firebase-admin", () => {
@@ -29,6 +30,7 @@ vi.mock("firebase-admin", () => {
                 id,
                 set: (data: Record<string, unknown>) => {
                     canarySets.push({ id, data })
+                    if (hangWrite) return new Promise<void>(() => {})
                     if (deliverCanary && commandCb) {
                         const cb = commandCb
                         queueMicrotask(() =>
@@ -65,6 +67,7 @@ vi.mock("firebase-admin", () => {
 })
 
 import { FirestoreTransport } from "../firestore-transport"
+import { publishActiveHeartbeat } from "../heartbeat-health"
 import type { X32Client } from "../x32-client"
 import type { ConfigManager } from "../config"
 
@@ -92,6 +95,7 @@ describe("transport honesty fixes", () => {
         unsubCount = 0
         commandCb = null
         deliverCanary = true
+        hangWrite = false
         vi.useFakeTimers()
         vi.setSystemTime(new Date("2026-12-06T12:00:00Z"))
     })
@@ -178,5 +182,67 @@ describe("transport honesty fixes", () => {
         expect(fader).toHaveBeenCalledWith(5, 0.2)
         expect(fader).not.toHaveBeenCalledWith(3, expect.anything())
         t.stop()
+    })
+
+    it("canary overlap: concurrent runs share one doc and one result (no false 'not landing')", async () => {
+        const t = new FirestoreTransport(makeX32(Date.now()), config([]))
+        t.start()
+        const [a, b] = await Promise.all([t.runCommandCanary(1000), t.runCommandCanary(1000)])
+        expect(a).toBe(true)
+        expect(b).toBe(true)
+        expect(canarySets).toHaveLength(1)
+        const { sentAt, okAt } = t.getCommandCanary()
+        expect(okAt).toBeGreaterThanOrEqual(sentAt)
+        t.stop()
+    })
+
+    it("canary overlap: a second call during a stalled first still gets the first's verdict", async () => {
+        deliverCanary = false
+        const t = new FirestoreTransport(makeX32(Date.now()), config([]))
+        t.start()
+        const first = t.runCommandCanary(1000)
+        await vi.advanceTimersByTimeAsync(500)
+        const second = t.runCommandCanary(1000)
+        await vi.advanceTimersByTimeAsync(600)
+        expect(await first).toBe(false)
+        expect(await second).toBe(false)
+        expect(canarySets).toHaveLength(1)
+        t.stop()
+    })
+
+    it("canary is bounded as a whole: a write that never resolves still returns false", async () => {
+        const t = new FirestoreTransport(makeX32(Date.now()), config([]))
+        t.start()
+        hangWrite = true
+        const p = t.runCommandCanary(1000)
+        await vi.advanceTimersByTimeAsync(1100)
+        expect(await p).toBe(false)
+        t.stop()
+    })
+
+    it("listener restart is single-flight: restarting during a pending error-retry leaves one live subscription", async () => {
+        deliverCanary = false
+        const t = new FirestoreTransport(makeX32(Date.now()), config([]))
+        t.start()
+        expect(listenerCount).toBe(1)
+        const p = t.runCommandCanary(100)
+        await vi.advanceTimersByTimeAsync(200)
+        await p
+        // restart unsubscribed the old one before subscribing the new one
+        expect(listenerCount - unsubCount).toBe(1)
+        t.stop()
+    })
+
+    it("heartbeat samples desk health AFTER the canary wait, so a drop during it is published", async () => {
+        let connected = true
+        const published: Array<{ socketAlive: boolean; healthy: boolean }> = []
+        await publishActiveHeartbeat({
+            runCommandCanary: async () => { connected = false; return false },
+            isConnected: () => connected,
+            getStateAgeMs: () => 1000,
+            stateLivenessMs: 30_000,
+            publish: async (h) => { published.push(h) },
+        })
+        expect(published).toEqual([{ socketAlive: false, healthy: false }])
     })
 })

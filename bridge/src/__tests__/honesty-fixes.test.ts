@@ -95,6 +95,11 @@ describe("W3 / W6 — X32Client with the desk off at boot, and /xremote renewal"
         await vi.advanceTimersByTimeAsync(6000)
         expect(sentAddresses().filter((a) => a === "/xinfo").length).toBeGreaterThan(0)
 
+        // Failed attempts do not leave their one-shot listeners behind (at most the
+        // attempt currently waiting for a reply is registered).
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(client.listenerCount("raw_message")).toBeLessThanOrEqual(1)
+
         // The desk is powered on: the next probe is answered -> reconnected is emitted
         // (so index.ts resyncs) and /xremote is renewed immediately.
         ;(mockSocket.send as ReturnType<typeof vi.fn>).mockClear()
