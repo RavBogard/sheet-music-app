@@ -19,7 +19,7 @@ export type SheetOutcome =
 
 export interface SheetDeps {
     render?: PdfRenderFn
-    store?: (setlistId: string, bytes: Buffer, meta: Record<string, string>) => Promise<StoredSheet>
+    store?: (org: string, setlistId: string, bytes: Buffer, meta: Record<string, string>) => Promise<StoredSheet>
 }
 
 export async function generateStageSheetFor(db: DB, org: OrgId, uid: string, setlistId: string, view: SheetView, deps: SheetDeps = {}): Promise<SheetOutcome> {
@@ -31,7 +31,7 @@ export async function generateStageSheetFor(db: DB, org: OrgId, uid: string, set
     const rendered = await renderStageSheetPdf(page, sheetViews(view), { shareUrl: shareUrlFor(plan.shareId, clock), render: deps.render })
     if (isRenderFailure(rendered)) return { ok: false, code: "render_failed", message: `The sheet could not be drawn (${rendered.machineCode}). Try again in a minute.` }
     try {
-        const stored = await (deps.store ?? storeStageSheet)(setlistId, rendered.bytes, {
+        const stored = await (deps.store ?? storeStageSheet)(org, setlistId, rendered.bytes, {
             setlistId,
             view,
             revision: String(plan.revision ?? 0),
