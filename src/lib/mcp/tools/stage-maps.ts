@@ -90,6 +90,8 @@ function fromStore(e: store.StoreError): Envelope {
             return richError("invalid_argument", e.message, e.index !== undefined ? { opIndex: e.index } : {})
         case "changed_since_preview":
             return richError("changed_since_preview", `${e.message} Nothing was done.`, {}, freshPreviewHint("finalize_stage_plan"))
+        case "too_large":
+            return richError("too_large", `${e.message} Nothing was written.`, { resource: e.resource, bytes: e.bytes, limit: e.limit }, "Remove items, shorten notes or split the map, then try again.")
     }
 }
 

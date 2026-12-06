@@ -33,6 +33,10 @@ export function positionLabel(p: PositionItem): string {
     return p.instrument && p.instrument.toLowerCase() !== p.role.toLowerCase() ? `${p.role} (${p.instrument})` : p.role
 }
 
+/** Most chairs one seating block may hold, and one map in all (schema.ts enforces; render.ts stops drawing past them). */
+export const MAX_CHAIRS_PER_SEATING = 2000
+export const MAX_CHAIRS_TOTAL = 5000
+
 /** Chairs in each row (rows) or band (arc, ring) of a seating block, front/inner first. */
 export function chairsPerRow(s: Pick<SeatingItem, "rows" | "chairs">): number[] {
     const count = s.rows > 0 ? s.rows : s.chairs.length

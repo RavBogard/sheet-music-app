@@ -278,7 +278,7 @@ export interface StageRecipient {
     view: "facilities" | "sound"
 }
 
-/** Org config `stageMaps` (config-schema.ts StageMapsSchema). */
+/** Stage maps settings, server-only in `org_private/{orgId}.stageMaps` (src/lib/stage/settings.ts). */
 export interface StageMapsSettings {
     emailEnabled: boolean
     recipients: StageRecipient[]

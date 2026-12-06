@@ -3694,7 +3694,7 @@
    "annotations/openWorldHint": false,
    "annotations/idempotentHint": true
   },
-  "d04bac94a2764c10f17634953d8f0b5f9cecd5341c452689bf8cd75b90408907": {
+  "5838610d2fd0b40b562cb14e247ff998f5bd508804989e84a5343645b2ce685e": {
    "name": "save_stage_layout",
    "title": "Save a stage layout",
    "description": "sha256:8355787906d1aa2b",
@@ -3754,6 +3754,7 @@
    "inputSchema/properties/items/items/oneOf/0/required/2": "x",
    "inputSchema/properties/items/items/oneOf/0/required/3": "y",
    "inputSchema/properties/items/items/oneOf/0/required/4": "role",
+   "inputSchema/properties/items/items/oneOf/0/additionalProperties": false,
    "inputSchema/properties/items/items/oneOf/1/type": "object",
    "inputSchema/properties/items/items/oneOf/1/properties/id/type": "string",
    "inputSchema/properties/items/items/oneOf/1/properties/id/minLength": 1,
@@ -3779,6 +3780,7 @@
    "inputSchema/properties/items/items/oneOf/1/required/2": "x",
    "inputSchema/properties/items/items/oneOf/1/required/3": "y",
    "inputSchema/properties/items/items/oneOf/1/required/4": "outputId",
+   "inputSchema/properties/items/items/oneOf/1/additionalProperties": false,
    "inputSchema/properties/items/items/oneOf/2/type": "object",
    "inputSchema/properties/items/items/oneOf/2/properties/id/type": "string",
    "inputSchema/properties/items/items/oneOf/2/properties/id/minLength": 1,
@@ -3829,6 +3831,7 @@
    "inputSchema/properties/items/items/oneOf/2/required/4": "shape",
    "inputSchema/properties/items/items/oneOf/2/required/5": "rows",
    "inputSchema/properties/items/items/oneOf/2/required/6": "chairs",
+   "inputSchema/properties/items/items/oneOf/2/additionalProperties": false,
    "inputSchema/properties/items/items/oneOf/3/type": "object",
    "inputSchema/properties/items/items/oneOf/3/properties/id/type": "string",
    "inputSchema/properties/items/items/oneOf/3/properties/id/minLength": 1,
@@ -3862,6 +3865,7 @@
    "inputSchema/properties/items/items/oneOf/3/required/3": "y",
    "inputSchema/properties/items/items/oneOf/3/required/4": "type",
    "inputSchema/properties/items/items/oneOf/3/required/5": "label",
+   "inputSchema/properties/items/items/oneOf/3/additionalProperties": false,
    "inputSchema/properties/items/items/oneOf/4/type": "object",
    "inputSchema/properties/items/items/oneOf/4/properties/id/type": "string",
    "inputSchema/properties/items/items/oneOf/4/properties/id/minLength": 1,
@@ -3895,6 +3899,7 @@
    "inputSchema/properties/items/items/oneOf/4/required/3": "y",
    "inputSchema/properties/items/items/oneOf/4/required/4": "type",
    "inputSchema/properties/items/items/oneOf/4/required/5": "label",
+   "inputSchema/properties/items/items/oneOf/4/additionalProperties": false,
    "inputSchema/properties/items/items/oneOf/5/type": "object",
    "inputSchema/properties/items/items/oneOf/5/properties/id/type": "string",
    "inputSchema/properties/items/items/oneOf/5/properties/id/minLength": 1,
@@ -3914,6 +3919,7 @@
    "inputSchema/properties/items/items/oneOf/5/required/1": "kind",
    "inputSchema/properties/items/items/oneOf/5/required/2": "x",
    "inputSchema/properties/items/items/oneOf/5/required/3": "y",
+   "inputSchema/properties/items/items/oneOf/5/additionalProperties": false,
    "inputSchema/properties/items/items/oneOf/6/type": "object",
    "inputSchema/properties/items/items/oneOf/6/properties/id/type": "string",
    "inputSchema/properties/items/items/oneOf/6/properties/id/minLength": 1,
@@ -3940,6 +3946,7 @@
    "inputSchema/properties/items/items/oneOf/6/required/0": "id",
    "inputSchema/properties/items/items/oneOf/6/required/1": "kind",
    "inputSchema/properties/items/items/oneOf/6/required/2": "points",
+   "inputSchema/properties/items/items/oneOf/6/additionalProperties": false,
    "inputSchema/properties/items/items/oneOf/7/type": "object",
    "inputSchema/properties/items/items/oneOf/7/properties/id/type": "string",
    "inputSchema/properties/items/items/oneOf/7/properties/id/minLength": 1,
@@ -3961,6 +3968,7 @@
    "inputSchema/properties/items/items/oneOf/7/required/2": "x",
    "inputSchema/properties/items/items/oneOf/7/required/3": "y",
    "inputSchema/properties/items/items/oneOf/7/required/4": "text",
+   "inputSchema/properties/items/items/oneOf/7/additionalProperties": false,
    "inputSchema/properties/notes/type": "string",
    "inputSchema/properties/notes/maxLength": 2000,
    "inputSchema/properties/expectedRev/description": "sha256:ce6a332d3fe7d579",
@@ -4029,7 +4037,7 @@
    "annotations/destructiveHint": false,
    "annotations/openWorldHint": false
   },
-  "4701371c00e2ab0f5ec35b0fe4ed8b888e7ff0a4072f3692f771f08214430505": {
+  "b4772c861ed00bc89c6a4435c374d70e34035d20cb8013edb914d58c7fa26a63": {
    "name": "edit_stage_plan",
    "title": "Edit a stage plan",
    "description": "sha256:0861e74337417dd2",
@@ -4082,6 +4090,7 @@
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/0/required/2": "x",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/0/required/3": "y",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/0/required/4": "role",
+   "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/0/additionalProperties": false,
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/1/type": "object",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/1/properties/id/type": "string",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/1/properties/id/minLength": 1,
@@ -4107,6 +4116,7 @@
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/1/required/2": "x",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/1/required/3": "y",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/1/required/4": "outputId",
+   "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/1/additionalProperties": false,
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/2/type": "object",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/2/properties/id/type": "string",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/2/properties/id/minLength": 1,
@@ -4157,6 +4167,7 @@
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/2/required/4": "shape",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/2/required/5": "rows",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/2/required/6": "chairs",
+   "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/2/additionalProperties": false,
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/3/type": "object",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/3/properties/id/type": "string",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/3/properties/id/minLength": 1,
@@ -4190,6 +4201,7 @@
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/3/required/3": "y",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/3/required/4": "type",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/3/required/5": "label",
+   "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/3/additionalProperties": false,
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/4/type": "object",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/4/properties/id/type": "string",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/4/properties/id/minLength": 1,
@@ -4223,6 +4235,7 @@
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/4/required/3": "y",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/4/required/4": "type",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/4/required/5": "label",
+   "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/4/additionalProperties": false,
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/5/type": "object",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/5/properties/id/type": "string",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/5/properties/id/minLength": 1,
@@ -4242,6 +4255,7 @@
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/5/required/1": "kind",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/5/required/2": "x",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/5/required/3": "y",
+   "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/5/additionalProperties": false,
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/6/type": "object",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/6/properties/id/type": "string",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/6/properties/id/minLength": 1,
@@ -4268,6 +4282,7 @@
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/6/required/0": "id",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/6/required/1": "kind",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/6/required/2": "points",
+   "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/6/additionalProperties": false,
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/7/type": "object",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/7/properties/id/type": "string",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/7/properties/id/minLength": 1,
@@ -4289,6 +4304,7 @@
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/7/required/2": "x",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/7/required/3": "y",
    "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/7/required/4": "text",
+   "inputSchema/properties/ops/items/oneOf/0/properties/item/oneOf/7/additionalProperties": false,
    "inputSchema/properties/ops/items/oneOf/0/required/0": "op",
    "inputSchema/properties/ops/items/oneOf/0/required/1": "item",
    "inputSchema/properties/ops/items/oneOf/1/type": "object",
@@ -7055,7 +7071,7 @@
    },
    {
     "name": "save_stage_layout",
-    "sha": "d04bac94a2764c10f17634953d8f0b5f9cecd5341c452689bf8cd75b90408907"
+    "sha": "5838610d2fd0b40b562cb14e247ff998f5bd508804989e84a5343645b2ce685e"
    },
    {
     "name": "delete_stage_layout",
@@ -7067,7 +7083,7 @@
    },
    {
     "name": "edit_stage_plan",
-    "sha": "4701371c00e2ab0f5ec35b0fe4ed8b888e7ff0a4072f3692f771f08214430505"
+    "sha": "b4772c861ed00bc89c6a4435c374d70e34035d20cb8013edb914d58c7fa26a63"
    },
    {
     "name": "finalize_stage_plan",
@@ -7521,7 +7537,7 @@
    },
    {
     "name": "save_stage_layout",
-    "sha": "d04bac94a2764c10f17634953d8f0b5f9cecd5341c452689bf8cd75b90408907"
+    "sha": "5838610d2fd0b40b562cb14e247ff998f5bd508804989e84a5343645b2ce685e"
    },
    {
     "name": "delete_stage_layout",
@@ -7533,7 +7549,7 @@
    },
    {
     "name": "edit_stage_plan",
-    "sha": "4701371c00e2ab0f5ec35b0fe4ed8b888e7ff0a4072f3692f771f08214430505"
+    "sha": "b4772c861ed00bc89c6a4435c374d70e34035d20cb8013edb914d58c7fa26a63"
    },
    {
     "name": "finalize_stage_plan",

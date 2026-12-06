@@ -1,5 +1,7 @@
 import { z } from "zod"
 
+import { MAX_CHAIRS_PER_SEATING, MAX_CHAIRS_TOTAL, seatingTotal } from "./derive"
+
 /**
  * Stage maps — zod schemas for what callers send (MCP tools now, web routes in
  * slice C). They mirror src/types/stage.ts. Coordinates are abstract units on
@@ -85,8 +87,8 @@ export const StageItemSchema = z.discriminatedUnion("kind", [
         wedgeId: id.optional(),
         seated: z.boolean().optional(),
         notes: z.string().max(500).optional(),
-    }),
-    z.object({ id, kind: z.literal("wedge"), x: coord, y: coord, rot, outputId: id }),
+    }).strict(),
+    z.object({ id, kind: z.literal("wedge"), x: coord, y: coord, rot, outputId: id }).strict(),
     z.object({
         id,
         kind: z.literal("seating"),
@@ -101,7 +103,7 @@ export const StageItemSchema = z.discriminatedUnion("kind", [
         spanDeg: z.number().min(0).max(360).optional(),
         rowGap: z.number().min(0).max(500).optional(),
         aisles: z.number().int().min(0).max(10).optional(),
-    }),
+    }).strict(),
     z.object({
         id,
         kind: z.literal("furniture"),
@@ -112,14 +114,35 @@ export const StageItemSchema = z.discriminatedUnion("kind", [
         rot,
         type: z.string().min(1).max(60),
         label,
-    }),
-    z.object({ id, kind: z.literal("gear"), x: coord, y: coord, rot, type: z.string().min(1).max(60), label, inputIds: idList }),
-    z.object({ id, kind: z.literal("power"), x: coord, y: coord, label: label.optional() }),
-    z.object({ id, kind: z.literal("cable"), points: z.array(point).min(2).max(200), label: label.optional(), crossesWalkway: z.boolean().optional() }),
-    z.object({ id, kind: z.literal("label"), x: coord, y: coord, text: z.string().min(1).max(200) }),
+    }).strict(),
+    z.object({ id, kind: z.literal("gear"), x: coord, y: coord, rot, type: z.string().min(1).max(60), label, inputIds: idList }).strict(),
+    z.object({ id, kind: z.literal("power"), x: coord, y: coord, label: label.optional() }).strict(),
+    z.object({ id, kind: z.literal("cable"), points: z.array(point).min(2).max(200), label: label.optional(), crossesWalkway: z.boolean().optional() }).strict(),
+    z.object({ id, kind: z.literal("label"), x: coord, y: coord, text: z.string().min(1).max(200) }).strict(),
 ])
 
-export const StageItemsSchema = z.array(StageItemSchema).max(400)
+/**
+ * Items of one layout or plan. Chairs are capped (per seating block and in
+ * all) so a map cannot ask the renderer for millions of chairs.
+ */
+export const StageItemsSchema = z
+    .array(StageItemSchema)
+    .max(400)
+    .superRefine((items, ctx) => {
+        let total = 0
+        items.forEach((item, i) => {
+            if (item.kind !== "seating") return
+            const n = seatingTotal(item)
+            total += n
+            if (n > MAX_CHAIRS_PER_SEATING)
+                ctx.addIssue({ code: z.ZodIssueCode.custom, path: [i, "chairs"], message: `A seating block holds at most ${MAX_CHAIRS_PER_SEATING} chairs (this one has ${n}).` })
+        })
+        if (total > MAX_CHAIRS_TOTAL)
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: [], message: `A map holds at most ${MAX_CHAIRS_TOTAL} chairs in all (this one has ${total}).` })
+    })
+
+/** Extra inputs a week's plan may add on top of the room's patch. */
+export const MAX_EXTRA_INPUTS = 64
 
 export const StagePersonSchema = z.object({
     name: z.string().min(1).max(120),

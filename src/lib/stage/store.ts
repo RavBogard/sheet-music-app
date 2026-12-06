@@ -37,6 +37,7 @@ export type StoreError =
     | { ok: false; code: "in_use"; message: string; setlistIds: string[] }
     | { ok: false; code: "invalid"; message: string; index?: number }
     | { ok: false; code: "changed_since_preview"; message: string }
+    | { ok: false; code: "too_large"; resource: "room" | "layout" | "plan"; bytes: number; limit: number; message: string }
 
 function notFound(resource: "room" | "layout" | "plan", id: string): StoreError {
     return { ok: false, code: "not_found", resource, id, message: `No ${resource} '${id}' here.` }
@@ -143,6 +144,30 @@ export interface RoomInput {
 
 export type SaveResult<T> = { ok: true; created: boolean; committed: boolean; doc: T; previousRev: number | null }
 
+/**
+ * Largest serialized room, layout or plan (without its finalSnapshot) we write.
+ * Firestore caps a document at 1 MiB; a plan also carries finalSnapshot, a
+ * second copy of its content, so each copy must stay well under half of that.
+ */
+export const MAX_DOC_BYTES = 400_000
+
+export function docBytes(value: unknown): number {
+    return Buffer.byteLength(JSON.stringify(value) ?? "", "utf8")
+}
+
+function tooLarge(resource: "room" | "layout" | "plan", value: unknown): StoreError | null {
+    const bytes = docBytes(value)
+    if (bytes <= MAX_DOC_BYTES) return null
+    return {
+        ok: false,
+        code: "too_large",
+        resource,
+        bytes,
+        limit: MAX_DOC_BYTES,
+        message: `This ${resource} would be ${Math.ceil(bytes / 1000)} KB; the most a ${resource} can hold is ${MAX_DOC_BYTES / 1000} KB.`,
+    }
+}
+
 function clean<T extends Record<string, unknown>>(o: T): T {
     for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k]
     return o
@@ -176,6 +201,8 @@ export async function saveRoom(
             updatedBy: uid,
             rev: (previous?.rev ?? 0) + 1,
         }) as Omit<StageRoom, "updatedAt">
+        const big = tooLarge("room", doc)
+        if (big) return big
         if (opts.commit) tx.set(ref, encodePoints({ ...doc, updatedAt: FieldValue.serverTimestamp() }))
         return { ok: true as const, created: !previous, committed: opts.commit, doc: { ...doc, updatedAt: new Date().toISOString() }, previousRev: previous?.rev ?? null }
     })
@@ -231,6 +258,8 @@ export async function saveLayout(
             updatedBy: uid,
             rev: (previous?.rev ?? 0) + 1,
         }) as Omit<StageLayout, "updatedAt">
+        const big = tooLarge("layout", doc)
+        if (big) return big
         if (opts.commit) tx.set(ref, encodePoints({ ...doc, updatedAt: FieldValue.serverTimestamp() }))
         return {
             ok: true as const,
@@ -408,6 +437,8 @@ export async function setPlan(
             updatedBy: uid,
             rev: (previous?.rev ?? 0) + 1,
         }) as Omit<StagePlan, "updatedAt" | "finalAt">
+        const big = tooLarge("plan", { ...plan, finalSnapshot: undefined })
+        if (big) return big
         if (opts.commit) {
             tx.set(ref, encodePoints({ ...plan, ...(previous?.finalAt ? { finalAt: previous.finalAt } : {}), updatedAt: FieldValue.serverTimestamp() }))
             if (setlist.stagePlanId !== ref.id) tx.update(db.collection("setlists").doc(input.setlistId), { stagePlanId: ref.id })
@@ -461,6 +492,8 @@ export async function editPlan(
             updatedBy: uid,
             rev: (plan.rev ?? 0) + 1,
         }
+        const big = tooLarge("plan", { ...next, finalSnapshot: undefined })
+        if (big) return big
         if (opts.commit) {
             const { id: _id, ...rest } = next
             tx.set(ref, encodePoints({ ...rest, id: ref.id, updatedAt: FieldValue.serverTimestamp() }))

@@ -8,7 +8,7 @@ import type {
     StageRoom,
     StageView,
 } from "@/types/stage"
-import { chairsPerRow, positionLabel, seatingTotal, type ItemsHolder } from "./derive"
+import { chairsPerRow, MAX_CHAIRS_PER_SEATING, MAX_CHAIRS_TOTAL, positionLabel, seatingTotal, type ItemsHolder } from "./derive"
 
 /**
  * Stage maps — the drawing (DESIGN.md §5). Pure string building: no DOM, no
@@ -122,6 +122,8 @@ interface Ctx {
     holder: ItemsHolder
     inputs: Map<string, PatchInput>
     outputs: Map<string, { label: string; bus?: number }>
+    /** Chairs still allowed to be drawn in this render (MAX_CHAIRS_TOTAL to start). */
+    chairBudget: { left: number }
 }
 
 function channelText(ids: string[] | undefined, ctx: Ctx): string {
@@ -168,11 +170,18 @@ function seatPositions(s: SeatingItem): Array<{ x: number; y: number; a: number 
     return seats
 }
 
-function renderSeating(s: SeatingItem): string {
+function renderSeating(s: SeatingItem, budget: { left: number }): string {
+    const total = seatingTotal(s)
+    // Defensive even though the schema caps chairs: a block over the cap, or past
+    // the whole map's budget, is drawn as an outline with its count, not chair by chair.
+    if (total > MAX_CHAIRS_PER_SEATING || total > budget.left) {
+        const caption = `${s.label ? `${s.label}: ` : ""}${total} chairs (not drawn)`
+        return `<g id="item-${esc(s.id)}" data-kind="seating" data-chairs="${total}" data-drawn="false" transform="${place(s.x, s.y, s.rot)}"><rect x="-80" y="-30" width="160" height="60" fill="#fff" stroke="${INK}" stroke-width="1" stroke-dasharray="4 3"/>${text(0, 4, caption, { size: 12, weight: 700, cls: "chair-count" })}</g>`
+    }
+    budget.left -= total
     const seats = seatPositions(s)
         .map((p) => `<rect x="${n(p.x - 7)}" y="${n(p.y - 6)}" width="14" height="12" rx="2" fill="#fff" stroke="${INK}" stroke-width="1"${p.a ? ` transform="rotate(${n(p.a)} ${n(p.x)} ${n(p.y)})"` : ""}/>`)
         .join("")
-    const total = seatingTotal(s)
     const caption = `${s.label ? `${s.label}: ` : ""}${total} chair${total === 1 ? "" : "s"}`
     const rows = chairsPerRow(s)
     const labelY = s.shape === "rows" ? ((rows.length - 1) * (s.rowGap ?? 28)) / 2 + 22 : 0
@@ -209,7 +218,7 @@ function renderItem(item: StageItem, ctx: Ctx): string {
         }
         case "seating":
             if (view === "sound") return ""
-            return renderSeating(item)
+            return renderSeating(item, ctx.chairBudget)
         case "furniture": {
             if (view === "sound") return ""
             const w = item.w ?? 60
@@ -256,6 +265,7 @@ export function renderStageSvg(room: Pick<StageRoom, "name" | "canvas" | "base" 
         view,
         holder,
         inputs: new Map([...(room.patch?.inputs ?? []), ...(holder.extraInputs ?? [])].map((i) => [i.id, i])),
+        chairBudget: { left: MAX_CHAIRS_TOTAL },
         outputs: new Map((room.patch?.outputs ?? []).map((o) => [o.id, { label: o.label, ...(o.bus !== undefined ? { bus: o.bus } : {}) }])),
     }
     const meta = opts.meta ?? {}

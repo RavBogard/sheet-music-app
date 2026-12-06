@@ -1,5 +1,8 @@
 import type { PatchInput, StageItem, StagePerson, StagePlan, StagePlanNotes } from "@/types/stage"
 
+import { MAX_CHAIRS_PER_SEATING, MAX_CHAIRS_TOTAL, seatingTotal } from "./derive"
+import { MAX_EXTRA_INPUTS, StageItemSchema } from "./schema"
+
 /**
  * Stage maps — edits to a week's plan (edit_stage_plan), as a pure function so
  * the MCP tool and the web editor apply them identically. Ops apply in order;
@@ -34,11 +37,18 @@ export function applyPlanOps(plan: PlanContent, ops: PlanOp[]): ApplyResult {
     const fail = (index: number, message: string): ApplyResult => ({ ok: false, index, message })
     const find = (id: string) => next.items.findIndex((i) => i.id === id)
 
+    const tooManyChairs = (item: StageItem): string | null =>
+        item.kind === "seating" && seatingTotal(item) > MAX_CHAIRS_PER_SEATING
+            ? `A seating block holds at most ${MAX_CHAIRS_PER_SEATING} chairs ('${item.id}' would have ${seatingTotal(item)}).`
+            : null
+
     for (let k = 0; k < ops.length; k++) {
         const o = ops[k]
         switch (o.op) {
             case "add_item": {
                 if (find(o.item.id) >= 0) return fail(k, `An item with id '${o.item.id}' already exists.`)
+                const chairs = tooManyChairs(o.item)
+                if (chairs) return fail(k, chairs)
                 next.items.push(structuredClone(o.item))
                 summary.push(`added ${o.item.kind} ${o.item.id}`)
                 break
@@ -69,7 +79,16 @@ export function applyPlanOps(plan: PlanContent, ops: PlanOp[]): ApplyResult {
                     if (v === null) delete merged[f]
                     else merged[f] = v
                 }
-                next.items[i] = merged as unknown as StageItem
+                // Store the parsed item, never the raw merge: unknown keys are refused
+                // (the item schemas are strict), so nothing extra lands in the doc.
+                const parsed = StageItemSchema.safeParse(merged)
+                if (!parsed.success) {
+                    const issue = parsed.error.issues[0]
+                    return fail(k, `update_item would make '${o.itemId}' invalid (${[...issue.path].join(".") || "item"}: ${issue.message}).`)
+                }
+                const chairs = tooManyChairs(parsed.data as StageItem)
+                if (chairs) return fail(k, chairs)
+                next.items[i] = parsed.data as StageItem
                 summary.push(`updated ${o.itemId}`)
                 break
             }
@@ -99,6 +118,7 @@ export function applyPlanOps(plan: PlanContent, ops: PlanOp[]): ApplyResult {
             }
             case "add_extra_input": {
                 if ((next.extraInputs ?? []).some((x) => x.id === o.input.id)) return fail(k, `An extra input '${o.input.id}' already exists.`)
+                if (next.extraInputs!.length >= MAX_EXTRA_INPUTS) return fail(k, `A plan holds at most ${MAX_EXTRA_INPUTS} extra inputs.`)
                 next.extraInputs!.push({ ...o.input })
                 summary.push(`added extra input ${o.input.source}`)
                 break
@@ -112,5 +132,7 @@ export function applyPlanOps(plan: PlanContent, ops: PlanOp[]): ApplyResult {
             }
         }
     }
+    const total = next.items.reduce((a, it) => a + (it.kind === "seating" ? seatingTotal(it) : 0), 0)
+    if (total > MAX_CHAIRS_TOTAL) return fail(ops.length - 1, `A map holds at most ${MAX_CHAIRS_TOTAL} chairs in all (these edits make ${total}).`)
     return { ok: true, next, summary }
 }

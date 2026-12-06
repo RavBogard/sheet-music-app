@@ -4,7 +4,7 @@ import type { McpServer } from "@/lib/mcp/sdk"
 import { orgFrom, type AuthExtra } from "@/lib/mcp/org-context"
 import { serializeTimestamps } from "@/lib/mcp/serialize-timestamps"
 import { CONFIRM_TOKEN_MAX_LENGTH } from "@/lib/mcp/confirm-token"
-import { StageRecipientSchema } from "@/lib/org/config-schema"
+import { StageRecipientSchema } from "@/lib/stage/settings"
 import {
     BaseShapeSchema,
     HousePatchSchema,

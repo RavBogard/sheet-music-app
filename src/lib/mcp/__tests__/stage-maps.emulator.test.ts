@@ -103,6 +103,14 @@ describe("stage maps MCP tools (emulator)", () => {
         expect(rows.docs[0].data()).toMatchObject({ orgId: CRC, rev: 1, updatedBy: LEADER })
     })
 
+    it("a room or plan too big for one document is refused before anything is written", async () => {
+        const wall = (k: number) => ({ id: `w${k}`, kind: "wall" as const, x: 0, y: 0, points: Array.from({ length: 200 }, (_, i) => [i * 3.333, k * 1.111] as [number, number]) })
+        const base = Array.from({ length: 400 }, (_, k) => wall(k))
+        const out = await saveStageRoom(LEADER, { name: "Huge", base, dryRun: false, force: true }, CRC)
+        expect(code(out)).toBe("too_large")
+        expect((await db().collection("stage_rooms").where("orgId", "==", CRC).get()).size).toBe(0)
+    })
+
     it("replacing needs the current expectedRev", async () => {
         const { roomId } = await seedRoomAndLayout()
         expect(code(await saveStageRoom(LEADER, { roomId, name: "Renamed", dryRun: false, force: true }, CRC))).toBe("stale_version")
@@ -204,17 +212,18 @@ describe("stage maps MCP tools (emulator)", () => {
     it("recipients and the email switch: emails go through the seam only when an admin switched them on", async () => {
         const { layoutId } = await seedRoomAndLayout()
         ok(await setStageRecipients(ADMIN, { recipients: [{ name: "Fac", email: "f@example.com", view: "facilities" }, { name: "Drew", email: "s@example.com", view: "sound" }], dryRun: false, force: true }, CRC))
-        expect((await db().collection("orgs").doc(CRC).get()).data()?.stageMaps).toEqual({
+        expect((await db().collection("org_private").doc(CRC).get()).data()?.stageMaps).toEqual({
             emailEnabled: false,
             recipients: [
                 { name: "Fac", email: "f@example.com", view: "facilities" },
                 { name: "Drew", email: "s@example.com", view: "sound" },
             ],
         })
+        expect((await db().collection("orgs").doc(CRC).get()).data()?.stageMaps).toBeUndefined()
         const en = ok(await enableStageEmails(ADMIN, { enabled: true }, CRC))
         expect(en.confirmationRequired).toBe(true)
         ok(await enableStageEmails(ADMIN, { enabled: true, confirmToken: en.confirmToken }, CRC))
-        expect((await db().collection("orgs").doc(CRC).get()).data()?.stageMaps.emailEnabled).toBe(true)
+        expect((await db().collection("org_private").doc(CRC).get()).data()?.stageMaps.emailEnabled).toBe(true)
 
         ok(await setStagePlan(LEADER, { setlistId: "sl-crc", layoutId, dryRun: false, force: true }, CRC))
         const preview = ok(await finalizeStagePlan(LEADER, { setlistId: "sl-crc" }, CRC))

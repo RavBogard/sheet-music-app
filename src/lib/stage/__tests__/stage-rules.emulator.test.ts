@@ -99,4 +99,30 @@ describe("firestore.rules — stage maps", () => {
             })
         })
     }
+
+    describe("org_private (stage email recipients and switch)", () => {
+        beforeEach(async () => {
+            await testEnv.withSecurityRulesDisabled(async (ctx) => {
+                await ctx.firestore().collection("org_private").doc("crc").set({
+                    stageMaps: { emailEnabled: true, recipients: [{ name: "Fac", email: "f@example.com", view: "facilities" }] },
+                })
+            })
+        })
+
+        it("no client reads it: signed out, member, musician, band leader or admin", async () => {
+            const ref = (f: ReturnType<typeof crcAdmin>) => f.collection("org_private").doc("crc")
+            await assertFails(ref(testEnv.unauthenticatedContext().firestore()).get())
+            await assertFails(ref(crcMember()).get())
+            await assertFails(ref(crcMusician()).get())
+            await assertFails(ref(crcLeader()).get())
+            await assertFails(ref(crcAdmin()).get())
+            await assertFails(crcAdmin().collection("org_private").get())
+        })
+
+        it("no client writes it, not even an admin of the org", async () => {
+            await assertFails(crcAdmin().collection("org_private").doc("crc").set({ stageMaps: { emailEnabled: false, recipients: [] } }))
+            await assertFails(crcAdmin().collection("org_private").doc("crc").update({ "stageMaps.emailEnabled": false }))
+            await assertFails(crcLeader().collection("org_private").doc("crc").delete())
+        })
+    })
 })
