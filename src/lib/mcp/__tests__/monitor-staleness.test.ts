@@ -5,6 +5,7 @@ import {
     STALE_STATE_THRESHOLD_SECONDS,
     computeStateAgeSeconds,
     isStateStale,
+    effectiveStateTime,
 } from "../server-monitor"
 
 /**
@@ -75,5 +76,20 @@ describe("monitor state-staleness helpers", () => {
 
     it("threshold is the documented 90s", () => {
         expect(STALE_STATE_THRESHOLD_SECONDS).toBe(90)
+    })
+})
+
+describe("effectiveStateTime (MCP mirror)", () => {
+    const NOW = Date.parse("2026-12-06T12:00:00.000Z")
+
+    it("a freshly re-written but desk-silent snapshot reads stale", () => {
+        const eff = effectiveStateTime(NOW - 3_000, 300_000)
+        expect(isStateStale(computeStateAgeSeconds(eff, NOW))).toBe(true)
+    })
+
+    it("an older bridge without deskSilentMs is judged by updatedAt alone", () => {
+        const eff = effectiveStateTime(NOW - 3_000, undefined)
+        expect(eff).toBe(NOW - 3_000)
+        expect(isStateStale(computeStateAgeSeconds(eff, NOW))).toBe(false)
     })
 })

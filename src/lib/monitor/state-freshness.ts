@@ -83,3 +83,35 @@ export function computeStateAgeSeconds(
 export function isStateStale(ageSeconds: number | null): boolean {
     return ageSeconds == null || ageSeconds > STALE_STATE_THRESHOLD_SECONDS
 }
+
+/**
+ * The moment the DESK last answered, as consumers should judge freshness.
+ *
+ * `updatedAt` is when the bridge last wrote the doc; the bridge re-writes its
+ * cached snapshot every ~10s even when the desk is silent, so on its own it can
+ * never age. Newer bridges also publish `deskSilentMs` (how long the desk had
+ * been silent at write time, on the bridge's own clock). `updatedAt - deskSilentMs`
+ * is then the last real desk contact, with no cross-machine clock agreement
+ * needed. A bridge that does not publish the field (or publishes junk) yields
+ * `updatedAt` unchanged, i.e. exactly the old behaviour. Pure.
+ */
+export function effectiveStateTime(updatedAt: unknown, deskSilentMs: unknown): unknown {
+    if (typeof deskSilentMs !== "number" || !Number.isFinite(deskSilentMs) || deskSilentMs < 0) {
+        return updatedAt
+    }
+    const ms = firestoreDateToMillis(updatedAt)
+    return ms == null ? updatedAt : ms - deskSilentMs
+}
+
+/**
+ * Are commands landing? Reads the bridge's command-listener canary off the
+ * heartbeat. `null` = unknown (older bridge, or no canary sent yet): callers
+ * must treat that as "no warning". `false` = the latest canary never came back.
+ */
+export function commandsLanding(bridge: unknown): boolean | null {
+    const b = bridge as { commandCanarySentAt?: unknown; commandListenerOkAt?: unknown } | null | undefined
+    const sent = b?.commandCanarySentAt
+    if (typeof sent !== "number" || !Number.isFinite(sent) || sent <= 0) return null
+    const ok = b?.commandListenerOkAt
+    return typeof ok === "number" && Number.isFinite(ok) && ok >= sent
+}

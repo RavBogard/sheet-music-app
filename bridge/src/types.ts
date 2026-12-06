@@ -47,6 +47,14 @@ export interface BridgeStatus {
      * musician mid-service.
      */
     socketAlive?: boolean
+    /**
+     * Epoch ms the bridge last sent its self-addressed command-listener canary,
+     * and when its own listener last saw one come back (bridge with the canary
+     * only; absent on older bridges). `commandCanarySentAt > commandListenerOkAt`
+     * (or okAt null) means commands are not landing even though writes succeed.
+     */
+    commandCanarySentAt?: number
+    commandListenerOkAt?: number | null
     clients: number
     localIp: string | null
     version: string

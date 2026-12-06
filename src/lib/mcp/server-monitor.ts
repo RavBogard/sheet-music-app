@@ -69,8 +69,9 @@ export interface MixerStateMeta {
     /** The mixer snapshot, or null when the bridge has never written state. */
     snapshot: MixerSnapshot | null
     /**
-     * Raw `updatedAt` off the state doc (FirestoreDate-ish), or null. The
-     * bridge stamps this on every write but `MixerSnapshot` doesn't model it.
+     * The freshness timestamp off the state doc (FirestoreDate-ish, or epoch
+     * millis when the bridge published `deskSilentMs`), or null. This is the
+     * desk's last real answer, not the bridge's last write.
      */
     updatedAt: unknown
 }
@@ -84,8 +85,10 @@ export interface MixerStateMeta {
 export async function loadMixerStateMeta(db: DB): Promise<MixerStateMeta> {
     const snap = await db.collection("monitor-live").doc("state").get()
     if (!snap.exists) return { snapshot: null, updatedAt: null }
-    const data = snap.data() as MixerSnapshot & { updatedAt?: unknown }
-    return { snapshot: data, updatedAt: data.updatedAt ?? null }
+    const data = snap.data() as MixerSnapshot & { updatedAt?: unknown; deskSilentMs?: unknown }
+    // Judge freshness by when the desk last answered, not when the bridge last
+    // wrote (see effectiveStateTime); identical to updatedAt on an older bridge.
+    return { snapshot: data, updatedAt: effectiveStateTime(data.updatedAt ?? null, data.deskSilentMs) }
 }
 
 export async function loadMixerState(db: DB): Promise<MixerSnapshot | null> {
@@ -148,6 +151,25 @@ function firestoreDateToMillis(v: unknown): number | null {
         }
     }
     return null
+}
+
+/**
+ * The moment the DESK last answered, as consumers should judge freshness.
+ *
+ * `updatedAt` is when the bridge last wrote the doc; the bridge re-writes its
+ * cached snapshot every ~10s even when the desk is silent, so on its own it can
+ * never age. Newer bridges also publish `deskSilentMs` (how long the desk had
+ * been silent at write time, on the bridge's own clock). `updatedAt - deskSilentMs`
+ * is then the last real desk contact, with no cross-machine clock agreement
+ * needed. A bridge that does not publish the field (or publishes junk) yields
+ * `updatedAt` unchanged, i.e. exactly the old behaviour. Pure.
+ */
+export function effectiveStateTime(updatedAt: unknown, deskSilentMs: unknown): unknown {
+    if (typeof deskSilentMs !== "number" || !Number.isFinite(deskSilentMs) || deskSilentMs < 0) {
+        return updatedAt
+    }
+    const ms = firestoreDateToMillis(updatedAt)
+    return ms == null ? updatedAt : ms - deskSilentMs
 }
 
 /**

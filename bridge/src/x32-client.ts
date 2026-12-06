@@ -139,6 +139,8 @@ export class X32Client extends EventEmitter {
     private lastMessageAt: number = 0
     private connected = false
     private reconnecting = false
+    /** Set by disconnect(); stops the health check from restarting a reconnect loop. */
+    private closed = false
     private shouldStopReconnecting = false
     currentBackoff: number = 2000 // Exposed for testing; starts at 2s
     private static readonly INITIAL_BACKOFF = 2000
@@ -215,6 +217,13 @@ export class X32Client extends EventEmitter {
                 this.send("/xinfo")
                 
                 const timeout = setTimeout(() => {
+                    // Desk off (or unreachable) at boot: drop the one-shot handler so a
+                    // late /xinfo cannot flip us to "connected" without the resync a
+                    // reconnect performs, then start the background loops anyway. The
+                    // health check sees `connected === false` and runs the capped
+                    // backoff reconnect until the desk answers.
+                    this.off("raw_message", handler)
+                    this.startXRemote()
                     reject(new Error(`[X32] Connection timeout — no response from ${this.address}:${this.port}`))
                 }, 5000)
 
@@ -234,6 +243,7 @@ export class X32Client extends EventEmitter {
     }
 
     disconnect(): void {
+        this.closed = true
         this.stopReconnecting()
         if (this.xremoteInterval) {
             clearInterval(this.xremoteInterval)
@@ -259,6 +269,7 @@ export class X32Client extends EventEmitter {
     private startXRemote(): void {
         // Send /xremote every 8s (X32 requires renewal within 10s)
         this.send("/xremote")
+        if (this.xremoteInterval) clearInterval(this.xremoteInterval)
         this.xremoteInterval = setInterval(() => {
             this.send("/xremote")
         }, 8000)
@@ -298,7 +309,13 @@ export class X32Client extends EventEmitter {
         if (this.healthCheckInterval) clearInterval(this.healthCheckInterval)
 
         this.healthCheckInterval = setInterval(() => {
-            if (!this.connected) return
+            if (!this.connected) {
+                // Not connected and nothing is retrying (desk was off at boot, or a
+                // reconnect loop was stopped): start the backoff loop. It dedups on
+                // `reconnecting`, so this is a no-op while a loop is already running.
+                if (!this.reconnecting && !this.closed) void this.attemptReconnect()
+                return
+            }
             const silent = Date.now() - this.lastMessageAt
 
             // The /xinfo keepalive (startKeepalive) actively solicits a
@@ -353,6 +370,9 @@ export class X32Client extends EventEmitter {
                     this.reconnecting = false
                     this.currentBackoff = X32Client.INITIAL_BACKOFF
                     console.log("[X32] Reconnected!")
+                    // A power-cycled desk has forgotten our /xremote subscription;
+                    // renew now rather than waiting up to 8s for the interval.
+                    this.send("/xremote")
                     this.emit("reconnected")
                     return
                 }

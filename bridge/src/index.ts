@@ -30,6 +30,7 @@ import { pickLocalIp } from "./get-local-ip"
 import { getMachineId, type LeaseIdentity } from "./lease-identity"
 import type { BridgeControl, MonitorConfig } from "./types"
 import { AutoSnapshotWriter, fetchTodayServices } from "./auto-snapshots"
+import { wireConnectionPublishing } from "./connection-publish"
 import { detectWatchdogInstalled, isLaunchReason, type LaunchReason } from "./launch-info"
 
 /**
@@ -291,7 +292,13 @@ async function main() {
     })
     x32.on("reconnected", async () => {
         console.log("[Bridge] X32 reconnected — resyncing mixer state")
-        await x32.syncFullState(monitorConfig.monitorBuses)
+        // Current bus list, not the one captured at startup (config may have changed).
+        await x32.syncFullState(config.getConfig().monitorBuses)
+    })
+    // W2 — loss and recovery reach Firestore immediately, not on the next 60s tick.
+    wireConnectionPublishing(x32, {
+        isActive: () => leaseHeld,
+        publish: (state) => config.writeConnectionState(state),
     })
 
     // ── Heartbeat + DHCP Guard + Sleep Detection (shared 60s loop) ──
@@ -353,6 +360,8 @@ async function main() {
             // count, last OSC rx / state write, uptime, queue depth, error count +
             // last error). Pure reads of state the bridge already holds; lets a
             // remote observer split socket-dead from state-wedged at a glance.
+            // W4 — prove the command listener still delivers before reporting.
+            await transport.runCommandCanary().catch(() => false)
             const diagnostics = collectDiagnostics({ x32, transport, logger: remoteLogger, startedAt })
 
             // Consumers (iPad / MCP) read the cross-checked health.
@@ -362,6 +371,7 @@ async function main() {
                 localIp: currentIp,
                 diagnostics,
                 launch: { launchReason, watchdogInstalled },
+                commandCanary: transport.getCommandCanary(),
             })
 
             // Clean up stale commands (safety net) + TTL-sweep acks.

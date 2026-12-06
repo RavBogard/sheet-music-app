@@ -115,7 +115,7 @@ export class ConfigManager {
     isAuthorized(uid: string, role?: string, soundEngineer?: boolean): boolean {
         if (role === "admin") return true
         if (soundEngineer) return true
-        if (this.getUserBus(uid) !== null) return true
+        if (this.getUserBuses(uid).length > 0) return true
         return false
     }
 
@@ -140,6 +140,24 @@ export class ConfigManager {
             }
         }
         return null
+    }
+
+    /**
+     * Every bus assigned to a user (sorted). A person may hold more than one
+     * (e.g. a wedge and a side fill); the command authorizer must honour all of
+     * them, not just the first. Same normalization as `getUserBus`.
+     */
+    getUserBuses(uid: string): number[] {
+        const out: number[] = []
+        for (const [busStr, assignment] of Object.entries(this.config.busAssignments ?? {})) {
+            if (!assignment) continue
+            const occupants = Array.isArray(assignment) ? assignment : [assignment]
+            if (occupants.some((a) => a?.userId === uid)) {
+                const idx = parseInt(busStr)
+                if (!Number.isNaN(idx)) out.push(idx)
+            }
+        }
+        return out.sort((a, b) => a - b)
     }
 
     /** Get Firebase Admin instance for other uses */
@@ -184,6 +202,8 @@ export class ConfigManager {
         diagnostics?: BridgeDiagnostics
         /** MIXER-12 — why this process started, and whether the watchdog task exists. */
         launch?: { launchReason: LaunchReason; watchdogInstalled: boolean | null }
+        /** W4 — command-listener canary result (epoch ms; 0/absent = never). */
+        commandCanary?: { sentAt: number; okAt: number }
     }): Promise<void> {
         try {
             const update: Record<string, unknown> = {
@@ -209,6 +229,10 @@ export class ConfigManager {
                 update["bridge.errCount"] = d.errCount
                 update["bridge.lastError"] = d.lastError
             }
+            if (data.commandCanary && data.commandCanary.sentAt > 0) {
+                update["bridge.commandCanarySentAt"] = data.commandCanary.sentAt
+                update["bridge.commandListenerOkAt"] = data.commandCanary.okAt > 0 ? data.commandCanary.okAt : null
+            }
             if (data.launch) {
                 update["bridge.launchReason"] = data.launch.launchReason
                 if (typeof data.launch.watchdogInstalled === "boolean") update["bridge.watchdogInstalled"] = data.launch.watchdogInstalled
@@ -221,6 +245,28 @@ export class ConfigManager {
         } catch (err) {
             // Swallow — heartbeat failure should never crash the bridge
             console.warn("[Heartbeat] Write failed:", (err as Error).message)
+        }
+    }
+
+    /**
+     * W2 — publish a desk connection change immediately (loss or recovery)
+     * instead of waiting for the 60s heartbeat. Writes only the two fields the
+     * consumers read for "can a command reach the desk"; the next heartbeat
+     * re-derives the folded `x32Connected` with the state-freshness cross-check.
+     * Same fire-and-forget contract as `writeHeartbeat`.
+     */
+    async writeConnectionState(data: { socketAlive: boolean }): Promise<void> {
+        try {
+            await Promise.race([
+                this.db.collection("config").doc("monitor").update({
+                    "bridge.socketAlive": data.socketAlive,
+                    "bridge.x32Connected": data.socketAlive,
+                    "bridge.connectionChangedAt": Date.now(),
+                }),
+                new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 5000)),
+            ])
+        } catch (err) {
+            console.warn("[Connection] Immediate publish failed:", (err as Error).message)
         }
     }
 

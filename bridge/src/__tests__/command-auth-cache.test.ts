@@ -33,7 +33,7 @@ describe("FirestoreTransport.isCommandAuthorized — per-user role cache (BR-01)
         vi.useFakeTimers()
         getSpy.mockReset()
         userBus = null
-        const configStub = { getUserBus: () => userBus } as unknown as ConfigManager
+        const configStub = { getUserBuses: () => (userBus == null ? [] : [userBus]) } as unknown as ConfigManager
         const x32Stub = {} as unknown as X32Client
         transport = new FirestoreTransport(x32Stub, configStub)
     })
