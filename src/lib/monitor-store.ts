@@ -26,6 +26,7 @@ import {
     sendLevelKey,
     sendOnKey,
 } from "@/lib/monitor/target-key"
+import { activeOccupants } from "@/lib/monitor/bus-index"
 
 /** Shallow compare two arrays by length and element reference */
 function shallowEqualArray<T>(a: T[], b: T[]): boolean {
@@ -40,11 +41,10 @@ function shallowEqualArray<T>(a: T[], b: T[]): boolean {
  * Find the first bus assigned to the given user.
  * Supports both legacy single-assignment and new multi-assignment (array) formats.
  */
-function findUserBus(busAssignments: Record<string, BusAssignment | BusAssignment[] | null>, userId: string): number | null {
+function findUserBus(busAssignments: Record<string, BusAssignment | BusAssignment[] | null>, userId: string, now = Date.now()): number | null {
     for (const [busStr, assignment] of Object.entries(busAssignments)) {
-        if (!assignment) continue
-        const assignments = Array.isArray(assignment) ? assignment : [assignment]
-        if (assignments.some(a => a.userId === userId)) {
+        // Only entries whose window covers now (stage-map grants, timed overrides).
+        if (activeOccupants(assignment, now).some(a => a.userId === userId)) {
             return parseInt(busStr)
         }
     }
@@ -70,12 +70,10 @@ function deriveMyBusIndex(
 }
 
 /** Every bus the user is on, ascending (MIXER-15). */
-function findUserBuses(busAssignments: Record<string, BusAssignment | BusAssignment[] | null>, userId: string): number[] {
+function findUserBuses(busAssignments: Record<string, BusAssignment | BusAssignment[] | null>, userId: string, now = Date.now()): number[] {
     const out: number[] = []
     for (const [busStr, assignment] of Object.entries(busAssignments)) {
-        if (!assignment) continue
-        const list = Array.isArray(assignment) ? assignment : [assignment]
-        if (list.some(a => a.userId === userId)) {
+        if (activeOccupants(assignment, now).some(a => a.userId === userId)) {
             const n = parseInt(busStr)
             if (!Number.isNaN(n)) out.push(n)
         }

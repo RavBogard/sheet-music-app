@@ -53,12 +53,14 @@ export async function GET(req: Request) {
         const report = await reconcileWedgeGrants(db, Date.now(), { mixerEnabled: async () => true })
         if (report.skipped) return NextResponse.json({ success: true, skipped: report.skipped })
         logger.info(
-            "[Cron/WedgeSync] services=%d granted=%d changedBuses=%d expired=%d removedManual=%d deskPlan=%s",
+            "[Cron/WedgeSync] services=%d granted=%d changedBuses=%d expired=%d notYetOpen=%d overridden=%d stampedLegacy=%d deskPlan=%s",
             report.services.length,
             report.granted,
             report.changedBuses.length,
             report.expiredDropped,
-            report.removedManual.length,
+            report.notYetOpen,
+            report.overriddenBuses.length,
+            report.stampedLegacy.length,
             report.deskPlan ? `${report.deskPlan.generation}${report.deskPlan.changed ? " (new)" : ""}` : "none",
         )
         return NextResponse.json({
@@ -67,7 +69,9 @@ export async function GET(req: Request) {
             granted: report.granted,
             changedBuses: report.changedBuses,
             expiredDropped: report.expiredDropped,
-            removedManual: report.removedManual.length,
+            notYetOpen: report.notYetOpen,
+            overriddenBuses: report.overriddenBuses,
+            stampedLegacy: report.stampedLegacy.length,
             deskPlan: report.deskPlan,
         })
     } catch (error) {

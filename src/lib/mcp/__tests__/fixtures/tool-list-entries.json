@@ -2180,10 +2180,10 @@
    "annotations/readOnlyHint": true,
    "annotations/openWorldHint": false
   },
-  "58fe9a6af8db5d22e44216754edbc9ea586e1d20cf8b7ec249e6d0c3e3f153bd": {
+  "62b8586ee66cc3347dfce51a52b0a78f8cb0d75ceefd7c52abdee71e14eea174": {
    "name": "assign_monitor_bus",
    "title": "Assign someone to a monitor bus",
-   "description": "sha256:602d98df596fca74",
+   "description": "sha256:ceeefd7b37332764",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/busIndex/type": "integer",
@@ -2203,10 +2203,10 @@
    "annotations/openWorldHint": false,
    "annotations/idempotentHint": true
   },
-  "2723f023742a307b9f75b705c11efc12034890d39956fb81894aeb5f763f3bd5": {
+  "62ebde7e3d820eb7f30e98d4e973534fa5f52aee32b9ac280c0b7ab72f7b3e7c": {
    "name": "unassign_monitor_bus",
    "title": "Remove someone from a monitor bus",
-   "description": "sha256:594c5abd4bc1b239",
+   "description": "sha256:81e3031025914223",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/busIndex/type": "integer",
@@ -6925,11 +6925,11 @@
    },
    {
     "name": "assign_monitor_bus",
-    "sha": "58fe9a6af8db5d22e44216754edbc9ea586e1d20cf8b7ec249e6d0c3e3f153bd"
+    "sha": "62b8586ee66cc3347dfce51a52b0a78f8cb0d75ceefd7c52abdee71e14eea174"
    },
    {
     "name": "unassign_monitor_bus",
-    "sha": "2723f023742a307b9f75b705c11efc12034890d39956fb81894aeb5f763f3bd5"
+    "sha": "62ebde7e3d820eb7f30e98d4e973534fa5f52aee32b9ac280c0b7ab72f7b3e7c"
    },
    {
     "name": "get_bridge_health",

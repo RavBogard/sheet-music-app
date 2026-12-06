@@ -32,7 +32,7 @@ describe("GET /api/cron/wedge-sync", () => {
     })
 
     it("reconciles and reports", async () => {
-        reconcile.mockResolvedValue({ ok: true, services: [{ setlistId: "s1", planRevision: 2, buses: [{ bus: 1, people: ["Dana"] }] }], granted: 1, removedManual: [], expiredDropped: 0, changedBuses: [1], deskPlan: { generation: 4, changed: true, setlistId: "s1" } })
+        reconcile.mockResolvedValue({ ok: true, services: [{ setlistId: "s1", planRevision: 2, buses: [{ bus: 1, people: ["Dana"] }] }], granted: 1, notYetOpen: 0, overriddenBuses: [], stampedLegacy: [], expiredDropped: 0, changedBuses: [1], deskPlan: { generation: 4, changed: true, setlistId: "s1" } })
         const body = await (await call("Bearer s3cret")).json()
         expect(body).toMatchObject({ success: true, granted: 1, changedBuses: [1], services: [{ setlistId: "s1", buses: [1] }], deskPlan: { generation: 4 } })
     })

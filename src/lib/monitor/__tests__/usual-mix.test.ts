@@ -65,6 +65,16 @@ describe("merge and undo", () => {
         expect(undone.savedServices).toEqual(mix!.savedServices)
         expect(undoUsualMix({ ...mix!, history: [] })).toBeNull()
     })
+
+    it("a week with no input of the person's own keeps the stored meDb and the levels as read", () => {
+        const prev = mergeUsualMix(null, "u-dana", { meDb: -4, others: { "person:u-sam": { offsetDb: -6, on: true } } }, from, 1, "svc-1")
+        // Dana did not play: only Sam's send, read at -6 dB absolute.
+        const part = toUsualMix([{ channelIndex: 3, level: 0.6, on: true }], room, snap, 1, "u-dana")!
+        expect(part.noOwn).toBe(true)
+        const next = mergeUsualMix(prev, "u-dana", part, from, 2, "svc-2")
+        expect(next.meDb).toBe(-4)
+        expect(next.others["person:u-sam"]).toEqual({ offsetDb: -2, on: true }) // -6 absolute against -4
+    })
 })
 
 describe("resolveUsualMix", () => {

@@ -129,3 +129,30 @@ export function grantWindow(args: { serviceStartMs: number; opensAtMs: number; f
     const startsAt = Math.max(args.opensAtMs, args.finalAtMs ?? args.opensAtMs)
     return { startsAt, expiresAt: args.serviceStartMs + args.serviceEndOffsetMs + GRANT_AFTER_END_MS }
 }
+
+/**
+ * Two services on one day never hold a bus at the same time: a later service's
+ * window on a bus opens just after the earlier service's window on that bus
+ * ends (and never before its own opening). When that would be after the later
+ * service starts (services under three hours apart), the later one opens at its
+ * start and the earlier one's window on that bus is cut to end just before.
+ * Mutates the entries in place. Pure otherwise.
+ */
+export function separateServiceWindows(services: Array<{ serviceStartMs: number; grants: Map<number, BusAssignment[]> }>): void {
+    const lastOnBus = new Map<number, BusAssignment[]>()
+    for (const s of [...services].sort((a, b) => a.serviceStartMs - b.serviceStartMs)) {
+        for (const [bus, entries] of s.grants) {
+            const prev = lastOnBus.get(bus)
+            if (prev?.length && entries.length) {
+                const prevEnd = Math.max(...prev.map((a) => a.expiresAt ?? 0))
+                let start = Math.max(...entries.map((a) => a.startsAt ?? 0), prevEnd + 1)
+                if (start > s.serviceStartMs) {
+                    start = Math.max(Math.min(...entries.map((a) => a.startsAt ?? 0)), s.serviceStartMs)
+                    for (const a of prev) if ((a.expiresAt ?? 0) >= start) a.expiresAt = start - 1
+                }
+                for (const a of entries) a.startsAt = Math.max(a.startsAt ?? 0, start)
+            }
+            if (entries.length) lastOnBus.set(bus, entries)
+        }
+    }
+}

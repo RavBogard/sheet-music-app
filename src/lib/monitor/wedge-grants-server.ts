@@ -12,11 +12,11 @@ import * as store from "@/lib/stage/store"
 import { writeInputHash } from "@/lib/mcp/write-receipts"
 import { activeOccupants } from "./bus-index"
 import { deriveDeskPlan, deskPlanProblems, type DeskPlanContent } from "./desk-plan"
-import { loadServiceSchedule } from "./load-service-schedule"
+import { loadServiceSchedule, loadWedgeSchedule } from "./load-service-schedule"
 import { SERVICE_END_OFFSET_MS } from "./service-snapshot"
 import { timedServices, type ServiceLike, type TimedService } from "./service-start"
 import { coerceUsualMix, usualMixPath, type UsualMix } from "./usual-mix"
-import { deriveWedgeGrants, grantWindow, GRANT_AFTER_END_MS, GRANT_OPENS_LOCAL, type NoAccountPerson, type SkippedWedge } from "./wedge-grants"
+import { deriveWedgeGrants, grantWindow, GRANT_AFTER_END_MS, GRANT_OPENS_LOCAL, separateServiceWindows, type NoAccountPerson, type SkippedWedge } from "./wedge-grants"
 
 /**
  * Wedge control from the plan, the server writer (DESIGN-MONITORS.md 3.3).
@@ -24,20 +24,26 @@ import { deriveWedgeGrants, grantWindow, GRANT_AFTER_END_MS, GRANT_OPENS_LOCAL, 
  * `reconcileWedgeGrants(db, now)` rebuilds, from CRC's final stage plans for
  * services whose control window has not ended, every `source: 'stage-map'`
  * entry in `config/monitor.busAssignments`, drops expired entries, and
- * republishes `monitor-live/desk-plan` for the next service. It is idempotent:
- * running it again with nothing changed writes nothing. Called after a finalize
- * (never failing it) and by the 15-minute `wedge-sync` cron, which opens windows
- * on time, closes expired ones, and repairs a missed call.
+ * republishes `monitor-live/desk-plan`, all in ONE transaction. Every read
+ * (schedule, plans, rooms, usual mixes, config) happens first; any failed read
+ * throws and nothing is written. It is idempotent: a second run with nothing
+ * changed writes nothing. Called after a finalize (never failing it) and by the
+ * 15-minute `wedge-sync` cron.
+ *
+ * The server enforces windows itself, without relying on the bridge: a grant
+ * is written only once its window is open (now >= startsAt), and removed once
+ * it has ended. Two services on one day never hold a bus at once
+ * (`separateServiceWindows`).
+ *
+ * Hand assignments win: a manual entry is never deleted or replaced before its
+ * `expiresAt`, and while one is active on a bus no plan grant is written there
+ * (and the desk plan leaves that bus alone). A legacy entry with no source and
+ * no expiry is stamped `source: 'manual'` expiring at the end of tomorrow
+ * (local) the first time it is seen, never deleted outright.
  *
  * CRC only, and only plans whose room has `consoleLinked: true`: any other
  * tenant or room is a no-op by construction (it only ever reads CRC's plans,
  * through the CRC-scoped store).
- *
- * Retiring hand assignment (logged, follows from the owner's decision): while a
- * stage-map grant is active on a bus, a manual entry there for a different
- * person with no `expiresAt` (a standing hand assignment from before stage maps)
- * is removed. A manual entry WITH an `expiresAt` is Drew's deliberate
- * one-service override and is kept until it expires.
  */
 
 type DB = FirebaseFirestore.Firestore
@@ -67,11 +73,18 @@ export interface WedgeReconcileReport {
     services: ServiceGrantReport[]
     /** Stage-map entries now in config/monitor. */
     granted: number
-    removedManual: Array<{ bus: number; userId: string; userName: string }>
+    /** Plan grants whose window has not opened yet (written by a later run). */
+    notYetOpen: number
+    /** Buses where an active hand assignment holds off the plan's grant. */
+    overriddenBuses: number[]
+    /** Legacy entries (no source, no expiry) given a manual expiry this run. */
+    stampedLegacy: Array<{ bus: number; userId: string; userName: string; expiresAt: number }>
     expiredDropped: number
     changedBuses: number[]
-    deskPlan: { generation: number; changed: boolean; setlistId: string } | null
+    deskPlan: { generation: number; changed: boolean; setlistId: string; idle?: DeskIdleReason } | null
 }
+
+export type DeskIdleReason = "no_upcoming_service" | "invalid_plan"
 
 interface ServicePlan {
     service: TimedService
@@ -97,18 +110,20 @@ function normalize(raw: unknown): BusAssignment[] {
     return (Array.isArray(raw) ? raw : [raw]).filter((a): a is BusAssignment => !!a && typeof (a as BusAssignment).userId === "string")
 }
 
-/** The final plans (CRC, console-linked rooms) for services whose control window has not ended. */
-async function servicePlans(db: DB, now: number, deps: ReconcileDeps): Promise<ServicePlan[]> {
-    const tz = deps.timeZone ?? orgTimeZone(MIXER_ORG_ID)
-    let schedule: ServiceLike[] = []
-    try {
-        schedule = await (deps.loadSchedule ?? loadServiceSchedule)(now)
-    } catch (err) {
-        logger.warn("[wedge-grants] could not load the service schedule; treating as none:", err)
-    }
-    const live = timedServices(schedule, tz).filter((s) => now < s.startMs + SERVICE_END_OFFSET_MS + GRANT_AFTER_END_MS)
-    const out: ServicePlan[] = []
-    for (const service of live) {
+/** The end of tomorrow, local (deterministic within a day). */
+export function endOfTomorrow(now: number, tz: string): number {
+    const iso = startsAtFor(dayInZone(now + 24 * 60 * 60_000, tz), "23:59", tz)
+    return iso ? Date.parse(iso) + 60_000 : now + 24 * 60 * 60_000
+}
+
+/**
+ * The final plans (CRC, console-linked rooms) for services whose control window
+ * has not ended. A failed read throws: the run must change nothing.
+ */
+async function servicePlans(db: DB, now: number, deps: ReconcileDeps, tz: string): Promise<ServicePlan[]> {
+    const schedule = await (deps.loadSchedule ?? ((n: number) => loadWedgeSchedule(n, tz)))(now)
+    const all: ServicePlan[] = []
+    for (const service of timedServices(schedule, tz)) {
         const plan = await store.getPlan(db, MIXER_ORG_ID, service.setlistId)
         if (!plan || !(plan.status === "final" || plan.finalSnapshot)) continue
         const room = await store.getRoom(db, MIXER_ORG_ID, plan.roomId)
@@ -122,7 +137,7 @@ async function servicePlans(db: DB, now: number, deps: ReconcileDeps): Promise<S
             serviceEndOffsetMs: SERVICE_END_OFFSET_MS,
         })
         const derived = deriveWedgeGrants(room, { setlistId: plan.setlistId, revision: plan.revision ?? 0, finalSnapshot: snapshot }, window)
-        out.push({
+        all.push({
             service,
             plan,
             room,
@@ -139,41 +154,73 @@ async function servicePlans(db: DB, now: number, deps: ReconcileDeps): Promise<S
             },
         })
     }
-    return out
+    // Over every scheduled service (ended ones too), so a window never moves
+    // when an earlier service drops out of the list.
+    separateServiceWindows(all.map((p) => ({ serviceStartMs: p.service.startMs, grants: p.grants })))
+    for (const p of all) {
+        const starts = [...p.grants.values()].flat().map((a) => a.startsAt ?? p.report.startsAt)
+        if (starts.length) p.report.startsAt = Math.min(...starts)
+    }
+    return all.filter((p) => [...p.grants.values()].flat().some((a) => !isExpired(a, now)) || now < p.report.expiresAt)
 }
 
 export async function reconcileWedgeGrants(db: DB, now: number, deps: ReconcileDeps = {}): Promise<WedgeReconcileReport> {
-    const report: WedgeReconcileReport = { ok: true, services: [], granted: 0, removedManual: [], expiredDropped: 0, changedBuses: [], deskPlan: null }
+    const report: WedgeReconcileReport = {
+        ok: true,
+        services: [],
+        granted: 0,
+        notYetOpen: 0,
+        overriddenBuses: [],
+        stampedLegacy: [],
+        expiredDropped: 0,
+        changedBuses: [],
+        deskPlan: null,
+    }
     const enabled = deps.mixerEnabled ? await deps.mixerEnabled() : await mixerOn(MIXER_ORG_ID)
     if (!enabled) return { ...report, skipped: "feature_off" }
+    const tz = deps.timeZone ?? orgTimeZone(MIXER_ORG_ID)
 
-    const plans = await servicePlans(db, now, deps)
+    // ── every read before the transaction; a failure throws, nothing written ──
+    const plans = await servicePlans(db, now, deps, tz)
     report.services = plans.map((p) => p.report)
+    const next = plans
+        .filter((p) => now < p.service.startMs + SERVICE_END_OFFSET_MS)
+        .sort((a, b) => a.service.startMs - b.service.startMs)[0]
+    const mixUids = next ? [...new Set([...next.grants.values()].filter((l) => l.length === 1).map((l) => l[0].userId))] : []
+    const mixSnaps = await Promise.all(mixUids.map((u) => db.doc(usualMixPath(u)).get()))
+    const mixes = new Map<string, UsualMix>()
+    mixUids.forEach((u, i) => {
+        const m = mixSnaps[i].exists ? coerceUsualMix(u, mixSnaps[i].data()) : null
+        if (m) mixes.set(u, m)
+    })
 
-    // All services' grants together: windows of different services do not
-    // overlap, and activeOccupants picks the one in force.
+    // All services' grants together: separateServiceWindows keeps their
+    // windows on one bus apart.
     const wanted = new Map<number, BusAssignment[]>()
     for (const p of plans) {
         for (const [bus, list] of p.grants) wanted.set(bus, [...(wanted.get(bus) ?? []), ...list])
     }
+    const legacyExpiry = endOfTomorrow(now, tz)
 
     const ref = db.collection("config").doc("monitor")
+    const deskRef = db.collection(DESK_PLAN_PATH[0]).doc(DESK_PLAN_PATH[1])
     const outcome = await db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref)
+        const [snap, deskSnap] = await Promise.all([tx.get(ref), tx.get(deskRef)])
         if (!snap.exists) return { skipped: "monitor_unconfigured" as const }
         const data = snap.data() as Record<string, unknown>
         if (bridgeConfigOrg(data) !== MIXER_ORG_ID) return { skipped: "bridge_tenant_mismatch" as const }
         const current = (data.busAssignments ?? {}) as Record<string, unknown>
         const keys = new Set<string>([...Object.keys(current), ...[...wanted.keys()].map(String)])
         const updates: Array<[string, BusAssignment[] | null]> = []
-        const removedManual: WedgeReconcileReport["removedManual"] = []
+        const stampedLegacy: WedgeReconcileReport["stampedLegacy"] = []
+        const overridden: number[] = []
         let expiredDropped = 0
         let granted = 0
+        let notYetOpen = 0
         for (const key of keys) {
             const bus = Number(key)
             const before = normalize(current[key])
             const grants = Number.isInteger(bus) ? (wanted.get(bus) ?? []) : []
-            const activeGrantUids = new Set(activeOccupants(grants, now).map((a) => a.userId))
             const kept: BusAssignment[] = []
             for (const a of before) {
                 if (a.source === "stage-map") continue
@@ -181,18 +228,42 @@ export async function reconcileWedgeGrants(db: DB, now: number, deps: ReconcileD
                     expiredDropped++
                     continue
                 }
-                if (activeGrantUids.size > 0 && !activeGrantUids.has(a.userId) && typeof a.expiresAt !== "number") {
-                    removedManual.push({ bus, userId: a.userId, userName: a.userName })
+                if (a.expiresAt === undefined) {
+                    // Legacy or unexpiring hand entry: treat as manual, expiring at the end of tomorrow.
+                    const stamped: BusAssignment = { ...a, source: "manual", expiresAt: legacyExpiry }
+                    stampedLegacy.push({ bus, userId: a.userId, userName: a.userName, expiresAt: legacyExpiry })
+                    kept.push(stamped)
                     continue
                 }
                 kept.push(a)
             }
-            const fresh = grants.filter((a) => !isExpired(a, now))
             expiredDropped += before.filter((a) => a.source === "stage-map" && isExpired(a, now)).length
-            granted += fresh.length
-            const next = [...kept, ...fresh]
-            if (!sameList(before, next)) updates.push([key, next.length ? next : null])
+            // An active hand assignment holds the bus: no plan grant there until it expires.
+            const held = activeOccupants(kept, now).length > 0
+            if (held && grants.some((a) => !isExpired(a, now))) overridden.push(bus)
+            const live = held ? [] : grants.filter((a) => !isExpired(a, now))
+            const open = live.filter((a) => typeof a.startsAt !== "number" || now >= a.startsAt)
+            notYetOpen += live.length - open.length
+            granted += open.length
+            const nextList = [...kept, ...open]
+            if (!sameList(before, nextList)) updates.push([key, nextList.length ? nextList : null])
         }
+
+        // ── the desk plan, from the same reads ──
+        const monitorBuses = Array.isArray(data.monitorBuses) ? (data.monitorBuses as unknown[]).filter((b): b is number => typeof b === "number") : []
+        const desk = deskPlanFor(next, overridden, mixes, data.ceilings, monitorBuses, now)
+        const prev = deskSnap.exists ? (deskSnap.data() as Record<string, unknown>) : undefined
+        const prevGen = typeof prev?.generation === "number" ? prev.generation : 0
+        let deskPlan: WedgeReconcileReport["deskPlan"]
+        if (prev && prev.contentHash === desk.contentHash) {
+            deskPlan = { generation: prevGen, changed: false, setlistId: desk.content.setlistId, ...(desk.idle ? { idle: desk.idle } : {}) }
+        } else {
+            const generation = prevGen + 1
+            // Not a setlist write (the guard does not flag it): monitor-live/desk-plan (what the console should show)
+            tx.set(deskRef, { ...desk.content, generation, contentHash: desk.contentHash, updatedAt: now })
+            deskPlan = { generation, changed: true, setlistId: desk.content.setlistId, ...(desk.idle ? { idle: desk.idle } : {}) }
+        }
+
         if (updates.length > 0) {
             const [first, ...rest] = updates
             const flat: unknown[] = []
@@ -200,69 +271,61 @@ export async function reconcileWedgeGrants(db: DB, now: number, deps: ReconcileD
             // Not a setlist write (the guard does not flag it): config/monitor bus grants (wedge control from the stage plan)
             tx.update(ref, new FieldPath("busAssignments", first[0]), first[1], ...flat)
         }
-        return { removedManual, expiredDropped, granted, changedBuses: updates.map(([k]) => Number(k)).sort((a, b) => a - b) }
+        return {
+            stampedLegacy,
+            expiredDropped,
+            granted,
+            notYetOpen,
+            overriddenBuses: overridden.sort((a, b) => a - b),
+            changedBuses: updates.map(([k]) => Number(k)).sort((a, b) => a - b),
+            deskPlan,
+        }
     })
     if ("skipped" in outcome) return { ...report, skipped: outcome.skipped }
-    Object.assign(report, outcome)
-
-    try {
-        report.deskPlan = await publishDeskPlan(db, now, plans)
-    } catch (err) {
-        logger.warn("[wedge-grants] desk plan not published (grants were):", err)
-    }
-    return report
+    return Object.assign(report, outcome)
 }
 
 /**
- * Publish `monitor-live/desk-plan` for the next service still under way or to
- * come (the earliest whose end, start + 2 h, has not passed). With no such
- * service the document is left as it is. `generation` bumps only when the
- * content changes, so the bridge's "same generation, confirmed" status holds.
+ * An idle desk plan: no channels, buses or loads, so old names and loads stop
+ * applying. The bridge's parser accepts it (numeric generation and freezeAtMs,
+ * empty lists). Its hash ignores the time, so it is written once per reason.
  */
-async function publishDeskPlan(db: DB, now: number, plans: ServicePlan[]): Promise<WedgeReconcileReport["deskPlan"]> {
-    const next = plans
-        .filter((p) => now < p.service.startMs + SERVICE_END_OFFSET_MS)
-        .sort((a, b) => a.service.startMs - b.service.startMs)[0]
-    if (!next) return null
+function idleDeskPlan(reason: DeskIdleReason, now: number) {
+    const content = { idle: reason, setlistId: "", planRevision: 0, serviceStartMs: now, freezeAtMs: now, channels: [], buses: [], loads: [] }
+    return { content, contentHash: writeInputHash({ idle: reason }), idle: reason }
+}
 
-    const uids = [...new Set([...next.grants.values()].filter((l) => l.length === 1).map((l) => l[0].userId))]
-    const [monitorSnap, ...mixSnaps] = await Promise.all([
-        db.collection("config").doc("monitor").get(),
-        ...uids.map((u) => db.doc(usualMixPath(u)).get()),
-    ])
-    const mixes = new Map<string, UsualMix>()
-    uids.forEach((u, i) => {
-        const m = mixSnaps[i].exists ? coerceUsualMix(u, mixSnaps[i].data()) : null
-        if (m) mixes.set(u, m)
-    })
-    const monitor = monitorSnap.data() as Record<string, unknown> | undefined
-    const ceilings = monitor?.ceilings
-    const monitorBuses = Array.isArray(monitor?.monitorBuses) ? (monitor!.monitorBuses as unknown[]).filter((b): b is number => typeof b === "number") : []
-    const content: DeskPlanContent = deriveDeskPlan(next.room, next.snapshot, next.grants, mixes, ceilings, {
+/**
+ * The desk plan for the next service still under way or to come (the earliest
+ * whose end, start + 2 h, has not passed), without the buses a hand assignment
+ * holds. No such service, or a plan the bridge would reject, gives the idle plan
+ * (the validation error is logged). `generation` bumps only when the content changes.
+ */
+function deskPlanFor(
+    next: ServicePlan | undefined,
+    overridden: number[],
+    mixes: Map<string, UsualMix>,
+    ceilings: unknown,
+    monitorBuses: number[],
+    now: number,
+): { content: Record<string, unknown> & { setlistId: string }; contentHash: string; idle?: DeskIdleReason } {
+    if (!next) return idleDeskPlan("no_upcoming_service", now)
+    // A bus a hand assignment holds is neither named, coloured nor loaded.
+    const grants = new Map([...next.grants].filter(([bus]) => !overridden.includes(bus)))
+    const content: DeskPlanContent = deriveDeskPlan(next.room, next.snapshot, grants, mixes, ceilings as Parameters<typeof deriveDeskPlan>[4], {
         setlistId: next.plan.setlistId,
         planRevision: next.plan.revision ?? 0,
         serviceStartMs: next.service.startMs,
         serviceEndMs: next.service.startMs + SERVICE_END_OFFSET_MS,
-        monitorBuses,
+        monitorBuses: monitorBuses.filter((b) => !overridden.includes(b)),
     })
-    // The bridge rejects the whole plan for one bad entry: never publish one.
+    // The bridge rejects the whole plan for one bad entry: publish the idle plan instead.
     const problems = deskPlanProblems(content, monitorBuses)
     if (problems.length) {
-        logger.warn("[wedge-grants] desk plan not published, malformed: %s", problems.join(", "))
-        return null
+        logger.error("[wedge-grants] desk plan for %s is malformed, idle plan published: %s", next.plan.setlistId, problems.join(", "))
+        return idleDeskPlan("invalid_plan", now)
     }
-    const contentHash = writeInputHash(content as unknown as Record<string, unknown>)
-    const ref = db.collection(DESK_PLAN_PATH[0]).doc(DESK_PLAN_PATH[1])
-    return db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref)
-        const prev = snap.exists ? (snap.data() as Record<string, unknown>) : undefined
-        const prevGen = typeof prev?.generation === "number" ? prev.generation : 0
-        if (prev && prev.contentHash === contentHash) return { generation: prevGen, changed: false, setlistId: content.setlistId }
-        const generation = prevGen + 1
-        // Not a setlist write (the guard does not flag it): monitor-live/desk-plan (what the console should show)
-        tx.set(ref, { ...content, generation, contentHash, updatedAt: now })
-        return { generation, changed: true, setlistId: content.setlistId }
-    })
+    return { content: content as unknown as Record<string, unknown> & { setlistId: string }, contentHash: writeInputHash(content as unknown as Record<string, unknown>) }
 }
 
 /**
@@ -281,6 +344,5 @@ export async function manualOverrideExpiry(now: number, deps: Pick<ReconcileDeps
     }
     const next = timedServices(schedule, tz).find((s) => now < s.startMs + SERVICE_END_OFFSET_MS)
     if (next) return next.startMs + SERVICE_END_OFFSET_MS + GRANT_AFTER_END_MS
-    const endOfTomorrow = startsAtFor(dayInZone(now + 24 * 60 * 60_000, tz), "23:59", tz)
-    return endOfTomorrow ? Date.parse(endOfTomorrow) + 60_000 : now + 24 * 60 * 60_000
+    return endOfTomorrow(now, tz)
 }

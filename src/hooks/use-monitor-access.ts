@@ -5,6 +5,7 @@ import { doc, type DocumentReference } from "firebase/firestore"
 import { getDb } from "@/lib/firebase"
 import { useAuth } from "@/lib/auth-context"
 import { MonitorConfig } from "@/types/monitor"
+import { activeOccupants } from "@/lib/monitor/bus-index"
 import { useSafeFirestoreSync } from "@/hooks/use-safe-firestore-sync"
 
 /**
@@ -70,11 +71,9 @@ export function useMonitorAccess(props?: UseMonitorAccessProps): {
         if (configData) {
             // Check if user has a bus assigned
             const assignments = configData.busAssignments || {}
-            const assigned = Object.values(assignments).some(a => {
-                if (!a) return false
-                const list = Array.isArray(a) ? a : [a]
-                return list.some(entry => entry.userId === user.uid)
-            })
+            // Only entries whose window covers now (same inclusive rule as the server).
+            const now = Date.now()
+            const assigned = Object.values(assignments).some(a => activeOccupants(a, now).some(entry => entry.userId === user.uid))
             setHasBusAssigned(assigned)
         } else {
             setHasBusAssigned(false)

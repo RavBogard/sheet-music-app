@@ -62,6 +62,7 @@ describe("deriveDeskPlan", () => {
         expect(plan.loads.map((l) => ({ id: l.loadId, bus: l.bus, notBefore: l.notBefore, notAfter: l.notAfter }))).toEqual([
             { id: "s1:2:2:u-rae", bus: 2, notBefore: 1_000, notAfter: 10_000 },
         ])
+        expect(plan.loads[0].loadKey).toBe("s1:2:u-rae") // no revision: a re-finalize does not reload
     })
 
     it("names, colours and loads only buses in monitorBuses, carries serviceEndMs, and passes the bridge's checks", () => {
@@ -85,6 +86,8 @@ describe("deriveDeskPlan", () => {
         expect(deskPlanProblems({ ...plan, loads: [load, load] }, opts.monitorBuses)).toEqual(["loads[1]"])
         expect(deskPlanProblems({ ...plan, loads: [{ ...load, bus: 2.5 }] }, opts.monitorBuses)).toEqual(["loads[0]"])
         expect(deskPlanProblems({ ...plan, loads: [{ ...load, targets: null as never }] }, opts.monitorBuses)).toEqual(["loads[0]"])
+        expect(deskPlanProblems({ ...plan, loads: [{ ...load, notBefore: load.notAfter + 1 }] }, opts.monitorBuses)).toEqual(["loads[0]"])
+        expect(deskPlanProblems({ ...plan, loads: [{ ...load, loadKey: "" }] }, opts.monitorBuses)).toEqual(["loads[0]"])
     })
 
     it("strip names are ASCII", () => {

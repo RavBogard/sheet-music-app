@@ -5,7 +5,7 @@ import type { StagePlanSnapshot, StageRoom } from "@/types/stage"
 import { MIXER_ORG_ID } from "@/lib/org/features-client"
 import { logger } from "@/lib/logger"
 import * as store from "@/lib/stage/store"
-import { buildServiceSnapshot, type MirrorState } from "./service-snapshot"
+import { buildServiceSnapshot, mirrorCoversService, type MirrorState } from "./service-snapshot"
 import type { TimedService } from "./service-start"
 import { coerceUsualMix, mergeUsualMix, toUsualMix, usualMixPath } from "./usual-mix"
 import { deriveWedgeGrants } from "./wedge-grants"
@@ -19,7 +19,8 @@ import { deriveWedgeGrants } from "./wedge-grants"
  * (console-linked CRC room only), the end-of-service mix from the mirror is
  * turned into relative form and merged into that person's usual mix. Shared
  * wedges are not saved. Unread sends (W9) are skipped, never saved as zero.
- * Each service is saved once per person (`savedServices`), however often the
+ * A dead desk (bridge without a desk for the service, or every send on the bus
+ * down or off) saves nothing. Each service is saved once per person (`savedServices`), however often the
  * cron runs, and an undo is not overwritten by a later run for the same service.
  */
 
@@ -45,18 +46,24 @@ export async function stageMapForService(db: DB, setlistId: string): Promise<Ser
 
 export interface UsualMixSaveReport {
     saved: Array<{ uid: string; bus: number }>
-    skipped: Array<{ bus: number; reason: "shared_wedge" | "no_mix_on_mirror" | "nothing_usable" | "already_saved" }>
+    skipped: Array<{ bus: number; reason: "shared_wedge" | "no_mix_on_mirror" | "nothing_usable" | "already_saved" | "desk_not_connected" | "all_sends_down" }>
 }
 
 export async function saveUsualMixesForService(
     db: DB,
     service: TimedService,
     map: ServiceStageMap,
-    state: MirrorState & { unconfirmed?: unknown },
+    state: MirrorState & { unconfirmed?: unknown; x32Connected?: unknown },
     mirrorMs: number,
     now: number,
 ): Promise<UsualMixSaveReport> {
     const report: UsualMixSaveReport = { saved: [], skipped: [] }
+    // A dead desk is not a mix: the bridge had no desk for the service, so the
+    // mirror holds stale or empty levels. Save nothing rather than overwrite.
+    if (!mirrorCoversService(mirrorMs, service.startMs) || state.x32Connected === false) {
+        for (const bus of [...map.grants.keys()].sort((a, b) => a - b)) report.skipped.push({ bus, reason: "desk_not_connected" })
+        return report
+    }
     const unconfirmed = Array.isArray(state.unconfirmed) ? state.unconfirmed.filter((k): k is string => typeof k === "string") : []
     for (const [bus, occupants] of [...map.grants.entries()].sort((a, b) => a[0] - b[0])) {
         if (occupants.length !== 1) {
@@ -67,6 +74,11 @@ export async function saveUsualMixesForService(
         const snap = buildServiceSnapshot(bus, state, mirrorMs)
         if (!snap) {
             report.skipped.push({ bus, reason: "no_mix_on_mirror" })
+            continue
+        }
+        // Every send down or off reads as a desk that was off or reset, not a choice.
+        if (snap.sends.length === 0 || snap.sends.every((x) => !x.on || x.level <= 0)) {
+            report.skipped.push({ bus, reason: "all_sends_down" })
             continue
         }
         const part = toUsualMix(snap.sends, map.room, map.snapshot, bus, uid, unconfirmed)

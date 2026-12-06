@@ -180,6 +180,10 @@ export async function getDeskSync(uid: string) {
 
 // ── undo_usual_mix ──────────────────────────────────────────────────────────
 
+/** The bridge loads each person's usual mix once per service: an undo after that waits for the next one. */
+export const UNDO_NOTE =
+    "This changes your saved usual mix. If it was already loaded onto your wedge for this service, the wedge stays as it is; the change takes effect from the next service."
+
 export async function undoUsualMixTool(uid: string, args: ConfirmArgs, org: OrgId) {
     const { confirmToken } = args ?? {}
     const d = db()
@@ -202,7 +206,7 @@ export async function undoUsualMixTool(uid: string, args: ConfirmArgs, org: OrgI
             const restored = undoUsualMix(mix)
             if (!restored) return { noop: { ok: true, confirmationRequired: false, message: "There is no earlier version to go back to. Nothing was changed." } }
             const digest = previewDigest({ updatedAt: mix.updatedAt, history: mix.history.length })
-            return { preview: shown({ current: versionView(mix), wouldRestore: versionView(restored), digest }, "digest"), pin: { digest } }
+            return { preview: shown({ current: versionView(mix), wouldRestore: versionView(restored), note: UNDO_NOTE, digest }, "digest"), pin: { digest } }
         },
         changed: () =>
             richError("changed_since_preview", "Your usual mix changed since the preview. Nothing was changed.", { tool: "undo_usual_mix" }, freshPreviewHint("undo_usual_mix")),
@@ -217,7 +221,7 @@ export async function undoUsualMixTool(uid: string, args: ConfirmArgs, org: OrgI
                 return restored
             })
             if (!out) return richError("changed_since_preview", "There is no earlier version to go back to any more. Nothing was changed.", { tool: "undo_usual_mix" })
-            return { ok: true, done: true, usualMix: mixView(out) }
+            return { ok: true, done: true, usualMix: mixView(out), note: UNDO_NOTE }
         },
     })
 }

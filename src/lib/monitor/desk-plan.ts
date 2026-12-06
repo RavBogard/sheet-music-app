@@ -54,8 +54,10 @@ export interface DeskBus {
 }
 
 export interface DeskLoad {
-    /** `<setlistId>:<planRevision>:<bus>:<uid>`; the bridge applies each id once. */
+    /** `<setlistId>:<planRevision>:<bus>:<uid>`, unique per plan revision. */
     loadId: string
+    /** setlistId:bus:uid, no revision: the bridge runs each key once ever, so a re-finalize does not reload. */
+    loadKey: string
     bus: number
     uid: string
     targets: SendTarget[]
@@ -232,6 +234,7 @@ export function deriveDeskPlan(
         const r = resolveUsualMix(mix, room, snap, bus, ceilings)
         loads.push({
             loadId: `${opts.setlistId}:${opts.planRevision}:${bus}:${g.userId}`,
+            loadKey: `${opts.setlistId}:${bus}:${g.userId}`,
             bus,
             uid: g.userId,
             targets: r.targets.filter((t) => t.ch >= DESK_CHANNEL_MIN && t.ch <= DESK_CHANNEL_MAX),
@@ -279,6 +282,8 @@ export function deskPlanProblems(plan: DeskPlanContent, monitorBuses: readonly n
         if (
             typeof l.loadId !== "string" ||
             !l.loadId ||
+            typeof l.loadKey !== "string" ||
+            !l.loadKey ||
             dup ||
             typeof l.uid !== "string" ||
             !l.uid ||
@@ -286,6 +291,7 @@ export function deskPlanProblems(plan: DeskPlanContent, monitorBuses: readonly n
             !monitorBuses.includes(l.bus) ||
             !isMs(l.notBefore) ||
             !isMs(l.notAfter) ||
+            !(l.notBefore <= l.notAfter) ||
             !Array.isArray(l.targets)
         ) {
             out.push(`loads[${i}]`)

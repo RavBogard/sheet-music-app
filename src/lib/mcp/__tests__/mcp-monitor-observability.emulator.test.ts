@@ -16,9 +16,9 @@ import { mirrorLegacyRoles } from "@/test-stubs/mirror-legacy-roles"
  *  - get_command_status (MCP-D3): monitor-access gating, invalid_argument,
  *    pending when no ack doc, and applied/rejected/timeout/unknown shapes read
  *    from the reserved `monitor-live/commands/acks/{commandId}` doc.
- *  - assign_monitor_bus / unassign_monitor_bus (MCP-D4): since stage maps the
- *    sound engineer and admins only (Drew's override; band leader and musician
- *    DENY), entries written `source: 'manual'` with an `expiresAt`, bus-range + uid validation,
+ *  - assign_monitor_bus / unassign_monitor_bus (MCP-D4): the sound engineer,
+ *    admins and band leaders (musician DENY), each change one transaction on
+ *    one bus slot, entries written `source: 'manual'` with an `expiresAt`, bus-range + uid validation,
  *    dryRun-preview vs. commit, array-form write, idempotency, co-ownership,
  *    and the not-in-monitorBuses soft warning.
  */
@@ -189,22 +189,20 @@ describe("MCP monitor observability + assignment tools (emulator)", () => {
 
     // ─── assign_monitor_bus (MCP-D4) — gating + validation ───────────────
 
-    it("musician and band leader are DENIED (hand assignment is the engineer's override now)", async () => {
-        for (const caller of [MUSICIAN, BAND_LEADER]) {
-            const r = await assignMonitorBus(caller, {
-                busIndex: 2,
-                uid: TARGET,
-                dryRun: true,
-            })
-            expect(r).toMatchObject({
-                ok: false,
-                error: { machine_code: "monitor_access_denied" },
-            })
-        }
+    it("a musician is DENIED (musicians get wedges from the plan)", async () => {
+        const r = await assignMonitorBus(MUSICIAN, {
+            busIndex: 2,
+            uid: TARGET,
+            dryRun: true,
+        })
+        expect(r).toMatchObject({
+            ok: false,
+            error: { machine_code: "monitor_access_denied" },
+        })
     })
 
-    it("admin AND the sound engineer are both allowed (dryRun)", async () => {
-        for (const caller of [ADMIN, ENGINEER]) {
+    it("admin, the sound engineer AND a band leader are allowed (dryRun)", async () => {
+        for (const caller of [ADMIN, ENGINEER, BAND_LEADER]) {
             const r = (await assignMonitorBus(caller, {
                 busIndex: 2,
                 uid: TARGET,
@@ -354,6 +352,11 @@ describe("MCP monitor observability + assignment tools (emulator)", () => {
             ok: false,
             error: { machine_code: "monitor_access_denied" },
         })
+    })
+
+    it("a band leader may unassign (dryRun)", async () => {
+        const r = (await unassignMonitorBus(BAND_LEADER, { busIndex: 1, uid: MUSICIAN, dryRun: true })) as { ok: boolean }
+        expect(r.ok).toBe(true)
     })
 
     it("unassigning a stage-map grant warns that the next wedge sync gives it back", async () => {

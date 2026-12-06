@@ -18,9 +18,12 @@ export function hasAssignedBus(busIndex: number | null | undefined): busIndex is
  * `now` (DESIGN-MONITORS.md 3.2). A slot may be one entry (legacy), a list, or
  * null. An entry with no `startsAt` / `expiresAt` is always active (every manual
  * entry written before stage maps). Both ends are inclusive epoch ms; a field
- * that is present but not a number makes the entry inactive (the bridge's rule). Every server reader of bus ownership goes
- * through this; the bridge carries a copy (bridge/src/config.ts), so a grant
- * nobody cleaned up still stops at its `expiresAt`. Pure and client-safe.
+ * that is present but not a number makes the entry inactive (the bridge's rule).
+ * Every server and app reader of bus ownership goes through this (server-monitor,
+ * service-snapshot, monitor-store, use-monitor-access). The server does not rely
+ * on the bridge: a grant is written only once its window is open and the
+ * wedge-sync cron removes it after it ends; the bridge applies the same rule
+ * on its own side. Pure and client-safe.
  */
 export function activeOccupants(
     slot: BusAssignment | BusAssignment[] | null | undefined,

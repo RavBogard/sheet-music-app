@@ -1,6 +1,6 @@
 {
   "authoring:crc": {
-    "list": "cba5d1dd46daaff5be62a77f0d637ab1d49c3260bea30f25cdc0476852924e91",
+    "list": "face0fb81c1c4552622d6eb8cf27c955ff7d551e12625b29e60944aa00299ff4",
     "tools": {
       "list_setlists": "8eb354c1ca117a2ee53cb087d6eaf2562bdad31a351dcf9414f69a04ccbc242b",
       "get_setlist": "dcc8006f62ba75ff4fd0da9e609de1117817aac1dc082da45054b8874ae9dd3a",
@@ -75,8 +75,8 @@
       "set_matrix_fader": "ec2fd1d96dd60f0a51540d00d386beac86fb3fa3e22b88476cc8b10441e0769b",
       "set_matrix_mute": "fb7e9320262b2f9307dd70de3317b5e5d47ea95d34b0c5a910be1e9b838d8c53",
       "get_command_status": "3c1a2f9c6ab52be9e3392d0a28195d708cdce72be8e3df5971997494d534ef9a",
-      "assign_monitor_bus": "58fe9a6af8db5d22e44216754edbc9ea586e1d20cf8b7ec249e6d0c3e3f153bd",
-      "unassign_monitor_bus": "2723f023742a307b9f75b705c11efc12034890d39956fb81894aeb5f763f3bd5",
+      "assign_monitor_bus": "62b8586ee66cc3347dfce51a52b0a78f8cb0d75ceefd7c52abdee71e14eea174",
+      "unassign_monitor_bus": "62ebde7e3d820eb7f30e98d4e973534fa5f52aee32b9ac280c0b7ab72f7b3e7c",
       "get_bridge_health": "0cee55cbbc3bcb66e6b2de3b9e55129146f8d7013470bcf624b7eb71446c40b7",
       "get_monitor_limits": "8846c7cd4e96152dd687e0016bbdd19b43175d9c176cf434414b415eb4727a80",
       "set_monitor_limits": "3032233cd61b960f3db01bc01d9cf224c97cf70a3c848ef086fc1b748118297d",

@@ -127,6 +127,12 @@ export interface BusSendLike {
 export interface UsualMixPart {
     meDb: number
     others: Record<string, UsualMixEntry>
+    /**
+     * The person had no input of their own this week: `meDb` is 0 and each
+     * offset is the absolute level. The merge re-bases the offsets on the
+     * stored `meDb` instead of renormalising everything to 0 dB.
+     */
+    noOwn?: true
 }
 
 /**
@@ -165,7 +171,7 @@ export function toUsualMix(
     const meDb = own.length ? round1(Math.max(...own)) : 0
     const others: Record<string, UsualMixEntry> = {}
     for (const [key, v] of rest) others[key] = { offsetDb: round1(v.db - meDb), on: v.on }
-    return { meDb, others }
+    return own.length ? { meDb, others } : { meDb, others, noOwn: true }
 }
 
 function versionOf(m: UsualMixVersion): UsualMixVersion {
@@ -186,10 +192,15 @@ export function mergeUsualMix(
 ): UsualMix {
     const history = prev ? [versionOf(prev), ...(prev.history ?? [])].slice(0, USUAL_HISTORY_KEEP) : []
     const saved = [...(serviceKey ? [serviceKey] : []), ...(prev?.savedServices ?? []).filter((k) => k !== serviceKey)].slice(0, USUAL_SAVED_KEYS_KEEP)
+    // No own input this week: keep the stored meDb and re-base this week's
+    // absolute levels on it, so the saved levels stay as they were read.
+    const meDb = part.noOwn ? (prev?.meDb ?? 0) : part.meDb
+    const others: Record<string, UsualMixEntry> = {}
+    for (const [k, e] of Object.entries(part.others)) others[k] = part.noOwn ? { offsetDb: round1(e.offsetDb - meDb), on: e.on } : e
     return {
         uid,
-        meDb: part.meDb,
-        others: { ...(prev?.others ?? {}), ...part.others },
+        meDb,
+        others: { ...(prev?.others ?? {}), ...others },
         updatedAt: now,
         updatedFrom: from,
         history,

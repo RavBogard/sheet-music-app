@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest"
 import type { StagePlanSnapshot, StageRoom } from "@/types/stage"
 import { testItems, testRoom } from "@/lib/stage/__tests__/fixtures"
 import { activeOccupants } from "@/lib/monitor/bus-index"
-import { deriveWedgeGrants, grantWindow, GRANT_AFTER_END_MS } from "@/lib/monitor/wedge-grants"
+import { deriveWedgeGrants, grantWindow, GRANT_AFTER_END_MS, separateServiceWindows } from "@/lib/monitor/wedge-grants"
+import { useMonitorStore } from "@/lib/monitor-store"
 import { SERVICE_END_OFFSET_MS, ownedBuses } from "@/lib/monitor/service-snapshot"
 import { getOwnedBuses, hasMonitorPageAccess } from "@/lib/mcp/server-monitor"
 import type { MonitorConfig } from "@/types/monitor"
@@ -121,5 +122,42 @@ describe("activeOccupants", () => {
         expect(hasMonitorPageAccess({ isAdmin: false, isSoundEngineer: false }, config, "u", 150)).toBe(true)
         expect(ownedBuses(config.busAssignments, 150)).toEqual([3])
         expect(ownedBuses(config.busAssignments, 50)).toEqual([])
+    })
+})
+
+describe("separateServiceWindows", () => {
+    const H = 3_600_000
+    const day = Date.parse("2026-12-12T06:00:00Z") // 06:00 local stand-in
+    const g = (startsAt: number, expiresAt: number) => [{ userId: "u", userName: "U", source: "stage-map" as const, startsAt, expiresAt }]
+    it("10:00 and 18:00 on one bus: the 18:00 window opens just after the 10:00 one ends", () => {
+        const morning = { serviceStartMs: day + 4 * H, grants: new Map([[1, g(day, day + 7 * H)]]) }
+        const evening = { serviceStartMs: day + 12 * H, grants: new Map([[1, g(day, day + 15 * H)], [2, g(day, day + 15 * H)]]) }
+        separateServiceWindows([evening, morning])
+        expect(morning.grants.get(1)![0]).toMatchObject({ startsAt: day, expiresAt: day + 7 * H })
+        expect(evening.grants.get(1)![0].startsAt).toBe(day + 7 * H + 1)
+        expect(evening.grants.get(2)![0].startsAt).toBe(day) // a bus the morning did not use opens at 06:00
+    })
+    it("services under three hours apart: the later opens at its start and the earlier is cut short", () => {
+        const a = { serviceStartMs: day + 4 * H, grants: new Map([[1, g(day, day + 7 * H)]]) }
+        const b = { serviceStartMs: day + 5 * H, grants: new Map([[1, g(day, day + 8 * H)]]) }
+        separateServiceWindows([a, b])
+        expect(b.grants.get(1)![0].startsAt).toBe(day + 5 * H)
+        expect(a.grants.get(1)![0].expiresAt).toBe(day + 5 * H - 1)
+    })
+})
+
+describe("the app's own bus checks honour the window", () => {
+    it("monitor-store gives no bus outside the window, the bus inside it", () => {
+        const now = Date.now()
+        useMonitorStore.setState({ userId: "u", preferredBusIndex: null })
+        const cfg = (startsAt: number, expiresAt: number) =>
+            ({ busAssignments: { "3": [{ userId: "u", userName: "U", source: "stage-map", startsAt, expiresAt }] } }) as unknown as MonitorConfig
+        useMonitorStore.getState().setConfig(cfg(now + 60_000, now + 120_000))
+        expect(useMonitorStore.getState().myBusIndex).toBeNull()
+        expect(useMonitorStore.getState().myBusIndices).toEqual([])
+        useMonitorStore.getState().setConfig(cfg(now - 60_000, now + 60_000))
+        expect(useMonitorStore.getState().myBusIndex).toBe(3)
+        useMonitorStore.getState().setConfig(cfg(now - 120_000, now - 60_000))
+        expect(useMonitorStore.getState().myBusIndex).toBeNull()
     })
 })
