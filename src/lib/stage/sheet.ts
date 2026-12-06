@@ -165,14 +165,21 @@ export function stageSheetPrefix(org: string, setlistId: string): string {
     return `${STAGE_SHEET_PREFIX}/${org}/${setlistId}/`
 }
 
-/** Removes the plan's earlier sheets. Best effort: a failure is logged, never thrown. */
+/** A sheet is named `<written-at-ms>-<id>.pdf`. One still inside its download link's lifetime is
+ * kept, so drawing a second view does not break the link just handed out for the first. */
+function isPastDownloadWindow(fileName: string, now = Date.now()): boolean {
+    const writtenAt = Number(fileName.split("-")[0])
+    return !Number.isFinite(writtenAt) || now - writtenAt > STAGE_SHEET_URL_TTL_MS
+}
+
+/** Removes the plan's earlier sheets once their download links have run out. Best effort: a failure is logged, never thrown. */
 export async function deleteOldStageSheets(b: SheetBucket, org: string, setlistId: string): Promise<void> {
     const prefix = stageSheetPrefix(org, setlistId)
     try {
         const [files] = await b.getFiles({ prefix })
         await Promise.all(
             files
-                .filter((f) => f.name.startsWith(prefix))
+                .filter((f) => f.name.startsWith(prefix) && isPastDownloadWindow(f.name.slice(prefix.length)))
                 .map((f) => f.delete().catch((err) => logger.warn("[stage] old sheet delete failed", { name: f.name, err: err instanceof Error ? err.message : String(err) }))),
         )
     } catch (err) {

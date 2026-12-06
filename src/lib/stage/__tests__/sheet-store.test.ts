@@ -45,6 +45,13 @@ describe("storeStageSheet clean-up", () => {
         expect(out.storagePath).toBe(saved[0])
     })
 
+    it("keeps a sheet whose download link is still good", async () => {
+        const fresh = `${stageSheetPrefix("crc", "plan1")}${Date.now() - 60_000}-eeee.pdf`
+        const { bucket, deleted } = makeBucket([old, fresh])
+        await storeStageSheet("crc" as never, "plan1", Buffer.from("pdf"), {}, bucket)
+        expect(deleted).toEqual([old])
+    })
+
     it("still stores the new sheet when a delete or the listing fails", async () => {
         const failing = makeBucket([old], [old])
         await expect(storeStageSheet("crc" as never, "plan1", Buffer.from("pdf"), {}, failing.bucket)).resolves.toMatchObject({ downloadUrl: expect.any(String) })
