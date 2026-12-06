@@ -21,7 +21,7 @@
 import type { Firestore } from "firebase-admin/firestore"
 import { clampToCeiling } from "./ceilings"
 import {
-    parseDeskPlan,
+    parseDeskPlanStrict,
     type DeskLoad,
     type DeskPlan,
     type DeskSync,
@@ -37,7 +37,10 @@ import {
  */
 export const DESK_SYNC_WRITE_COLOURS = false
 
-export const SERVICE_LENGTH_MS = 2 * 60 * 60 * 1000
+/** Write freeze lasts this long after the service start when the plan carries no end. */
+export const FREEZE_AFTER_START_MS = 4 * 60 * 60 * 1000
+/** A load is not started unless it can finish this long before the freeze. */
+export const LOAD_TIME_ALLOWANCE_MS = 10_000
 export const NAME_MAX = 12
 export const LEVEL_TOLERANCE = 0.01
 export const MAX_IN_FLIGHT = 12
@@ -76,6 +79,8 @@ export interface DeskSyncDeps {
     store: DeskSyncStore
     /** True while this bridge holds the lease. */
     isActive: () => boolean
+    /** The bridge config's monitorBuses: nothing is written for any other bus. */
+    getMonitorBuses: () => number[]
     /** `config/monitor.ceilings`, raw. */
     getCeilings: () => unknown
     /** True if a send or master on the bus was set by command at or after `sinceMs`. */
@@ -90,6 +95,8 @@ export interface DeskSyncDeps {
 }
 
 type Item = {
+    /** Set when the bridge refuses to write this item; it is read and reported only. */
+    refuse?: string
     target: string
     want: DeskSyncValue
     read: () => Promise<DeskSyncValue>
@@ -97,6 +104,7 @@ type Item = {
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
+const ASCII = /^[\x20-\x7e]*$/
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n))
 
 function same(want: DeskSyncValue, got: DeskSyncValue | null): boolean {
@@ -115,8 +123,13 @@ async function runPooled(tasks: Array<() => Promise<void>>, cap: number): Promis
 
 export class DeskSyncReconciler {
     private plan: DeskPlan | null = null
+    /** Why the newest desk-plan was rejected (the previous good plan stays in force). */
+    private planError: string | null = null
+    /** Every write-freeze window seen (start -> end); a newer plan never lifts one. */
+    private freezeWindows = new Map<number, number>()
+    private readonly startedAt: number
     private enabled = false
-    private running = false
+    private current: Promise<void> | null = null
     private rerun = false
     private hasRun = false
     private restored = false
@@ -130,6 +143,7 @@ export class DeskSyncReconciler {
 
     constructor(private readonly deps: DeskSyncDeps) {
         this.now = deps.now ?? Date.now
+        this.startedAt = this.now()
         this.sleep = deps.sleep ?? defaultSleep
         this.writeColours = deps.writeColours ?? DESK_SYNC_WRITE_COLOURS
         this.log = deps.log ?? ((m, e) => console.warn(m, e ?? ""))
@@ -137,8 +151,40 @@ export class DeskSyncReconciler {
 
     /** Called with the raw desk-plan doc on every change. */
     setPlan(raw: unknown): void {
-        this.plan = parseDeskPlan(raw)
+        if (raw === null || raw === undefined) {
+            this.plan = null
+            this.planError = null
+        } else {
+            const parsed = parseDeskPlanStrict(raw)
+            const err = "error" in parsed ? parsed.error : this.configError(parsed.plan)
+            if (err || !("plan" in parsed)) {
+                // Keep the previous good plan; the error shows in desk-sync.
+                this.planError = err
+            } else {
+                this.plan = parsed.plan
+                this.planError = null
+                const until = parsed.plan.serviceEndMs ?? parsed.plan.freezeAtMs + FREEZE_AFTER_START_MS
+                this.freezeWindows.set(
+                    parsed.plan.freezeAtMs,
+                    Math.max(until, this.freezeWindows.get(parsed.plan.freezeAtMs) ?? 0),
+                )
+            }
+        }
         if (this.enabled) void this.run("plan-changed")
+    }
+
+    /** Buses outside the bridge's monitorBuses are never written. */
+    private configError(plan: DeskPlan): string | null {
+        const ok = new Set(this.deps.getMonitorBuses())
+        for (const b of plan.buses) if (!ok.has(b.bus)) return `desk-plan: bus ${b.bus} is not a monitor bus`
+        for (const l of plan.loads) if (!ok.has(l.bus)) return `desk-plan: load ${l.loadId} is for bus ${l.bus}, not a monitor bus`
+        return null
+    }
+
+    /** Inside any write-freeze window (service start until its end). */
+    private isFrozen(t: number): boolean {
+        for (const [from, until] of this.freezeWindows) if (t >= from && t < until) return true
+        return false
     }
 
     /** Start-up is done: from now on plan changes trigger runs. */
@@ -158,28 +204,36 @@ export class DeskSyncReconciler {
         this.wakeTimer = null
     }
 
-    /** Never throws. Overlapping calls fold into one follow-up pass. */
-    async run(reason: string): Promise<void> {
-        if (!this.enabled) return
-        if (this.running) {
+    /** Never throws. Overlapping calls fold into one follow-up pass and wait for it. */
+    run(reason: string): Promise<void> {
+        if (!this.enabled) return Promise.resolve()
+        if (this.current) {
             this.rerun = true
-            return
+            return this.current
         }
-        this.running = true
-        try {
-            do {
-                this.rerun = false
-                await this.pass(reason)
-            } while (this.rerun)
-        } catch (err) {
-            this.log("[DeskSync] pass failed:", err)
-        } finally {
-            this.running = false
-        }
+        this.current = (async () => {
+            try {
+                do {
+                    this.rerun = false
+                    await this.pass(reason)
+                } while (this.rerun)
+            } catch (err) {
+                this.log("[DeskSync] pass failed:", err)
+            } finally {
+                this.current = null
+            }
+        })()
+        return this.current
     }
 
-    private canWrite(): boolean {
+    /** Lease held and console socket alive (reads and publishing). */
+    private canRun(): boolean {
         return this.deps.isActive() && this.deps.desk.isConnected()
+    }
+
+    /** Every desk write re-checks this, so nothing reaches the desk during the freeze. */
+    private canWrite(): boolean {
+        return this.canRun() && !this.isFrozen(this.now())
     }
 
     private async restoreResults(): Promise<void> {
@@ -208,6 +262,7 @@ export class DeskSyncReconciler {
             if (name && !seen.has(`ch:${c.ch}:name`)) {
                 seen.add(`ch:${c.ch}:name`)
                 items.push({
+                    refuse: ASCII.test(name) ? undefined : "name has characters the desk cannot show",
                     target: `ch:${c.ch}:name`,
                     want: name,
                     read: () => d.queryChannelName(c.ch),
@@ -230,6 +285,7 @@ export class DeskSyncReconciler {
             if (name && !seen.has(`bus:${b.bus}:name`)) {
                 seen.add(`bus:${b.bus}:name`)
                 items.push({
+                    refuse: ASCII.test(name) ? undefined : "name has characters the desk cannot show",
                     target: `bus:${b.bus}:name`,
                     want: name,
                     read: () => d.queryBusName(b.bus),
@@ -250,13 +306,23 @@ export class DeskSyncReconciler {
     }
 
     private async pass(reason: string): Promise<void> {
+        if (!this.canRun()) return
         const plan = this.plan
-        if (!plan || !this.canWrite()) return
+        if (!plan) {
+            if (this.planError) await this.publish(null, "differences", [], this.lastGeneration)
+            return
+        }
         await this.restoreResults()
         this.hasRun = true
+        const cfgErr = this.configError(plan)
+        if (cfgErr) {
+            // Config changed under a stored plan: write nothing for it.
+            this.planError = cfgErr
+            await this.publish(plan, "differences", [], this.lastGeneration)
+            return
+        }
         const start = this.now()
-        const frozen = start >= plan.freezeAtMs && start < plan.freezeAtMs + SERVICE_LENGTH_MS
-        this.log(`[DeskSync] pass (${reason}) generation ${plan.generation}${frozen ? " FROZEN" : ""}`)
+        this.log(`[DeskSync] pass (${reason}) generation ${plan.generation}${this.isFrozen(start) ? " FROZEN" : ""}`)
 
         const out: DeskSyncItem[] = []
         let wrote = false
@@ -273,16 +339,20 @@ export class DeskSyncReconciler {
                 out.push({ target: item.target, want: item.want, got, status: "ok" })
                 return
             }
-            if (!frozen && this.canWrite()) {
+            if (item.refuse) {
+                out.push({ target: item.target, want: item.want, got, status: "mismatch", reason: item.refuse })
+                return
+            }
+            // First write, then one bounded retry; lease, socket and freeze are re-checked before each write.
+            for (let attempt = 0; attempt < 2 && !same(item.want, got); attempt++) {
+                if (!this.canWrite()) break
                 if (!wrote) {
                     wrote = true
                     await this.publish(plan, "writing", [], this.lastGeneration)
+                    if (!this.canWrite()) break
                 }
-                // First write, then one bounded retry.
-                for (let attempt = 0; attempt < 2 && !same(item.want, got); attempt++) {
-                    item.write()
-                    got = await readSafe()
-                }
+                item.write()
+                got = await readSafe()
             }
             out.push({
                 target: item.target,
@@ -294,7 +364,7 @@ export class DeskSyncReconciler {
         await runPooled(tasks, MAX_IN_FLIGHT)
         out.sort((a, b) => (a.target < b.target ? -1 : a.target > b.target ? 1 : 0))
 
-        // Usual-mix loads (never while frozen).
+        // Usual-mix loads. None run until the previous desk-sync was read successfully.
         const wakes: number[] = []
         for (const load of plan.loads) {
             if (this.results.has(load.loadId)) continue
@@ -303,24 +373,39 @@ export class DeskSyncReconciler {
                 wakes.push(load.notBefore)
                 continue
             }
+            const settle = (status: DeskSyncLoad["status"]) =>
+                this.results.set(load.loadId, { loadId: load.loadId, status, clamped: 0 })
             if (t > load.notAfter) {
-                this.results.set(load.loadId, { loadId: load.loadId, status: "skipped-late", clamped: 0 })
+                settle("skipped-late")
                 continue
             }
-            if (frozen || !this.canWrite()) continue
+            if (!this.restored) continue
+            // A restarted bridge never loads into a window that was already open.
+            if (load.notBefore < this.startedAt) {
+                settle("skipped-late")
+                continue
+            }
+            // Not started unless it can finish before any write freeze begins.
+            if (this.isFrozen(t + LOAD_TIME_ALLOWANCE_MS) || !this.canWrite()) {
+                if (this.isFrozen(t + LOAD_TIME_ALLOWANCE_MS)) settle("skipped-late")
+                continue
+            }
             if (this.deps.wasBusTouchedSince(load.bus, load.notBefore)) {
-                this.results.set(load.loadId, { loadId: load.loadId, status: "skipped-touched", clamped: 0 })
+                settle("skipped-touched")
                 continue
             }
+            let res: DeskSyncLoad | null = null
             try {
-                const res = await this.applyLoad(load)
-                if (res) {
-                    this.results.set(load.loadId, res)
-                    wrote = true
-                }
+                res = await this.applyLoad(load)
             } catch (err) {
-                // Lease or socket lost mid-load: not marked, so the next run resumes it.
+                // Lease, socket or freeze hit mid-load: not marked, so a later run may resume it.
                 this.log(`[DeskSync] load ${load.loadId} interrupted:`, err)
+            }
+            if (res) {
+                this.results.set(load.loadId, res)
+                wrote = true
+                // Persist before the next load; if that fails, run no further loads this pass.
+                if (!(await this.publish(plan, "writing", out, this.lastGeneration))) break
             }
         }
 
@@ -332,8 +417,10 @@ export class DeskSyncReconciler {
             }
         }
         this.lastGeneration = plan.generation
+        const frozen = this.isFrozen(start) || this.isFrozen(this.now())
         const allOk = out.every((i) => i.status === "ok")
-        await this.publish(plan, frozen ? "frozen" : allOk ? "confirmed" : "differences", out, plan.generation)
+        const phase = frozen ? "frozen" : allOk && !this.planError ? "confirmed" : "differences"
+        await this.publish(plan, phase, out, plan.generation)
         this.scheduleWake(wakes)
     }
 
@@ -346,24 +433,29 @@ export class DeskSyncReconciler {
         ;(this.wakeTimer as { unref?: () => void }).unref?.()
     }
 
+    /** Returns false if the document could not be saved. */
     private async publish(
-        plan: DeskPlan,
+        plan: DeskPlan | null,
         phase: DeskSync["phase"],
         items: DeskSyncItem[],
         generation: number,
-    ): Promise<void> {
-        const loads = plan.loads.map((l) => this.results.get(l.loadId)).filter((l): l is DeskSyncLoad => !!l)
+    ): Promise<boolean> {
+        const loads = (plan?.loads ?? []).map((l) => this.results.get(l.loadId)).filter((l): l is DeskSyncLoad => !!l)
+        const doc: DeskSync = {
+            generation,
+            at: this.now(),
+            phase,
+            items,
+            loads,
+            bridgeVersion: this.deps.bridgeVersion ?? "unknown",
+        }
+        if (this.planError) doc.error = this.planError
         try {
-            await this.deps.store.save({
-                generation,
-                at: this.now(),
-                phase,
-                items,
-                loads,
-                bridgeVersion: this.deps.bridgeVersion ?? "unknown",
-            })
+            await this.deps.store.save(doc)
+            return true
         } catch (err) {
             this.log("[DeskSync] publishing desk-sync failed:", err)
+            return false
         }
     }
 
@@ -376,7 +468,7 @@ export class DeskSyncReconciler {
     private async applyLoad(load: DeskLoad): Promise<DeskSyncLoad | null> {
         const d = this.deps.desk
         const bus = load.bus
-        if (!Number.isInteger(bus) || bus < 1 || bus > MAX_BUS) {
+        if (!Number.isInteger(bus) || bus < 1 || bus > MAX_BUS || !this.deps.getMonitorBuses().includes(bus)) {
             return { loadId: load.loadId, status: "failed", clamped: 0 }
         }
         const ceilings = this.deps.getCeilings()
@@ -393,7 +485,7 @@ export class DeskSyncReconciler {
         }
         const wants = [...byCh.values()]
         const guard = () => {
-            if (!this.canWrite()) throw new Error("lease or console lost during load")
+            if (!this.canWrite()) throw new Error("lease, console or freeze stopped the load")
         }
 
         // Fresh read. A send that cannot be read is left alone and counts as unconfirmed.
@@ -414,6 +506,8 @@ export class DeskSyncReconciler {
             return { loadId: load.loadId, status: "failed", clamped }
         }
         const live = wants.filter((w) => cur.has(w.ch))
+        // A load with nothing to apply is never 'applied'.
+        if (live.length === 0) return { loadId: load.loadId, status: "failed", clamped }
 
         // 1. Mutes and pull-downs.
         guard()
@@ -422,21 +516,21 @@ export class DeskSyncReconciler {
         for (const w of live) {
             const c = cur.get(w.ch)!
             if (!w.on) {
-                if (c.on) d.setSendOn(w.ch, bus, false)
+                if (c.on) { guard(); d.setSendOn(w.ch, bus, false) }
                 continue
             }
             const start = Math.min(c.level, w.level)
-            if (w.level < c.level - LEVEL_TOLERANCE) d.setSendLevel(w.ch, bus, w.level)
+            if (w.level < c.level - LEVEL_TOLERANCE) { guard(); d.setSendLevel(w.ch, bus, w.level) }
             if (!c.on) unmute.push({ ch: w.ch })
             if (w.level > start + LEVEL_TOLERANCE) ramp.push({ ch: w.ch, start, end: w.level })
         }
 
         // 2. Unmute (at a level no higher than before), then ramp up.
         guard()
-        for (const u of unmute) d.setSendOn(u.ch, bus, true)
+        for (const u of unmute) { guard(); d.setSendOn(u.ch, bus, true) }
         for (let i = 1; i <= RAMP_STEPS; i++) {
             guard()
-            for (const r of ramp) d.setSendLevel(r.ch, bus, r.start + ((r.end - r.start) * i) / RAMP_STEPS)
+            for (const r of ramp) { guard(); d.setSendLevel(r.ch, bus, r.start + ((r.end - r.start) * i) / RAMP_STEPS) }
             if (i < RAMP_STEPS) await this.sleep(RAMP_STEP_MS)
         }
 

@@ -112,4 +112,14 @@ describe("grant windows: an expired or not-yet-started grant gives no control", 
         expect(past.isAuthorized("uid-w")).toBe(false)
         expect(past.getUserBus("uid-w")).toBeNull()
     })
+
+    it("a window field that is present but not a finite number makes the grant inactive", () => {
+        const bad = (f: Partial<BusAssignment>) => ({ userId: "u", userName: "U", ...f }) as BusAssignment
+        expect(activeOccupants([bad({ expiresAt: NaN })], NOW)).toEqual([])
+        expect(activeOccupants([bad({ startsAt: "x" as unknown as number })], NOW)).toEqual([])
+        expect(activeOccupants([bad({ expiresAt: null as unknown as number })], NOW)).toEqual([])
+        expect(activeOccupants([bad({ expiresAt: Infinity })], NOW)).toEqual([])
+        expect(activeOccupants([bad({})], NOW)).toHaveLength(1)
+        expect(activeOccupants([bad({ startsAt: NOW, expiresAt: NOW })], NOW)).toHaveLength(1)
+    })
 })

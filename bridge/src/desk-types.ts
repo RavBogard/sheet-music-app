@@ -44,6 +44,8 @@ export interface DeskPlan {
     serviceStartMs: number
     /** Epoch ms; equals the service start. */
     freezeAtMs: number
+    /** Epoch ms; when the service ends, if the plan carries it (else the bridge assumes start + 4 h). */
+    serviceEndMs?: number
     channels: DeskPlanChannel[]
     buses: DeskPlanBus[]
     loads: DeskLoad[]
@@ -59,6 +61,8 @@ export interface DeskSyncItem {
     want: DeskSyncValue
     got: DeskSyncValue | null
     status: "ok" | "mismatch" | "unconfirmed"
+    /** Why, when the bridge refused to write it (e.g. a non-ASCII name). */
+    reason?: string
 }
 
 export type DeskLoadStatus = "applied" | "skipped-touched" | "skipped-late" | "failed"
@@ -79,44 +83,81 @@ export interface DeskSync {
     items: DeskSyncItem[]
     loads: DeskSyncLoad[]
     bridgeVersion: string
+    /** Set when the newest desk-plan was rejected (the previous good plan stays in force). */
+    error?: string
 }
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)
 const isStr = (v: unknown): v is string => typeof v === "string"
+const isInt = (v: unknown, lo: number, hi: number): v is number => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi
 
-/** Validate a raw desk-plan document. Bad entries are dropped; a bad envelope gives null. */
-export function parseDeskPlan(raw: unknown): DeskPlan | null {
-    if (!raw || typeof raw !== "object") return null
+export type DeskPlanParse = { plan: DeskPlan } | { error: string }
+
+/**
+ * Strictly validate a raw desk-plan document. ANY bad channel, bus, load or
+ * target rejects the whole plan: nothing is silently dropped.
+ */
+export function parseDeskPlanStrict(raw: unknown): DeskPlanParse {
+    if (!raw || typeof raw !== "object") return { error: "desk-plan is not an object" }
     const r = raw as Record<string, unknown>
-    if (!isNum(r.generation) || !isNum(r.freezeAtMs)) return null
-    const arr = (v: unknown): Record<string, unknown>[] =>
-        Array.isArray(v) ? v.filter((x) => x && typeof x === "object") as Record<string, unknown>[] : []
-    const channels: DeskPlanChannel[] = arr(r.channels)
-        .filter((c) => isNum(c.ch) && isStr(c.name))
-        .map((c) => ({ ch: c.ch as number, name: c.name as string, color: isNum(c.color) ? (c.color as number) : 0 }))
-    const buses: DeskPlanBus[] = arr(r.buses)
-        .filter((b) => isNum(b.bus) && isStr(b.name))
-        .map((b) => ({ bus: b.bus as number, name: b.name as string, color: isNum(b.color) ? (b.color as number) : 0 }))
-    const loads: DeskLoad[] = arr(r.loads)
-        .filter((l) => isStr(l.loadId) && isNum(l.bus) && isNum(l.notBefore) && isNum(l.notAfter) && Array.isArray(l.targets))
-        .map((l) => ({
-            loadId: l.loadId as string,
-            bus: l.bus as number,
-            uid: isStr(l.uid) ? l.uid : "",
-            notBefore: l.notBefore as number,
-            notAfter: l.notAfter as number,
-            targets: arr(l.targets)
-                .filter((t) => isNum(t.ch) && isNum(t.level) && typeof t.on === "boolean")
-                .map((t) => ({ ch: t.ch as number, level: t.level as number, on: t.on as boolean })),
-        }))
-    return {
-        generation: r.generation as number,
-        setlistId: isStr(r.setlistId) ? r.setlistId : "",
-        planRevision: isNum(r.planRevision) ? r.planRevision : 0,
-        serviceStartMs: isNum(r.serviceStartMs) ? r.serviceStartMs : (r.freezeAtMs as number),
-        freezeAtMs: r.freezeAtMs as number,
-        channels,
-        buses,
-        loads,
+    if (!isNum(r.generation)) return { error: "desk-plan: bad generation" }
+    if (!isNum(r.freezeAtMs)) return { error: "desk-plan: bad freezeAtMs" }
+    if (r.serviceEndMs !== undefined && !isNum(r.serviceEndMs)) return { error: "desk-plan: bad serviceEndMs" }
+    const list = (v: unknown, what: string): Record<string, unknown>[] | string => {
+        if (v === undefined) return []
+        if (!Array.isArray(v)) return `desk-plan: ${what} is not a list`
+        for (const x of v) if (!x || typeof x !== "object") return `desk-plan: bad ${what} entry`
+        return v as Record<string, unknown>[]
     }
+    const chs = list(r.channels, "channels")
+    if (typeof chs === "string") return { error: chs }
+    const bs = list(r.buses, "buses")
+    if (typeof bs === "string") return { error: bs }
+    const ls = list(r.loads, "loads")
+    if (typeof ls === "string") return { error: ls }
+
+    const channels: DeskPlanChannel[] = []
+    for (const c of chs) {
+        if (!isInt(c.ch, 1, 32) || !isStr(c.name) || !isNum(c.color)) return { error: `desk-plan: bad channel entry ${JSON.stringify(c.ch)}` }
+        channels.push({ ch: c.ch, name: c.name, color: c.color })
+    }
+    const buses: DeskPlanBus[] = []
+    for (const b of bs) {
+        if (!isInt(b.bus, 1, 16) || !isStr(b.name) || !isNum(b.color)) return { error: `desk-plan: bad bus entry ${JSON.stringify(b.bus)}` }
+        buses.push({ bus: b.bus, name: b.name, color: b.color })
+    }
+    const loads: DeskLoad[] = []
+    for (const l of ls) {
+        if (!isStr(l.loadId) || !isInt(l.bus, 1, 16) || !isStr(l.uid) || !isNum(l.notBefore) || !isNum(l.notAfter) || !Array.isArray(l.targets)) {
+            return { error: `desk-plan: bad load entry ${JSON.stringify(l.loadId)}` }
+        }
+        const targets: DeskLoadTarget[] = []
+        for (const t of l.targets as unknown[]) {
+            const x = t as Record<string, unknown> | null
+            if (!x || typeof x !== "object" || !isInt(x.ch, 1, 32) || !isNum(x.level) || x.level < 0 || x.level > 1 || typeof x.on !== "boolean") {
+                return { error: `desk-plan: bad target in load ${l.loadId}` }
+            }
+            targets.push({ ch: x.ch, level: x.level, on: x.on })
+        }
+        loads.push({ loadId: l.loadId, bus: l.bus, uid: l.uid, notBefore: l.notBefore, notAfter: l.notAfter, targets })
+    }
+    return {
+        plan: {
+            generation: r.generation,
+            setlistId: isStr(r.setlistId) ? r.setlistId : "",
+            planRevision: isNum(r.planRevision) ? r.planRevision : 0,
+            serviceStartMs: isNum(r.serviceStartMs) ? r.serviceStartMs : r.freezeAtMs,
+            freezeAtMs: r.freezeAtMs,
+            ...(isNum(r.serviceEndMs) ? { serviceEndMs: r.serviceEndMs } : {}),
+            channels,
+            buses,
+            loads,
+        },
+    }
+}
+
+/** The plan, or null when the document is missing or invalid. */
+export function parseDeskPlan(raw: unknown): DeskPlan | null {
+    const r = parseDeskPlanStrict(raw)
+    return "plan" in r ? r.plan : null
 }

@@ -3,7 +3,7 @@ import {
     DeskSyncReconciler,
     DESK_SYNC_WRITE_COLOURS,
     RAMP_STEP_MS,
-    SERVICE_LENGTH_MS,
+    FREEZE_AFTER_START_MS,
     type DeskPort,
     type DeskSyncStore,
 } from "../desk-sync"
@@ -19,6 +19,7 @@ class FakeDesk implements DeskPort {
     sends = new Map<string, { level: number; on: boolean }>()
     writes: string[] = []
     stuck = new Set<string>()
+    onNameWrite: (() => void) | null = null
     /** Throw from the Nth send write onward (simulates losing the console mid-load). */
     failSendWritesAfter = Infinity
     private sendWrites = 0
@@ -30,6 +31,7 @@ class FakeDesk implements DeskPort {
     async queryBusColor(bus: number) { return this.busColors.get(bus) ?? 0 }
     setChannelName(ch: number, name: string) {
         this.writes.push(`ch:${ch}:name`)
+        this.onNameWrite?.()
         if (!this.stuck.has(`ch:${ch}:name`)) this.chNames.set(ch, name)
     }
     setBusName(bus: number, name: string) {
@@ -60,8 +62,18 @@ class FakeDesk implements DeskPort {
 class MemStore implements DeskSyncStore {
     doc: DeskSync | null = null
     history: DeskSync[] = []
-    async load() { return this.doc }
-    async save(d: DeskSync) { this.doc = d; this.history.push(d) }
+    failLoad = false
+    /** Fail every save once a document with at least this many loads is saved. */
+    failSaveWithLoads = Infinity
+    async load() {
+        if (this.failLoad) throw new Error("read failed")
+        return this.doc
+    }
+    async save(d: DeskSync) {
+        if (d.loads.length >= this.failSaveWithLoads) throw new Error("save failed")
+        this.doc = d
+        this.history.push(d)
+    }
 }
 
 const FREEZE = 1_000_000
@@ -80,7 +92,7 @@ const plan = (over: Partial<DeskPlan> = {}): DeskPlan => ({
     ...over,
 })
 
-function setup(opts: { now?: number; desk?: FakeDesk; store?: MemStore; touched?: boolean; ceilings?: unknown; colours?: boolean } = {}) {
+function setup(opts: { now?: number; desk?: FakeDesk; store?: MemStore; touched?: boolean; ceilings?: unknown; colours?: boolean; buses?: number[]; onSleep?: (c: { t: number }) => void } = {}) {
     const desk = opts.desk ?? new FakeDesk()
     const store = opts.store ?? new MemStore()
     const clock = { t: opts.now ?? 500_000 }
@@ -89,10 +101,11 @@ function setup(opts: { now?: number; desk?: FakeDesk; store?: MemStore; touched?
         desk,
         store,
         isActive: () => active.v,
+        getMonitorBuses: () => opts.buses ?? [1, 2, 3, 4, 5, 6],
         getCeilings: () => opts.ceilings,
         wasBusTouchedSince: () => opts.touched ?? false,
         now: () => clock.t,
-        sleep: async (ms) => { sleeps.push(ms) },
+        sleep: async (ms) => { sleeps.push(ms); opts.onSleep?.(clock) },
         writeColours: opts.colours ?? false,
         log: () => {},
     })
@@ -164,10 +177,10 @@ describe("desk sync: names", () => {
         expect(desk.writes).toEqual([])
         expect(store.doc?.phase).toBe("frozen")
         expect(store.doc?.items.some((i) => i.status === "mismatch")).toBe(true)
-        clock.t = FREEZE + SERVICE_LENGTH_MS - 1
+        clock.t = FREEZE + 3 * 60 * 60 * 1000 // still frozen: no plan end, so start + 4 h
         await r.run("t2")
         expect(desk.writes).toEqual([])
-        clock.t = FREEZE + SERVICE_LENGTH_MS
+        clock.t = FREEZE + FREEZE_AFTER_START_MS
         await r.run("t3")
         expect(desk.writes.length).toBeGreaterThan(0)
     })
@@ -203,7 +216,7 @@ describe("desk sync: usual-mix loads", () => {
         loadId: "sl1:2:5:u1",
         bus: 5,
         uid: "u1",
-        notBefore: 100_000,
+        notBefore: 500_000,
         notAfter: FREEZE,
         targets: [
             { ch: 1, level: 0.9, on: true }, // ramp up, clamped to 0.5
@@ -312,5 +325,175 @@ describe("desk sync: usual-mix loads", () => {
         r.setPlan(plan({ channels: [], buses: [], loads: [load({ notAfter: FREEZE + 10 })] }))
         await r.runFirst()
         expect(desk.writes).toEqual([])
+    })
+})
+
+describe("desk sync: review fixes", () => {
+    const seed = (d: FakeDesk) => {
+        d.sends.set("1:5", { level: 0.1, on: true })
+        d.sends.set("2:5", { level: 0.6, on: true })
+    }
+    const ld = (over = {}) => ({
+        loadId: "sl1:2:5:u1", bus: 5, uid: "u1", notBefore: 500_000, notAfter: FREEZE,
+        targets: [{ ch: 1, level: 0.4, on: true }, { ch: 2, level: 0.2, on: true }],
+        ...over,
+    })
+    const bare = (loads: unknown[]) => plan({ channels: [], buses: [], loads: loads as DeskPlan["loads"] })
+
+    it("1: does not start a load that cannot finish before the freeze, even if notAfter is later", async () => {
+        const { desk, store, r } = setup({ now: FREEZE - 5_000 })
+        live.push(r)
+        seed(desk)
+        r.setPlan(bare([ld({ notAfter: FREEZE + 10_000 })]))
+        await r.runFirst()
+        expect(desk.writes).toEqual([])
+        expect(store.doc?.loads[0].status).toBe("skipped-late")
+    })
+
+    it("1: stops writing mid-ramp when the freeze begins", async () => {
+        const { desk, store, r } = setup({ now: FREEZE - 60_000, onSleep: (c) => { c.t = FREEZE } })
+        live.push(r)
+        seed(desk)
+        r.setPlan(bare([ld({ notAfter: FREEZE + 10_000, notBefore: FREEZE - 60_000 })]))
+        await r.runFirst()
+        const rampWrites = desk.writes.filter((w) => w.startsWith("level:1:5"))
+        expect(rampWrites).toHaveLength(1) // first step only; the freeze hit during the first sleep
+        expect(store.doc?.loads ?? []).toEqual([])
+    })
+
+    it("1: a name write stops when the freeze begins between read and retry", async () => {
+        const { desk, r, clock } = setup()
+        live.push(r)
+        desk.stuck.add("ch:7:name")
+        desk.onNameWrite = () => { clock.t = FREEZE }
+        r.setPlan(plan())
+        await r.runFirst()
+        expect(desk.writes.filter((w) => w === "ch:7:name")).toHaveLength(1)
+    })
+
+    it("2a: runs no loads until the previous desk-sync was read, but still writes names", async () => {
+        const store = new MemStore()
+        store.failLoad = true
+        const { desk, r } = setup({ store })
+        live.push(r)
+        seed(desk)
+        r.setPlan(plan({ loads: [ld()] }))
+        await r.runFirst()
+        expect(desk.writes.some((w) => w.startsWith("level:") || w.startsWith("on:"))).toBe(false)
+        expect(desk.chNames.get(7)).toBe("Sarah Vox")
+        store.failLoad = false
+        await r.run("later")
+        expect(store.doc?.loads[0].status).toBe("applied")
+    })
+
+    it("2b: saves each load before the next and runs no more after a failed save", async () => {
+        const store = new MemStore()
+        store.failSaveWithLoads = 1
+        const { desk, r } = setup({ store })
+        live.push(r)
+        seed(desk)
+        desk.sends.set("1:1", { level: 0.1, on: true })
+        r.setPlan(bare([ld(), ld({ loadId: "sl1:2:1:u2", bus: 1, uid: "u2" })]))
+        await r.runFirst()
+        expect(desk.writes.some((w) => w.startsWith("level:1:1:"))).toBe(false)
+        expect(desk.writes.some((w) => w.startsWith("level:1:5:"))).toBe(true)
+    })
+
+    it("2c: a restarted bridge never loads into a window that was already open", async () => {
+        const { desk, store, r } = setup({ now: 700_000 }) // process starts after notBefore (500_000)
+        live.push(r)
+        seed(desk)
+        r.setPlan(bare([ld()]))
+        await r.runFirst()
+        expect(desk.writes).toEqual([])
+        expect(store.doc?.loads[0].status).toBe("skipped-late")
+    })
+
+    it("4: a plan with any bad entry is rejected whole, the old plan stays, and the error shows", async () => {
+        const { desk, store, r } = setup()
+        live.push(r)
+        r.setPlan(plan())
+        await r.runFirst()
+        desk.writes.length = 0
+        r.setPlan({ ...plan({ generation: 9 }), channels: [{ ch: 1, name: "Ok", color: 0 }, { ch: 99, name: "Bad", color: 0 }] })
+        await r.run("x")
+        expect(desk.writes).toEqual([])
+        expect(store.doc?.phase).toBe("differences")
+        expect(store.doc?.error).toMatch(/channel/)
+        expect(store.doc?.generation).toBe(3)
+        r.setPlan(plan({ generation: 10 }))
+        await r.run("y")
+        expect(store.doc?.error).toBeUndefined()
+        expect(store.doc?.generation).toBe(10)
+    })
+
+    it("4: a bad target rejects the plan; a load with no targets is never applied", async () => {
+        const bad = setup()
+        live.push(bad.r)
+        bad.r.setPlan({ ...bare([ld()]), loads: [{ ...ld(), targets: [{ ch: 1, level: 7, on: true }] }] })
+        await bad.r.runFirst()
+        expect(bad.store.doc?.error).toBeTruthy()
+
+        const { desk, store, r } = setup()
+        live.push(r)
+        seed(desk)
+        r.setPlan(bare([ld({ targets: [] })]))
+        await r.runFirst()
+        expect(store.doc?.loads[0].status).toBe("failed")
+    })
+
+    it("5: a bus that is not a monitor bus is rejected and nothing is written for it", async () => {
+        const { desk, store, r } = setup({ buses: [1, 2, 3, 4] })
+        live.push(r)
+        seed(desk)
+        r.setPlan(plan({ buses: [{ bus: 9, name: "Nope", color: 0 }] }))
+        await r.runFirst()
+        expect(desk.writes).toEqual([])
+        expect(store.doc?.error).toMatch(/bus 9/)
+        r.setPlan(bare([ld()])) // bus 5 is outside [1..4] too
+        await r.run("x")
+        expect(desk.writes).toEqual([])
+    })
+
+    it("7: a newer plan published during the service does not lift the freeze", async () => {
+        const { desk, r, clock } = setup()
+        live.push(r)
+        r.setPlan(plan())
+        clock.t = FREEZE + 1
+        r.setPlan(plan({ generation: 4, freezeAtMs: FREEZE + 10 * 3_600_000, serviceStartMs: FREEZE + 10 * 3_600_000 }))
+        await r.runFirst()
+        expect(desk.writes).toEqual([])
+    })
+
+    it("7: uses the plan's own service end when it carries one", async () => {
+        const { desk, r, clock } = setup({ now: FREEZE + 1 })
+        live.push(r)
+        r.setPlan(plan({ serviceEndMs: FREEZE + 60_000 }))
+        await r.runFirst()
+        expect(desk.writes).toEqual([])
+        clock.t = FREEZE + 60_000
+        await r.run("after")
+        expect(desk.writes.length).toBeGreaterThan(0)
+    })
+
+    it("8: a non-ASCII name is never written and is reported with a reason", async () => {
+        const { desk, store, r } = setup()
+        live.push(r)
+        r.setPlan(plan({ channels: [{ ch: 3, name: "S\u00f6ren Gtr", color: 0 }] }))
+        await r.runFirst()
+        await r.run("again")
+        expect(desk.writes.filter((w) => w === "ch:3:name")).toHaveLength(0)
+        expect(store.doc?.items.find((i) => i.target === "ch:3:name")).toMatchObject({ status: "mismatch" })
+        expect(store.doc?.items.find((i) => i.target === "ch:3:name")?.reason).toBeTruthy()
+    })
+
+    it("8: no retry write if the lease is lost after the first write", async () => {
+        const { desk, r, active } = setup()
+        live.push(r)
+        desk.stuck.add("ch:7:name")
+        desk.onNameWrite = () => { active.v = false }
+        r.setPlan(plan())
+        await r.runFirst()
+        expect(desk.writes.filter((w) => w === "ch:7:name")).toHaveLength(1)
     })
 })

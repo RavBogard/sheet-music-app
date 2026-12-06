@@ -48,4 +48,16 @@ describe("X32Client desk-sync writes", () => {
         socketHandlers.get("message")!(buildOSCMessage("/ch/04/config/color", [{ type: "i", value: 9 }]))
         expect(ch.color).toBe(9)
     })
+
+    it("a send read with no numeric argument is unread, never level 0 or off", async () => {
+        const lvl = client.querySendLevel(1, 5)
+        socketHandlers.get("message")!(buildOSCMessage("/ch/01/mix/05/level", []))
+        await expect(lvl).rejects.toThrow(/Bad reply/)
+        const on = client.querySendOn(1, 5)
+        socketHandlers.get("message")!(buildOSCMessage("/ch/01/mix/05/on", [{ type: "s", value: "x" }]))
+        await expect(on).rejects.toThrow(/Bad reply/)
+        const ok = client.querySendLevel(1, 5)
+        socketHandlers.get("message")!(buildOSCMessage("/ch/01/mix/05/level", [{ type: "f", value: 0.25 }]))
+        await expect(ok).resolves.toBeCloseTo(0.25, 3)
+    })
 })

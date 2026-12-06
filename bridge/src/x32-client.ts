@@ -634,13 +634,18 @@ export class X32Client extends EventEmitter {
     async querySendLevel(ch: number, bus: number): Promise<number> {
         const addr = `/ch/${String(ch).padStart(2, "0")}/mix/${String(bus).padStart(2, "0")}/level`
         const msg = await this.query(addr)
-        return (msg.args[0]?.value as number) || 0
+        // A reply without a numeric argument is an unread send, never level 0.
+        const v = msg.args[0]?.value
+        if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`Bad reply: ${addr}`)
+        return v
     }
 
     async querySendOn(ch: number, bus: number): Promise<boolean> {
         const addr = `/ch/${String(ch).padStart(2, "0")}/mix/${String(bus).padStart(2, "0")}/on`
         const msg = await this.query(addr)
-        return (msg.args[0]?.value as number) === 1
+        const v = msg.args[0]?.value
+        if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`Bad reply: ${addr}`)
+        return v === 1
     }
 
     async queryMatrixName(mtx: number): Promise<string> {

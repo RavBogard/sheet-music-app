@@ -22,7 +22,8 @@ const DEFAULT_CONFIG: MonitorConfig = {
 
 /**
  * The occupants of one bus slot whose grant window covers `now`. An entry with
- * no window is always active. Copy of `activeOccupants` in
+ * no window is always active; a window field that is present but not a finite
+ * number makes the grant inactive. Copy of `activeOccupants` in
  * src/lib/monitor/bus-index.ts: the bridge enforces expiry itself, so a missed
  * server clean-up never leaves someone with a wedge they no longer stand at.
  * Both ends of the window are inclusive.
@@ -36,8 +37,9 @@ export function activeOccupants(
     return list.filter(
         (a) =>
             !!a &&
-            (typeof a.startsAt !== "number" || now >= a.startsAt) &&
-            (typeof a.expiresAt !== "number" || now <= a.expiresAt),
+            // A window field that is present but not a finite number makes the grant inactive.
+            (a.startsAt === undefined || (Number.isFinite(a.startsAt) && typeof a.startsAt === "number" && now >= a.startsAt)) &&
+            (a.expiresAt === undefined || (Number.isFinite(a.expiresAt) && typeof a.expiresAt === "number" && now <= a.expiresAt)),
     )
 }
 

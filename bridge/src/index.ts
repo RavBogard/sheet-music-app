@@ -288,6 +288,7 @@ async function main() {
         desk: x32,
         store: createFirestoreDeskSyncStore(db),
         isActive: () => leaseHeld,
+        getMonitorBuses: () => config.getConfig().monitorBuses ?? [],
         getCeilings: () => (config.getConfig() as unknown as { ceilings?: unknown }).ceilings,
         wasBusTouchedSince: (bus, since) => transport.wasBusTouchedSince(bus, since),
         bridgeVersion: process.env.BRIDGE_VERSION || "2.0.0",
