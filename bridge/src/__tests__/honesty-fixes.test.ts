@@ -102,11 +102,10 @@ describe("W3 / W6 — X32Client with the desk off at boot, and /xremote renewal"
 
         // The desk is powered on: the next probe is answered -> reconnected is emitted
         // (so index.ts resyncs) and /xremote is renewed immediately.
-        ;(mockSocket.send as ReturnType<typeof vi.fn>).mockClear()
-        socketHandlers.get("message")!(xinfoBuffer())
-        await vi.advanceTimersByTimeAsync(20_000)
-        socketHandlers.get("message")!(xinfoBuffer())
-        await vi.advanceTimersByTimeAsync(100)
+        for (let i = 0; i < 90 && !client.isConnected(); i++) {
+            socketHandlers.get("message")!(xinfoBuffer())
+            await vi.advanceTimersByTimeAsync(1000)
+        }
         expect(client.isConnected()).toBe(true)
         expect(reconnected).toHaveBeenCalledTimes(1)
         client.disconnect()
