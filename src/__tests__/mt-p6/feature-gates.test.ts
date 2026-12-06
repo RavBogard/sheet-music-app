@@ -11,7 +11,7 @@ import { codeOrgConfig } from "@/lib/org/config-code"
 import { OrgConfigSchema, type OrgConfig, type OrgFeatures } from "@/lib/org/config-schema"
 import { FakeFirestore } from "@/lib/org/__tests__/fake-admin-firestore"
 
-const ALL_ON: OrgFeatures = { mixer: true, driveInbox: true, schedulingEmails: true, todayFeed: true, notifyBand: true, perform: true }
+const ALL_ON: OrgFeatures = { mixer: true, driveInbox: true, schedulingEmails: true, todayFeed: true, notifyBand: true, perform: true, stageMaps: true }
 const t = vi.hoisted(() => ({
     features: {} as Record<string, boolean>,
     folderId: "",

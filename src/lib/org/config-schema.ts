@@ -119,7 +119,7 @@ export const LegalSchema = z.object({
     useCrcText: z.boolean().default(false),
 })
 
-export const FEATURE_KEYS = ["mixer", "driveInbox", "schedulingEmails", "todayFeed", "notifyBand", "perform"] as const
+export const FEATURE_KEYS = ["mixer", "driveInbox", "schedulingEmails", "todayFeed", "notifyBand", "perform", "stageMaps"] as const
 export const FeaturesSchema = z.object({
     mixer: z.boolean().default(false),
     driveInbox: z.boolean().default(false),
@@ -127,6 +127,8 @@ export const FeaturesSchema = z.object({
     todayFeed: z.boolean().default(false),
     notifyBand: z.boolean().default(false),
     perform: z.boolean().default(true),
+    /** Stage maps (2026-12-06): rooms, layouts and per-setlist stage plans. */
+    stageMaps: z.boolean().default(false),
 })
 export type OrgFeatures = z.infer<typeof FeaturesSchema>
 
@@ -138,6 +140,23 @@ export type OrgFeatures = z.infer<typeof FeaturesSchema>
  */
 export const DriveInboxSchema = z.object({
     folderId: z.string().default(""),
+})
+
+/**
+ * Stage maps settings. `emailEnabled` is flipped only by the explicit
+ * enable_stage_emails admin tool (behind a confirm token); set_stage_recipients
+ * never touches it. Database-owned: the MCP tools write `orgs/{id}.stageMaps`
+ * and read it from there whatever ORG_CONFIG_SOURCE says, and the seed script
+ * leaves the field alone (src/lib/stage/settings.ts).
+ */
+export const StageRecipientSchema = z.object({
+    name: z.string().min(1),
+    email: z.string().email(),
+    view: z.enum(["facilities", "sound"]),
+})
+export const StageMapsSchema = z.object({
+    emailEnabled: z.boolean().default(false),
+    recipients: z.array(StageRecipientSchema).default([]),
 })
 
 export const LibrarySchema = z.object({
@@ -205,6 +224,7 @@ export const OrgConfigSchema = z.object({
     legal: LegalSchema,
     features: FeaturesSchema,
     driveInbox: DriveInboxSchema.default({ folderId: "" }),
+    stageMaps: StageMapsSchema.default({ emailEnabled: false, recipients: [] }),
     library: LibrarySchema,
     liturgy: LiturgySchema,
     congregationDefaults: CongregationDefaultsSchema,

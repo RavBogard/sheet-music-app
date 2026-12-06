@@ -86,6 +86,7 @@ import * as opsRoute from "@/app/api/ops/mcp/route"
 import * as platformRoute from "@/app/api/platform/mcp/route"
 import * as prmRoute from "@/app/.well-known/oauth-protected-resource/route"
 import * as asRoute from "@/app/.well-known/oauth-authorization-server/route"
+import { FEATURE_TOOLS } from "@/lib/mcp/tenant-tools"
 import { PARITY_CASES, buildRequest, recordResponse, sha, type ParityCase, type ResponseRecord, type SurfaceKey } from "./helpers/transport-parity"
 
 const FIXTURE = path.join(__dirname, "fixtures", "transport-parity.json")
@@ -268,7 +269,25 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
             typeof d.from === "string" &&
             typeof d.to === "string" &&
             d.to !== d.from &&
-            withoutConfirmGuidance(d.to) === d.from,
+            withoutConfirmGuidance(withoutStageMaps(d.to)) === d.from,
+    },
+    {
+        why:
+            "Stage maps (2026-12-06, feature stageMaps, on for crc and Brothers Lazaroff) added 14 tools, registered " +
+            "last, so they appear only as new entries after every recorded one, in every answer that lists tools. " +
+            "Each new entry must be one of the stage-map tools (FEATURE_TOOLS.stageMaps); the recorded entries " +
+            "before them are unchanged.",
+        match: (d, _id, field) =>
+            /^body\/result\/tools\/\d+$/.test(field) &&
+            d.from === undefined &&
+            FEATURE_TOOLS.stageMaps.includes((d.to as { name?: string } | undefined)?.name ?? ""),
+    },
+    {
+        why:
+            "Stage maps: the platform server's tenant list names each tenant's switched-on features, and the new " +
+            "stageMaps feature is on for crc and Brothers Lazaroff, so it appears once, last, in each list.",
+        match: (d, id, field) =>
+            id.startsWith("platform:") && /\/featuresOn\/\d+$/.test(field) && d.from === undefined && d.to === "stageMaps",
     },
     {
         why:
@@ -298,6 +317,20 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
                     d.to === "Invalid input: expected string, received undefined")),
     },
 ]
+
+/**
+ * The agent guide as it was before stage maps: the "Stage maps" section, the
+ * two confirmed stage tools on the cheat-sheet line and "stage maps" in a
+ * generated guide's "Switched on" facts removed. The section is followed by
+ * another section in CRC's guide and ends a generated guide.
+ */
+function withoutStageMaps(text: string): string {
+    return text
+        .replace(/\n## Stage maps\n[\s\S]*?(?=\n## )/, "")
+        .replace(/\n\n## Stage maps\n[\s\S]*?\n$/, "\n")
+        .replace(",\n  `finalize_stage_plan`, `enable_stage_emails`", "")
+        .replace(/(- Switched on: [^\n]*?), stage maps\./, "$1.")
+}
 
 /** The agent guide as it was before the confirmed tools: their section and cheat-sheet line removed. */
 function withoutConfirmGuidance(text: string): string {

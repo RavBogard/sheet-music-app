@@ -26,6 +26,13 @@ import { join } from "node:path"
 import { CODE_ORG_IDS, codeOrgConfig } from "@/lib/org/config-code"
 import { OrgConfigSchema } from "@/lib/org/config-schema"
 
+/**
+ * Config fields the database owns: written by MCP tools at run time
+ * (stageMaps: set_stage_recipients / enable_stage_emails), so the code tables
+ * never overwrite them and their difference is not drift.
+ */
+const DB_OWNED_FIELDS = new Set(["stageMaps"])
+
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || "crcmusiccharts"
 const args = process.argv.slice(2).filter((a) => a !== "--")
 const CHECK = args.includes("--check")
@@ -97,6 +104,7 @@ async function seed() {
         manifest.docs[id] = { existed: snap.exists, data: snap.exists ? freezeTimestamps(current) : null }
         const update: Record<string, unknown> = {}
         for (const [k, v] of Object.entries(desired)) {
+            if (DB_OWNED_FIELDS.has(k)) continue
             if (!same(current[k], v)) update[k] = v
         }
         const keys = Object.keys(update)

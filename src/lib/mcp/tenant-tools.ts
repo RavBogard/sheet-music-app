@@ -23,6 +23,8 @@ import type { OrgId } from "@/lib/org/types"
  *                      scheduling.
  *   todayFeed        — none: the feed is a cron and a public file, not a tool.
  *   perform          — none: Perform mode is the browser surface.
+ *   stageMaps        — the 14 stage-map tools (rooms, layouts, plans, preview,
+ *                      finalize, email settings)
  *
  * open_chart_dropzone is not the Drive inbox (it is the batch upload pipeline)
  * and import_drive_folder takes the author's own folder link: both always on.
@@ -58,6 +60,22 @@ export const FEATURE_TOOLS: Readonly<Record<keyof OrgFeatures, readonly string[]
     schedulingEmails: [],
     todayFeed: [],
     perform: [],
+    stageMaps: [
+        "list_stage_rooms",
+        "get_stage_room",
+        "list_stage_layouts",
+        "get_stage_layout",
+        "get_stage_plan",
+        "preview_stage_map",
+        "save_stage_room",
+        "save_stage_layout",
+        "delete_stage_layout",
+        "set_stage_plan",
+        "edit_stage_plan",
+        "finalize_stage_plan",
+        "set_stage_recipients",
+        "enable_stage_emails",
+    ],
 }
 
 /** Tools the tenant's switched-off features remove from its list. */
@@ -94,6 +112,7 @@ const FEATURE_OFF_TEXT: Record<FeatureKey, string> = {
     schedulingEmails: "Scheduling emails are switched off for this organization.",
     todayFeed: "The today feed is switched off for this organization.",
     perform: "Perform mode is switched off for this organization.",
+    stageMaps: "Stage maps are switched off for this organization.",
 }
 
 /** The refusal a gated handler returns: isError with plain text, never a JSON-RPC error. */

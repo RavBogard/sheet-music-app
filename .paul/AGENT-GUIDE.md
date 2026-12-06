@@ -264,6 +264,23 @@ Each musician has a bus (1-5) on the X32. "Turn my vocal up" is a short loop:
    sound engineer. Nothing here can be fixed mid-service, so for a pre-service
    check use `get_bridge_health` (sound engineers can read it).
 
+## Stage maps
+
+A stage map is a room (walls, bima, the house sound patch), a saved layout of
+it (band positions, wedges, chairs, furniture), and one plan per service made
+from a layout, with the people in it.
+
+1. Draft: `set_stage_plan` (setlistId, layoutId). It places people from the
+   setlist's musicians and assignments only where exactly one person matches;
+   read back who is unfilled or ambiguous and ask. Never guess who stands where.
+   Save with dryRun:false, force:true; change the week with `edit_stage_plan`.
+2. Preview: `preview_stage_map` shows the map in the chat ('facilities' for
+   the room set-up, 'sound' for Drew). Show it after every draft or edit.
+3. Read the warnings back (a role with no one, an input used twice, a wedge
+   with no mix) in a short list.
+4. Never finalize unasked. `finalize_stage_plan` takes two calls like the
+   actions above, and only when Daniel says the plan is done.
+
 ## Tool inventory cheat-sheet
 
 - Stage: `propose_setlist_changes`, `commit_staged_changes`
@@ -281,7 +298,8 @@ Each musician has a bus (1-5) on the X32. "Turn my vocal up" is a short loop:
 - Verify: `verify_setlist_charts`, `get_chart_status`,
   `wait_for_setlist_change`
 - Needs a yes (preview first, then `confirmToken`): `notify_band`,
-  `delete_setlist`, `delete_chart`, `delete_template`, `delete_contact`
+  `delete_setlist`, `delete_chart`, `delete_template`, `delete_contact`,
+  `finalize_stage_plan`, `enable_stage_emails`
 - Chart YOU wrote in this chat → `create_chart` mode:'preview' (shows the
   rendered page as an image; nothing saved) until the user approves, then
   mode:'commit' with bondTo — ONLY on the user's word. Revisions: commit again

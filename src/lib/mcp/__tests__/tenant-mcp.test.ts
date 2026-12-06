@@ -72,9 +72,11 @@ const P4_BEFORE = JSON.parse(
 // Multi-tenant phase 5 adds the two tenant-admin collection tools to every
 // tenant's authoring list (registered last, after the authored-chart tools).
 const P5_ADDED = ["create_collection", "set_collection_sharing"]
+// Stage maps (2026-12-06): the stageMaps tools, on for both tenants, registered last.
+const STAGE_ADDED = [...FEATURE_TOOLS.stageMaps]
 const BEFORE = {
-    crc: [...P4_BEFORE.crc, ...P5_ADDED],
-    brotherslazaroff: [...P4_BEFORE.brotherslazaroff, ...P5_ADDED],
+    crc: [...P4_BEFORE.crc, ...P5_ADDED, ...STAGE_ADDED],
+    brotherslazaroff: [...P4_BEFORE.brotherslazaroff, ...P5_ADDED, ...STAGE_ADDED],
 }
 
 const GOLDEN_CRC = fs
@@ -176,7 +178,9 @@ describe("per-tenant MCP tool lists", () => {
         for (const t of [...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS.notifyBand]) expect(tools).not.toContain(t)
         // driveInbox is on for testshul
         for (const t of FEATURE_TOOLS.driveInbox) expect(tools).toContain(t)
-        const removed = new Set([...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS.notifyBand])
+        // stageMaps is off by default (testshul's config leaves it unset).
+        for (const t of FEATURE_TOOLS.stageMaps) expect(tools).not.toContain(t)
+        const removed = new Set([...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS.notifyBand, ...FEATURE_TOOLS.stageMaps])
         expect(tools).toEqual(BEFORE.crc.filter((t) => !removed.has(t)))
     })
 

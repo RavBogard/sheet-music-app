@@ -64,7 +64,7 @@ function isRefusal(value: unknown): boolean {
     return v.ok === false || (v.ok === undefined && typeof v.error === "string")
 }
 
-function freshPreviewHint(tool: ConfirmTool): string {
+export function freshPreviewHint(tool: ConfirmTool): string {
     return `Call ${tool} again WITHOUT confirmToken to get a fresh preview and a new token, show the preview to the person, and only after they say yes call again with that new token.`
 }
 
@@ -80,6 +80,8 @@ const USED_CHECK: Record<ConfirmTool, string> = {
     delete_chart: "Check whether the chart is gone (get_chart_status or list_library) before doing anything else.",
     delete_template: "Check whether the template is gone (get_template) before doing anything else.",
     delete_contact: "Check whether the contact is gone (list_contacts) before doing anything else.",
+    finalize_stage_plan: "Check the plan's revision and status (get_stage_plan) before doing anything else; do not finalize again unless the person wants a new revision.",
+    enable_stage_emails: "Check the stage email setting (get_stage_plan or set_stage_recipients with dryRun) before doing anything else.",
 }
 
 function tokenUsed(tool: ConfirmTool) {
@@ -102,7 +104,7 @@ function keyUnavailable(tool: ConfirmTool) {
 
 type PreviewOutcome = { preview: unknown; pin?: ConfirmPin } | { noop: unknown } | unknown
 
-interface ConfirmedSpec<R> {
+export interface ConfirmedSpec<R> {
     tool: ConfirmTool
     uid: string
     org: OrgId
@@ -132,7 +134,7 @@ function isNoop(out: unknown): out is { noop: unknown } {
     return !!out && typeof out === "object" && "noop" in out
 }
 
-async function confirmed<R>(spec: ConfirmedSpec<R>): Promise<unknown> {
+export async function confirmed<R>(spec: ConfirmedSpec<R>): Promise<unknown> {
     const { tool, uid, org, args } = spec
     const binding: ConfirmBinding = {
         uid,
@@ -246,7 +248,7 @@ function deleteChanged(tool: ConfirmTool, what: string) {
 }
 
 /** The preview as shown to the person: the internal digest is sealed into the token, not displayed. */
-function shown(out: Record<string, unknown>, ...hidden: string[]): Record<string, unknown> {
+export function shown(out: Record<string, unknown>, ...hidden: string[]): Record<string, unknown> {
     const copy: Record<string, unknown> = { ...out }
     for (const k of hidden) delete copy[k]
     return copy

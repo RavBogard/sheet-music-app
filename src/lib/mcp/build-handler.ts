@@ -16,6 +16,7 @@ import {
     registerChartInboxTools,
     registerAuthoredChartTools,
     registerCollectionAdminTools,
+    registerStageMapTools,
 } from "@/lib/mcp/tools"
 import { withInputValidation } from "@/lib/mcp/input-validation"
 import { withScopedBearer } from "@/lib/mcp/scoped-bearer-gate"
@@ -143,6 +144,7 @@ function createSurfaceHandler(
             registerChartInboxTools(server)
             registerAuthoredChartTools(server)
             registerCollectionAdminTools(server)
+            registerStageMapTools(server)
         },
         {
             endpoint,

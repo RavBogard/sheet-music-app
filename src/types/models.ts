@@ -185,6 +185,8 @@ export interface Setlist {
      */
     startsAtLocal?: string
     musicians?: SetlistMusician[] // Who's playing this service
+    /** Stage maps: the setlist's stage plan (`stage_plans/plan__<setlistId>`), once one exists. */
+    stagePlanId?: string
     /** BET-5: the show around a band set (venue, times, set targets). See src/lib/gig/model.ts. */
     gig?: Gig
     isTemplate?: boolean

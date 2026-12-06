@@ -137,7 +137,7 @@ const CRC: OrgConfigInput = {
     locale: { language: "en", direction: "ltr", timeZone: "America/Chicago", calendar: "diaspora", reminderLocalHour: 5, reminderUtcHour: 10 },
     email: { ...crcEmail, fromAddress: "", replyTo: "" },
     legal: { operatorName: "Central Reform Congregation", contactEmail: "music@centralreform.live", useCrcText: true },
-    features: { mixer: true, driveInbox: true, schedulingEmails: true, todayFeed: true, notifyBand: true, perform: true },
+    features: { mixer: true, driveInbox: true, schedulingEmails: true, todayFeed: true, notifyBand: true, perform: true, stageMaps: true },
     // "" means CHART_INBOX_DRIVE_FOLDER_ID, CRC's inbox since before phase 6.
     driveInbox: { folderId: "" },
     library: {
@@ -215,7 +215,7 @@ const BL: OrgConfigInput = {
     // cannot be ruled out (when in doubt, on). mixer: CRC's console (and
     // CRC-only regardless). driveInbox, schedulingEmails: never used by BL (no
     // inbox folder, no Drive-synced rows, no assignment ever made).
-    features: { mixer: false, driveInbox: false, schedulingEmails: false, todayFeed: true, notifyBand: true, perform: true },
+    features: { mixer: false, driveInbox: false, schedulingEmails: false, todayFeed: true, notifyBand: true, perform: true, stageMaps: true },
     driveInbox: { folderId: "" },
     library: {
         collections: [

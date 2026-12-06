@@ -151,6 +151,24 @@ directly. The propose, confirm, commit loop is the trust contract.`
 const INBOX_LINE = `- Chart files from any device: \`get_chart_inbox\`, hand the author the Drive
   folder link, then \`sync_chart_inbox\` once the files are in.`
 
+/** Added to the generated core when the tenant has stage maps on. */
+export const STAGE_MAPS_SECTION = `## Stage maps
+
+A stage map is a room (its walls and house sound patch), a saved layout of it
+(positions, wedges, chairs, furniture), and one plan per setlist made from a
+layout, with the people in it.
+
+1. Draft: \`set_stage_plan\` (setlistId, layoutId). It places people only where
+   exactly one person on the setlist matches; read back who is unfilled or
+   ambiguous and ask. Never guess who stands where. Save with dryRun:false,
+   force:true; change the week with \`edit_stage_plan\`.
+2. Preview: \`preview_stage_map\` shows the map in the chat ('facilities' for
+   the room set-up, 'sound' for the sound engineer). Show it after every draft
+   or edit.
+3. Read the warnings back in a short list.
+4. Never finalize unasked. \`finalize_stage_plan\` takes two calls like the
+   actions above, and only when the author says the plan is done.`
+
 const FEATURE_LABELS: Record<keyof OrgFeatures, string> = {
     perform: "Perform mode",
     mixer: "monitor mixer",
@@ -158,6 +176,7 @@ const FEATURE_LABELS: Record<keyof OrgFeatures, string> = {
     notifyBand: "band notifications",
     schedulingEmails: "scheduling emails",
     todayFeed: "today feed",
+    stageMaps: "stage maps",
 }
 
 const LANGUAGE_NAMES: Record<string, string> = { en: "English", he: "Hebrew" }
@@ -219,6 +238,7 @@ export function renderTenantGuide({ config, authors }: TenantGuideFacts): string
     if (features.driveInbox) {
         core = core.replace("- A Drive folder the author already has:", `${INBOX_LINE}\n- A Drive folder the author already has:`)
     }
+    if (features.stageMaps) core = `${core}\n\n${STAGE_MAPS_SECTION}`
 
     const parts = [`# Agent Guide — ${name}`, intro, `## About ${name}\n\n${facts.join("\n")}`]
     const own = config.agentGuide.trim()
