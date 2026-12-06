@@ -29,6 +29,15 @@ const STATE_SCHEMA_VERSION = 1
 /** Commands whose `value` is a fader level (0..1). */
 const LEVEL_COMMANDS = new Set(["set_send_level", "set_bus_master", "set_matrix_fader"])
 
+/**
+ * Type of the bridge's own self-addressed listener canary doc in
+ * `monitor-live/commands/pending`. The bridge writes it with the admin SDK
+ * (rules do not apply), so `firestore.rules` needs no change: clients can still
+ * only create the six real command types. The listener short-circuits it before
+ * the command queue, so it is never authorized, acked or applied.
+ */
+export const CANARY_COMMAND_TYPE = "__canary"
+
 interface PendingCommand {
     type: string
     busIndex?: number
@@ -45,6 +54,17 @@ export class FirestoreTransport {
     private config: ConfigManager
     private ackWriter: AckWriter
     private commandUnsub: (() => void) | null = null
+    private readonly startedAtMs = Date.now()
+
+    // Command-listener canary (W4). `commandCanarySentAt` = when the last canary
+    // doc was written; `commandListenerOkAt` = when our own listener last saw one
+    // come back. sentAt > okAt means the latest canary was never delivered.
+    private canaryDocId: string | null = null
+    private canaryResolve: (() => void) | null = null
+    private canaryInFlight: Promise<boolean> | null = null
+    private listenerRetryTimer: ReturnType<typeof setTimeout> | null = null
+    private commandCanarySentAt = 0
+    private commandListenerOkAt = 0
 
     // B10 — single-writer gate. Only the lease-holding ("active") bridge drains
     // commands and writes state; a standby bridge listens but leaves the work to
@@ -177,7 +197,15 @@ export class FirestoreTransport {
         // B10 — a standby bridge must not write state (the active bridge owns
         // monitor-live/state; two writers would fight over it).
         if (!this.isActiveBridge()) return
-        this.lastStateWrite = Date.now()
+        const writeNow = Date.now()
+        this.lastStateWrite = writeNow
+        // W1 — how long the desk has been silent as of THIS write, on the bridge's
+        // own clock (so consumers need no cross-machine clock agreement). Never
+        // heard from yet counts from process start. `updatedAt` only proves a
+        // write succeeded; this proves (or disproves) the values are being read.
+        const heardAt = this.x32.getLastMessageAt?.() ?? 0
+        const deskHeardAt = heardAt > 0 ? heardAt : null
+        const deskSilentMs = Math.max(0, writeNow - (heardAt > 0 ? heardAt : this.startedAtMs))
         try {
             await this.db.doc("monitor-live/state").set({
                 schemaVersion: STATE_SCHEMA_VERSION,
@@ -187,6 +215,8 @@ export class FirestoreTransport {
                 unconfirmed: this.x32.getUnconfirmed(),
                 bridgeVersion: process.env.BRIDGE_VERSION || "2.0.0",
                 stateSeq: ++this.stateSeq,
+                deskHeardAt,
+                deskSilentMs,
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             })
             this.lastSuccessfulStateWriteAt = Date.now()
@@ -246,6 +276,17 @@ export class FirestoreTransport {
      * Listen for commands from iPads via Firestore.
      */
     private listenForCommands(): void {
+        // Single-flight (re)start: cancel a pending error-retry and drop the old
+        // subscription before subscribing, so two paths can never leave two
+        // live listeners behind.
+        if (this.listenerRetryTimer) {
+            clearTimeout(this.listenerRetryTimer)
+            this.listenerRetryTimer = null
+        }
+        if (this.commandUnsub) {
+            try { this.commandUnsub() } catch { /* already dead */ }
+            this.commandUnsub = null
+        }
         const commandsRef = this.db.collection("monitor-live/commands/pending")
 
         this.commandUnsub = commandsRef
@@ -255,6 +296,11 @@ export class FirestoreTransport {
                     for (const change of snap.docChanges()) {
                         if (change.type === "added") {
                             const data = change.doc.data() as PendingCommand
+                            // W4 — the canary is ours alone: never queue, ack or apply it.
+                            if (data.type === CANARY_COMMAND_TYPE) {
+                                this.onCanaryDoc(change.doc.ref)
+                                continue
+                            }
                             // B4 — capture the Firestore server-assigned create time
                             // (one clock for every client) as the authoritative
                             // ordering/staleness basis. Fall back to the client
@@ -268,11 +314,90 @@ export class FirestoreTransport {
                 (err) => {
                     console.error("[Transport] Command listener error:", err.message)
                     // Re-establish listener after a delay
-                    setTimeout(() => this.listenForCommands(), 5000)
+                    if (this.listenerRetryTimer) clearTimeout(this.listenerRetryTimer)
+                    this.listenerRetryTimer = setTimeout(() => {
+                        this.listenerRetryTimer = null
+                        this.listenForCommands()
+                    }, 5000)
                 }
             )
 
         console.log("[Transport] Listening for iPad commands")
+    }
+
+    private onCanaryDoc(ref: admin.firestore.DocumentReference): void {
+        // Another bridge's canary (or a leftover from a crashed run): not ours to
+        // confirm or delete; cleanupStaleCommands sweeps old ones.
+        if (ref.id !== this.canaryDocId) return
+        this.commandListenerOkAt = Date.now()
+        this.canaryDocId = null
+        const resolve = this.canaryResolve
+        this.canaryResolve = null
+        resolve?.()
+        void Promise.resolve(ref.delete()).catch(() => { /* swept later */ })
+    }
+
+    /**
+     * W4 — prove the command listener is still delivering. Writes a self-addressed
+     * canary doc to `commands/pending` and waits for our own listener to see it.
+     * Resolves true when it came back, false when the write failed or nothing
+     * arrived within `timeoutMs`. On failure the listener is torn down and
+     * re-established (a silently stalled stream is otherwise permanent). Active
+     * bridge only; a standby returns true without writing.
+     */
+    runCommandCanary(timeoutMs = 8_000): Promise<boolean> {
+        if (!this.isActiveBridge()) return Promise.resolve(true)
+        // Single-flight: a second caller (lease promotion, a stalled earlier run)
+        // shares the run already in progress instead of clobbering its state.
+        if (this.canaryInFlight) return this.canaryInFlight
+        const run = this.doCommandCanary(timeoutMs).finally(() => {
+            this.canaryInFlight = null
+        })
+        this.canaryInFlight = run
+        return run
+    }
+
+    private async doCommandCanary(timeoutMs: number): Promise<boolean> {
+        const ref = this.db.collection("monitor-live/commands/pending").doc()
+        this.canaryDocId = ref.id
+        this.commandCanarySentAt = Date.now()
+        let timer: ReturnType<typeof setTimeout> | null = null
+        // ONE deadline covers the write and the wait, so a degraded Firestore
+        // cannot stall the heartbeat that calls this.
+        const deadline = new Promise<boolean>((resolve) => {
+            timer = setTimeout(() => resolve(false), timeoutMs)
+        })
+        const arrived = new Promise<boolean>((resolve) => {
+            this.canaryResolve = () => resolve(true)
+        })
+        const attempt = (async () => {
+            try {
+                await ref.set({ type: CANARY_COMMAND_TYPE, uid: "bridge", createdAt: Date.now() })
+            } catch (err) {
+                console.warn("[Transport] Canary write failed:", (err as Error).message)
+                return false
+            }
+            return arrived
+        })()
+        const ok = await Promise.race([attempt, deadline])
+        if (timer) clearTimeout(timer)
+        this.canaryResolve = null
+        this.canaryDocId = null
+        if (!ok) {
+            console.warn("[Transport] Command listener did not deliver the canary — re-establishing it")
+            this.restartCommandListener()
+            void Promise.resolve(ref.delete()).catch(() => { /* swept later */ })
+        }
+        return ok
+    }
+
+    /** W4 — epoch ms of the last canary sent / seen back (0 = never). */
+    getCommandCanary(): { sentAt: number; okAt: number } {
+        return { sentAt: this.commandCanarySentAt, okAt: this.commandListenerOkAt }
+    }
+
+    private restartCommandListener(): void {
+        this.listenForCommands()
     }
 
     private queueCommand(cmd: PendingCommand, ref: admin.firestore.DocumentReference, serverCreateMs: number): void {
@@ -649,7 +774,7 @@ export class FirestoreTransport {
         // primitives — see firestore.rules monitor-live/commands/pending). So this
         // check is the only thing verifying a user owns the bus they're driving;
         // if it is removed or weakened, any member could control any bus.
-        const userBus = this.config.getUserBus(cmd.uid)
+        const userBuses = this.config.getUserBuses(cmd.uid)
 
         // Admin/sound-engineer privilege (cached — see getIsEngineer / BR-01).
         const isEngineer = await this.getIsEngineer(cmd.uid)
@@ -659,7 +784,7 @@ export class FirestoreTransport {
         }
 
         if (cmd.busIndex !== undefined) {
-            return isEngineer || userBus === cmd.busIndex
+            return isEngineer || userBuses.includes(cmd.busIndex)
         }
 
         return false
@@ -672,7 +797,7 @@ export class FirestoreTransport {
      * entirely. A failed read fails CLOSED (engineer=false) for that command
      * and is NOT cached, so the next command retries — preserving the original
      * per-command behavior on transient Firestore errors. Bus-ownership (via
-     * config.getUserBus) is unaffected by a read failure, exactly as before.
+     * config.getUserBuses) is unaffected by a read failure, exactly as before.
      */
     private async getIsEngineer(uid: string): Promise<boolean> {
         const now = Date.now()
@@ -795,6 +920,10 @@ export class FirestoreTransport {
     }
 
     stop(): void {
+        if (this.listenerRetryTimer) {
+            clearTimeout(this.listenerRetryTimer)
+            this.listenerRetryTimer = null
+        }
         if (this.commandUnsub) {
             this.commandUnsub()
             this.commandUnsub = null

@@ -102,7 +102,10 @@ function makeX32() {
 
 function makeConfig(getUserBus: (uid: string) => number | null): ConfigManager {
     return {
-        getUserBus,
+        getUserBuses: (uid: string) => {
+            const b = getUserBus(uid)
+            return b == null ? [] : [b]
+        },
         getConfig: () => ({ monitorBuses: [1, 2, 3, 4, 5], ceilings: ceilingsDoc }),
     } as unknown as ConfigManager
 }

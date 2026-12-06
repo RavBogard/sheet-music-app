@@ -23,7 +23,7 @@ import {
 import { MixerSnapshot, MonitorConfig } from "@/types/monitor"
 import { coerceMixerSnapshot } from "@/lib/monitor/coerce-state"
 import { commandTargetKey } from "@/lib/monitor/target-key"
-import { firestoreDateToMillis } from "@/lib/monitor/state-freshness"
+import { effectiveStateTime, firestoreDateToMillis } from "@/lib/monitor/state-freshness"
 import { logger } from "@/lib/logger"
 
 export type ConnectionStatus = "disconnected" | "connecting" | "connected" | "error"
@@ -182,7 +182,7 @@ export class FirestoreMonitorClient {
                 // so a corrupted (array→map) `buses` degrades identically here
                 // and on the MCP side. C-6: capture the bridge's own write time.
                 const parsed = coerceMixerSnapshot(data)
-                const stateUpdatedAt = firestoreDateToMillis(data.updatedAt)
+                const stateUpdatedAt = firestoreDateToMillis(effectiveStateTime(data.updatedAt, data.deskSilentMs))
 
                 this._snapshotCount++
 
