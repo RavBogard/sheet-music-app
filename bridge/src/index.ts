@@ -32,6 +32,7 @@ import type { BridgeControl, MonitorConfig } from "./types"
 import { AutoSnapshotWriter, fetchTodayServices } from "./auto-snapshots"
 import { publishActiveHeartbeat } from "./heartbeat-health"
 import { wireConnectionPublishing } from "./connection-publish"
+import { createReconnectGuard } from "./reconnect-guard"
 import { detectWatchdogInstalled, isLaunchReason, type LaunchReason } from "./launch-info"
 
 /**
@@ -184,6 +185,34 @@ async function main() {
         port: x32Port,
     })
 
+    // 5. X32 reconnect handling — re-sync state when mixer comes back
+    // B1 — CRASH GUARD. An EventEmitter "error" with NO listener THROWS → uncaught
+    // → the bridge process crashes with no relaunch. The most plausible unattended
+    // trigger is exactly this window's scenario: the board powers off while the
+    // bridge keeps probing it, Windows delivers UDP ECONNRESET to the socket, and
+    // x32-client emits "error" (x32-client.ts socket "error" handler). Attaching a
+    // listener turns that fatal path into a swallowed log; the keepalive/health
+    // loop + reconnect machinery handle the actual recovery. Pure-additive, zero
+    // behavior change when healthy. Highest-value fix in this build.
+    x32.on("error", (err: Error) => {
+        console.error(
+            "[Bridge] X32 socket error (swallowed — reconnect loop will recover):",
+            err?.message ?? String(err),
+        )
+    })
+    x32.on("disconnected", () => {
+        console.warn("[Bridge] X32 connection lost — fader changes will not work until reconnected")
+    })
+    // The reconnect handler is attached BEFORE the first connect so a reconnect
+    // during start-up is not missed; the guard defers the resync until start-up
+    // is done (markInitialised, below), then resyncs once if one was seen.
+    const reconnectGuard = createReconnectGuard(async () => {
+        console.log("[Bridge] X32 reconnected — resyncing mixer state")
+        // Current bus list, not the one captured at startup (config may have changed).
+        await x32.syncFullState(config.getConfig().monitorBuses)
+    })
+    x32.on("reconnected", reconnectGuard.onReconnected)
+
     try {
         await x32.connect()
     } catch (err) {
@@ -273,29 +302,6 @@ async function main() {
         console.warn("[Bridge] ⚠ Could not detect local IP — iPads will use the last saved bridge URL")
     }
 
-    // 5. X32 reconnect handling — re-sync state when mixer comes back
-    // B1 — CRASH GUARD. An EventEmitter "error" with NO listener THROWS → uncaught
-    // → the bridge process crashes with no relaunch. The most plausible unattended
-    // trigger is exactly this window's scenario: the board powers off while the
-    // bridge keeps probing it, Windows delivers UDP ECONNRESET to the socket, and
-    // x32-client emits "error" (x32-client.ts socket "error" handler). Attaching a
-    // listener turns that fatal path into a swallowed log; the keepalive/health
-    // loop + reconnect machinery handle the actual recovery. Pure-additive, zero
-    // behavior change when healthy. Highest-value fix in this build.
-    x32.on("error", (err: Error) => {
-        console.error(
-            "[Bridge] X32 socket error (swallowed — reconnect loop will recover):",
-            err?.message ?? String(err),
-        )
-    })
-    x32.on("disconnected", () => {
-        console.warn("[Bridge] X32 connection lost — fader changes will not work until reconnected")
-    })
-    x32.on("reconnected", async () => {
-        console.log("[Bridge] X32 reconnected — resyncing mixer state")
-        // Current bus list, not the one captured at startup (config may have changed).
-        await x32.syncFullState(config.getConfig().monitorBuses)
-    })
     // W2 — loss and recovery reach Firestore immediately, not on the next 60s tick.
     wireConnectionPublishing(x32, {
         isActive: () => leaseHeld,
@@ -553,6 +559,9 @@ async function main() {
     setInterval(() => {
         console.log(`[Bridge] Monitor Active | X32: ${x32.isConnected() ? "✓" : "✗"}`)
     }, 60000)
+
+    // Start-up is done: let a deferred reconnect resync run (once) and later ones run at once.
+    await reconnectGuard.markInitialised()
 
     // Graceful shutdown
     const shutdown = async () => {

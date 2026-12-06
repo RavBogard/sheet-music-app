@@ -254,6 +254,10 @@ function withFlags(capture: Print, f: OrgFeatures): Print {
         out.drawer = (out.drawer as string[]).map(relink)
         out.openSetlistGoesTo = "/setlists"
     }
+    if (!f.stageMaps) {
+        out.desktopNav = without(out.desktopNav, "Stage maps -> /stage")
+        out.drawer = without(out.drawer, "Stage maps -> /stage")
+    }
     // todayFeed has no browser UI (the feed is a cron and a public file).
     return out
 }

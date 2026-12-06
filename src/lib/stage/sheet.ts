@@ -1,4 +1,5 @@
 import crypto from "node:crypto"
+import { logger } from "@/lib/logger"
 import { getStorage } from "firebase-admin/storage"
 import { renderViaRoute, type RenderFailure, type RenderedChart } from "@/lib/chart-render/render-client"
 import { inputList, monitorList, seatingSummary } from "./derive"
@@ -150,6 +151,42 @@ function bucket() {
     return getStorage().bucket(name)
 }
 
+/** The slice of a storage bucket the sheet store uses (a mock in tests). */
+export interface SheetBucket {
+    file(path: string): {
+        save(data: Buffer, opts: object): Promise<unknown>
+        getSignedUrl(opts: object): Promise<[string]>
+    }
+    getFiles(opts: { prefix: string }): Promise<[Array<{ name: string; delete(): Promise<unknown> }>, ...unknown[]]>
+}
+
+/** `stage-sheets/<orgId>/<planId>/` — one folder per plan, so a plan's old sheets go by prefix. */
+export function stageSheetPrefix(org: string, setlistId: string): string {
+    return `${STAGE_SHEET_PREFIX}/${org}/${setlistId}/`
+}
+
+/** A sheet is named `<written-at-ms>-<id>.pdf`. One still inside its download link's lifetime is
+ * kept, so drawing a second view does not break the link just handed out for the first. */
+function isPastDownloadWindow(fileName: string, now = Date.now()): boolean {
+    const writtenAt = Number(fileName.split("-")[0])
+    return !Number.isFinite(writtenAt) || now - writtenAt > STAGE_SHEET_URL_TTL_MS
+}
+
+/** Removes the plan's earlier sheets once their download links have run out. Best effort: a failure is logged, never thrown. */
+export async function deleteOldStageSheets(b: SheetBucket, org: string, setlistId: string): Promise<void> {
+    const prefix = stageSheetPrefix(org, setlistId)
+    try {
+        const [files] = await b.getFiles({ prefix })
+        await Promise.all(
+            files
+                .filter((f) => f.name.startsWith(prefix) && isPastDownloadWindow(f.name.slice(prefix.length)))
+                .map((f) => f.delete().catch((err) => logger.warn("[stage] old sheet delete failed", { name: f.name, err: err instanceof Error ? err.message : String(err) }))),
+        )
+    } catch (err) {
+        logger.warn("[stage] listing old sheets failed", { prefix, err: err instanceof Error ? err.message : String(err) })
+    }
+}
+
 export interface StoredSheet {
     downloadUrl: string
     storagePath: string
@@ -157,9 +194,11 @@ export interface StoredSheet {
 }
 
 /** Writes the PDF and mints a 10-minute v4 signed read URL (the gig packet's pattern). */
-export async function storeStageSheet(setlistId: string, bytes: Buffer, meta: Record<string, string>): Promise<StoredSheet> {
-    const path = `${STAGE_SHEET_PREFIX}/${setlistId}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.pdf`
-    const file = bucket().file(path)
+export async function storeStageSheet(org: string, setlistId: string, bytes: Buffer, meta: Record<string, string>, bucketOverride?: SheetBucket): Promise<StoredSheet> {
+    const b = bucketOverride ?? bucket()
+    await deleteOldStageSheets(b, org, setlistId)
+    const path = `${stageSheetPrefix(org, setlistId)}${Date.now()}-${crypto.randomUUID().slice(0, 8)}.pdf`
+    const file = b.file(path)
     await file.save(bytes, { contentType: "application/pdf", metadata: { contentType: "application/pdf", metadata: meta } })
     const expires = Date.now() + STAGE_SHEET_URL_TTL_MS
     const [url] = await file.getSignedUrl({ action: "read", version: "v4", expires })

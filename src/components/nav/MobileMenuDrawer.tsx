@@ -4,7 +4,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
     Home, Library, ListMusic, Radio, Settings,
-    ShieldAlert, FileText, LogOut, User, Building2,
+    ShieldAlert, FileText, LogOut, User, Building2, LayoutDashboard,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar"
@@ -40,6 +40,7 @@ export function MobileMenuDrawer({ open, onOpenChange }: MobileMenuDrawerProps) 
     // Multi-tenant phase 6: the mixer (crc only) and Perform are tenant flags.
     const mixerOn = useFeature("mixer")
     const performOn = useFeature("perform")
+    const stageMapsOn = useFeature("stageMaps")
 
     // Tenant role from useAuth (multi-tenant phase 2)
 
@@ -66,6 +67,7 @@ export function MobileMenuDrawer({ open, onOpenChange }: MobileMenuDrawerProps) 
         { label: t("nav.setlists"), href: setlistsHref, icon: ListMusic, show: true },
         { label: t("nav.library"), href: "/library", icon: Library, show: isMember },
         { label: t("nav.monitor"), href: "/monitor", icon: Radio, show: mixerOn && hasMonitorAccess },
+        { label: t("nav.stageMaps"), href: "/stage", icon: LayoutDashboard, show: stageMapsOn && isBandLeader },
     ]
 
     const secondaryItems: MenuItem[] = [

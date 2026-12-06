@@ -4,6 +4,7 @@
     "schedule": { "where": "Desktop header nav link, mobile tab bar button (label and accessible label) and mobile menu item: the musicians' schedule page", "who": "musicians", "maxLength": 12 },
     "library": { "where": "Desktop header nav link and mobile menu item: the chart library", "who": "members", "maxLength": 14, "context": "library of charts (sheet music)" },
     "monitor": { "where": "Desktop header nav link, mobile tab bar button and mobile menu item: the wedge monitor mixer", "who": "musicians with mixer access", "maxLength": 12, "context": "monitor = the wedge (stage monitor) mixer, not a computer screen" },
+    "stageMaps": { "where": "Desktop header nav link and mobile menu item: the stage maps rooms page", "who": "leaders, where the stage maps feature is on", "maxLength": 16, "context": "stage map = a drawing of where people and equipment go on the stage" },
     "settings": { "where": "Desktop user menu item and mobile menu item: the Settings page", "who": "everyone signed in", "maxLength": 20 },
     "manage": { "where": "Desktop user menu item and mobile menu item: the band leaders' management console", "who": "leaders", "maxLength": 20 },
     "platform": { "where": "Desktop user menu item and mobile menu item: the platform owner's console", "who": "admins (platform owner)", "maxLength": 20 },

@@ -61,6 +61,7 @@ export function DesktopHeader(props: AppNavigationProps) {
     // Multi-tenant phase 6: the mixer (crc only) and Perform are tenant flags.
     const mixerOn = useFeature("mixer")
     const performOn = useFeature("perform")
+    const stageMapsOn = useFeature("stageMaps")
 
     // Search
     const [searchQuery, setSearchQuery] = useState("")
@@ -84,6 +85,7 @@ export function DesktopHeader(props: AppNavigationProps) {
         { label: t("nav.library"), href: "/library", show: isMember },
         { label: t("nav.manage"), href: "/manage", show: isBandLeader },
         { label: t("nav.monitor"), href: "/monitor", show: mixerOn && hasMonitorAccess },
+        { label: t("nav.stageMaps"), href: "/stage", show: stageMapsOn && isBandLeader },
     ]
 
     const searchResults = searchQuery.length > 1
