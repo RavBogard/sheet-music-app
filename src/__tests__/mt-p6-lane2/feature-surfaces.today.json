@@ -50,13 +50,15 @@
         "Setlists -> /setlists",
         "Library -> /library",
         "Manage -> /manage",
-        "Monitor -> /monitor"
+        "Monitor -> /monitor",
+        "Stage maps -> /stage"
       ],
       "drawer": [
         "Dashboard -> /",
         "Setlists -> /setlists",
         "Library -> /library",
         "Monitor -> /monitor",
+        "Stage maps -> /stage",
         "Settings -> /settings",
         "Manage -> /manage"
       ],
@@ -133,13 +135,15 @@
         "Setlists -> /setlists",
         "Library -> /library",
         "Manage -> /manage",
-        "Monitor -> /monitor"
+        "Monitor -> /monitor",
+        "Stage maps -> /stage"
       ],
       "drawer": [
         "Dashboard -> /",
         "Setlists -> /setlists",
         "Library -> /library",
         "Monitor -> /monitor",
+        "Stage maps -> /stage",
         "Settings -> /settings",
         "Manage -> /manage"
       ],
