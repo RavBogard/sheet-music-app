@@ -63,6 +63,12 @@ export interface BridgeStatus {
 export interface BusAssignment {
     userId: string
     userName: string
+    source?: "stage-map" | "manual"   // absent = manual (today's entries)
+    setlistId?: string                // stage-map only
+    planRevision?: number
+    positionId?: string               // position item id in the plan
+    startsAt?: number                 // epoch ms; grant not valid before
+    expiresAt?: number                // epoch ms; grant not valid after
 }
 
 export interface ChannelInfo {

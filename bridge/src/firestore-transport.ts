@@ -96,6 +96,11 @@ export class FirestoreTransport {
     // clock for all clients — NOT the iPad wall-clock `createdAt`, which skews
     // across machines and broke ordering + the staleness cutoff.
     private latestCommandTimestamps: Map<string, number> = new Map();
+    // Desk-sync: wall-clock ms of the last send/master command executed per bus.
+    // A usual-mix load is skipped when its bus was moved by command since the
+    // load's notBefore. The bridge's own load writes bypass the command path,
+    // so they never show up here.
+    private busTouchedAt: Map<number, number> = new Map()
     // Batch processing state. `serverCreateMs` is the B4 server-relative receipt
     // time captured from the command doc's createTime.
     private pendingCommandQueue: { cmd: PendingCommand, ref: admin.firestore.DocumentReference, serverCreateMs: number }[] = [];
@@ -616,6 +621,16 @@ export class FirestoreTransport {
                 }
             }
 
+            if (
+                (cmd.type === "set_bus_master" ||
+                    cmd.type === "set_bus_on" ||
+                    cmd.type === "set_send_level" ||
+                    cmd.type === "set_send_on") &&
+                typeof cmd.busIndex === "number"
+            ) {
+                this.busTouchedAt.set(cmd.busIndex, Date.now())
+            }
+
             // Execute the command on the X32
             switch (cmd.type) {
                 case "set_bus_master":
@@ -650,6 +665,12 @@ export class FirestoreTransport {
             void this.ackWriter.write(commandId, "rejected", { reason: (err as Error).message, uid: cmd.uid })
             batch.update(ref, { error: (err as Error).message, processedAt: Date.now() })
         }
+    }
+
+    /** True if a send or master on `bus` was set by command at or after `sinceMs`. */
+    wasBusTouchedSince(bus: number, sinceMs: number): boolean {
+        const t = this.busTouchedAt.get(bus)
+        return t !== undefined && t >= sinceMs
     }
 
     /**

@@ -10,7 +10,7 @@ vi.mock("firebase-admin", () => ({
     firestore: vi.fn(() => ({})),
 }))
 
-import { ConfigManager } from "../config"
+import { ConfigManager, activeOccupants } from "../config"
 import type { BusAssignment, MonitorConfig } from "../types"
 
 type BusAssignments = MonitorConfig["busAssignments"]
@@ -76,5 +76,40 @@ describe("ConfigManager.getUserBus — array-aware bus assignment (BR-04)", () =
         // has-bus access → command rejected as "Unauthorized").
         expect(cm.isAuthorized("uid-guitar", "musician", false)).toBe(true)
         expect(cm.isAuthorized("uid-nobody", "musician", false)).toBe(false)
+    })
+})
+
+describe("grant windows: an expired or not-yet-started grant gives no control", () => {
+    const NOW = 1_000_000
+    const windowed = (startsAt?: number, expiresAt?: number): BusAssignment => ({
+        userId: "uid-w",
+        userName: "W",
+        source: "stage-map",
+        startsAt,
+        expiresAt,
+    })
+
+    it("an entry with no window is always active", () => {
+        expect(activeOccupants([guitar], NOW)).toEqual([guitar])
+        expect(activeOccupants(guitar, 0)).toEqual([guitar])
+        expect(activeOccupants(null, NOW)).toEqual([])
+    })
+
+    it("filters by window, per occupant", () => {
+        const live = windowed(NOW - 10, NOW + 10)
+        const expired = { ...windowed(NOW - 100, NOW - 1), userId: "uid-old" }
+        const future = { ...windowed(NOW + 1, NOW + 100), userId: "uid-new" }
+        expect(activeOccupants([live, expired, future, guitar], NOW).map((a) => a.userId)).toEqual(["uid-w", "uid-guitar"])
+    })
+
+    it("getUserBuses and isAuthorized refuse an expired grant and a future one", () => {
+        const cm = managerWith({ "2": [windowed(NOW - 100, NOW - 1)], "3": [windowed(NOW + 1, NOW + 100)] })
+        expect(cm.getUserBuses("uid-w", NOW)).toEqual([])
+        expect(cm.getUserBuses("uid-w", NOW - 50)).toEqual([2])
+        expect(cm.getUserBuses("uid-w", NOW + 50)).toEqual([3])
+        // Real clock: both windows are long past or not started relative to epoch NOW values
+        const past = managerWith({ "2": [windowed(1, 2)] })
+        expect(past.isAuthorized("uid-w")).toBe(false)
+        expect(past.getUserBus("uid-w")).toBeNull()
     })
 })
