@@ -263,6 +263,13 @@ Each musician has a bus (1-5) on the X32. "Turn my vocal up" is a short loop:
 5. Never touch matrix outputs or another person's bus unless you are an admin or
    sound engineer. Nothing here can be fixed mid-service, so for a pre-service
    check use `get_bridge_health` (sound engineers can read it).
+6. Wedges come from the stage plan. Once a sanctuary plan is final, each person
+   at a wedge controls that mix from 06:00 on the service day until an hour
+   after the service. `assign_monitor_bus` is the override (sound engineer,
+   admins, band leaders): it holds that bus over the plan until it expires.
+   Each person's usual mix is saved after the service (`get_usual_mix`);
+   `undo_usual_mix` puts back last week's, for the caller's own mix only, in two
+   calls. `get_desk_sync` says whether the names and colours are on the console.
 
 ## Stage maps
 

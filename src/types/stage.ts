@@ -24,8 +24,10 @@ export interface StageRoom {
     base: BaseShape[]
     /** The room's permanent sound system. */
     patch: HousePatch
-    /** CRC sanctuary only; reserved for the monitors project. */
+    /** CRC sanctuary only: final plans here drive wedge control and the desk plan (DESIGN-MONITORS.md). */
     consoleLinked?: boolean
+    /** The console scene for this room, when a layout names none (monitors slice D). */
+    consoleScene?: ConsoleScene
     updatedAt: FirestoreDate
     updatedBy: string
     rev: number
@@ -67,6 +69,16 @@ export interface PatchInput {
     device?: string
     socket?: string
     notes?: string
+    /** A fixed console strip name; when set, the desk plan uses it instead of "first name + instrument". */
+    consoleName?: string
+    /** false = never brought up in a usual-mix load (open lectern, ark and choir mics). Absent = safe. */
+    wedgeSafe?: boolean
+}
+
+/** A console scene slot and the name it must carry before it may be recalled. */
+export interface ConsoleScene {
+    slot: number
+    name: string
 }
 
 export type PatchOutputKind = "wedge" | "main" | "sub" | "fill" | "matrix" | "record" | "stream" | "other"
@@ -108,6 +120,8 @@ export interface StageLayout {
     serviceTypes?: string[]
     items: StageItem[]
     notes?: string
+    /** This layout's own console scene, overriding the room's. */
+    consoleScene?: ConsoleScene
     updatedAt: FirestoreDate
     updatedBy: string
     rev: number

@@ -2180,10 +2180,10 @@
    "annotations/readOnlyHint": true,
    "annotations/openWorldHint": false
   },
-  "3d19283bec696970f7be53fba8c6fc3da4ef97ff9f2e1dee6942276d0f3fc36a": {
+  "62b8586ee66cc3347dfce51a52b0a78f8cb0d75ceefd7c52abdee71e14eea174": {
    "name": "assign_monitor_bus",
    "title": "Assign someone to a monitor bus",
-   "description": "sha256:293dbd54dc9c5863",
+   "description": "sha256:ceeefd7b37332764",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/busIndex/type": "integer",
@@ -2203,10 +2203,10 @@
    "annotations/openWorldHint": false,
    "annotations/idempotentHint": true
   },
-  "58e63c4995bb4d0beae0495357c3217136703348364908aaca3e88db81672153": {
+  "62ebde7e3d820eb7f30e98d4e973534fa5f52aee32b9ac280c0b7ab72f7b3e7c": {
    "name": "unassign_monitor_bus",
    "title": "Remove someone from a monitor bus",
-   "description": "sha256:69b36e5d46937095",
+   "description": "sha256:81e3031025914223",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/busIndex/type": "integer",
@@ -3487,7 +3487,7 @@
    "annotations/readOnlyHint": true,
    "annotations/openWorldHint": false
   },
-  "aa658d44bcd1647db5446eb798e071b397c408ba9da3fed8a3aed5f9f2fe219e": {
+  "c3a0a7e1724f7a81d4b1cc3782767c6c674f00bc5d8415eb01fb3893381ed07d": {
    "name": "save_stage_room",
    "title": "Save a stage room",
    "description": "sha256:cd1d5c7c184c942e",
@@ -3584,6 +3584,12 @@
    "inputSchema/properties/patch/properties/inputs/items/properties/socket/maxLength": 120,
    "inputSchema/properties/patch/properties/inputs/items/properties/notes/type": "string",
    "inputSchema/properties/patch/properties/inputs/items/properties/notes/maxLength": 500,
+   "inputSchema/properties/patch/properties/inputs/items/properties/consoleName/description": "Fixed console strip name, at most 12 characters",
+   "inputSchema/properties/patch/properties/inputs/items/properties/consoleName/type": "string",
+   "inputSchema/properties/patch/properties/inputs/items/properties/consoleName/minLength": 1,
+   "inputSchema/properties/patch/properties/inputs/items/properties/consoleName/maxLength": 12,
+   "inputSchema/properties/patch/properties/inputs/items/properties/wedgeSafe/description": "false: never brought up when a usual mix loads (open lectern, ark, choir mics)",
+   "inputSchema/properties/patch/properties/inputs/items/properties/wedgeSafe/type": "boolean",
    "inputSchema/properties/patch/properties/inputs/items/required/0": "id",
    "inputSchema/properties/patch/properties/inputs/items/required/1": "source",
    "inputSchema/properties/patch/properties/outputs/default": "[]",
@@ -4037,7 +4043,7 @@
    "annotations/destructiveHint": false,
    "annotations/openWorldHint": false
   },
-  "b4772c861ed00bc89c6a4435c374d70e34035d20cb8013edb914d58c7fa26a63": {
+  "7ceca3ea6b54bc7080c7e6bd7798712e9fb48f58097919835ca0c97d033f4d7a": {
    "name": "edit_stage_plan",
    "title": "Edit a stage plan",
    "description": "sha256:0861e74337417dd2",
@@ -4421,6 +4427,12 @@
    "inputSchema/properties/ops/items/oneOf/6/properties/input/properties/socket/maxLength": 120,
    "inputSchema/properties/ops/items/oneOf/6/properties/input/properties/notes/type": "string",
    "inputSchema/properties/ops/items/oneOf/6/properties/input/properties/notes/maxLength": 500,
+   "inputSchema/properties/ops/items/oneOf/6/properties/input/properties/consoleName/description": "Fixed console strip name, at most 12 characters",
+   "inputSchema/properties/ops/items/oneOf/6/properties/input/properties/consoleName/type": "string",
+   "inputSchema/properties/ops/items/oneOf/6/properties/input/properties/consoleName/minLength": 1,
+   "inputSchema/properties/ops/items/oneOf/6/properties/input/properties/consoleName/maxLength": 12,
+   "inputSchema/properties/ops/items/oneOf/6/properties/input/properties/wedgeSafe/description": "false: never brought up when a usual mix loads (open lectern, ark, choir mics)",
+   "inputSchema/properties/ops/items/oneOf/6/properties/input/properties/wedgeSafe/type": "boolean",
    "inputSchema/properties/ops/items/oneOf/6/properties/input/required/0": "id",
    "inputSchema/properties/ops/items/oneOf/6/properties/input/required/1": "source",
    "inputSchema/properties/ops/items/oneOf/6/required/0": "op",
@@ -4534,6 +4546,45 @@
    "annotations/readOnlyHint": false,
    "annotations/destructiveHint": false,
    "annotations/openWorldHint": true
+  },
+  "e76e3b3a109d213c0be44fed4285e431335bd8446e00ee626071f011233250ba": {
+   "name": "get_usual_mix",
+   "title": "Get a usual wedge mix",
+   "description": "sha256:b63345f5c3e35d50",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties/uid/description": "Whose usual mix; omit for your own",
+   "inputSchema/properties/uid/type": "string",
+   "inputSchema/properties/uid/minLength": 1,
+   "annotations/title": "Get a usual wedge mix",
+   "annotations/readOnlyHint": true,
+   "annotations/openWorldHint": false
+  },
+  "9ae21392359b3e8606633f7b178488921c653ec4f23923823897981adf45fccf": {
+   "name": "get_desk_sync",
+   "title": "Check the desk plan on the console",
+   "description": "sha256:dd94941c775c2a3d",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties": "{}",
+   "annotations/title": "Check the desk plan on the console",
+   "annotations/readOnlyHint": true,
+   "annotations/openWorldHint": false
+  },
+  "c3a909d0ccb7922ff4eb1c8ddc6e77200314c7e6095c50dec3373f7b4265a14f": {
+   "name": "undo_usual_mix",
+   "title": "Undo your usual mix to last week's",
+   "description": "sha256:2326b17110feb930",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties/confirmToken/description": "sha256:99da3c17d4da4d90",
+   "inputSchema/properties/confirmToken/type": "string",
+   "inputSchema/properties/confirmToken/minLength": 1,
+   "inputSchema/properties/confirmToken/maxLength": 1024,
+   "annotations/title": "Undo your usual mix to last week's",
+   "annotations/readOnlyHint": false,
+   "annotations/destructiveHint": false,
+   "annotations/openWorldHint": false
   },
   "84356b9fca2fcf8dc1c225aa5046b9912df6a731d29e57bf1b5879d6b611c797": {
    "name": "list_setlists",
@@ -6874,11 +6925,11 @@
    },
    {
     "name": "assign_monitor_bus",
-    "sha": "3d19283bec696970f7be53fba8c6fc3da4ef97ff9f2e1dee6942276d0f3fc36a"
+    "sha": "62b8586ee66cc3347dfce51a52b0a78f8cb0d75ceefd7c52abdee71e14eea174"
    },
    {
     "name": "unassign_monitor_bus",
-    "sha": "58e63c4995bb4d0beae0495357c3217136703348364908aaca3e88db81672153"
+    "sha": "62ebde7e3d820eb7f30e98d4e973534fa5f52aee32b9ac280c0b7ab72f7b3e7c"
    },
    {
     "name": "get_bridge_health",
@@ -7086,7 +7137,7 @@
    },
    {
     "name": "save_stage_room",
-    "sha": "aa658d44bcd1647db5446eb798e071b397c408ba9da3fed8a3aed5f9f2fe219e"
+    "sha": "c3a0a7e1724f7a81d4b1cc3782767c6c674f00bc5d8415eb01fb3893381ed07d"
    },
    {
     "name": "save_stage_layout",
@@ -7102,7 +7153,7 @@
    },
    {
     "name": "edit_stage_plan",
-    "sha": "b4772c861ed00bc89c6a4435c374d70e34035d20cb8013edb914d58c7fa26a63"
+    "sha": "7ceca3ea6b54bc7080c7e6bd7798712e9fb48f58097919835ca0c97d033f4d7a"
    },
    {
     "name": "finalize_stage_plan",
@@ -7119,6 +7170,18 @@
    {
     "name": "generate_stage_sheet",
     "sha": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b"
+   },
+   {
+    "name": "get_usual_mix",
+    "sha": "e76e3b3a109d213c0be44fed4285e431335bd8446e00ee626071f011233250ba"
+   },
+   {
+    "name": "get_desk_sync",
+    "sha": "9ae21392359b3e8606633f7b178488921c653ec4f23923823897981adf45fccf"
+   },
+   {
+    "name": "undo_usual_mix",
+    "sha": "c3a909d0ccb7922ff4eb1c8ddc6e77200314c7e6095c50dec3373f7b4265a14f"
    }
   ],
   "authoring:brotherslazaroff": [
@@ -7556,7 +7619,7 @@
    },
    {
     "name": "save_stage_room",
-    "sha": "aa658d44bcd1647db5446eb798e071b397c408ba9da3fed8a3aed5f9f2fe219e"
+    "sha": "c3a0a7e1724f7a81d4b1cc3782767c6c674f00bc5d8415eb01fb3893381ed07d"
    },
    {
     "name": "save_stage_layout",
@@ -7572,7 +7635,7 @@
    },
    {
     "name": "edit_stage_plan",
-    "sha": "b4772c861ed00bc89c6a4435c374d70e34035d20cb8013edb914d58c7fa26a63"
+    "sha": "7ceca3ea6b54bc7080c7e6bd7798712e9fb48f58097919835ca0c97d033f4d7a"
    },
    {
     "name": "finalize_stage_plan",

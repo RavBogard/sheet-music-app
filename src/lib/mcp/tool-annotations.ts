@@ -270,6 +270,8 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolHints>> = {
     bridge_get_log: read("Read the mixer bridge log"),
     get_monitor_limits: read("Get wedge limits"),
     list_saved_mixes: read("List saved wedge mixes"),
+    get_usual_mix: read("Get a usual wedge mix"),
+    get_desk_sync: read("Check the desk plan on the console"),
     set_send_level: write("Set a monitor send level", "DIO"),
     set_send_mute: write("Mute or unmute a monitor send", "DIO"),
     set_bus_fader: write("Set a wedge's overall level", "DIO"),
@@ -278,6 +280,8 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolHints>> = {
     // The bridge clamps every move to these.
     set_monitor_limits: write("Change wedge limits", "DIO"),
     recall_mix: write("Recall a saved wedge mix", "DIO"),
+    // Your own usual mix only; the next service's load uses it.
+    undo_usual_mix: write("Undo your usual mix to last week's"),
     // Who controls a bus; no level moves.
     assign_monitor_bus: write("Assign someone to a monitor bus", "I"),
     unassign_monitor_bus: write("Remove someone from a monitor bus", "I"),

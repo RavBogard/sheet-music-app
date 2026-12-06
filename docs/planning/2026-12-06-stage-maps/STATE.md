@@ -36,12 +36,37 @@
   its three layouts are drawn from those.
 - Wedge mixes are read from the app (buses 1-5 and their assignments), not typed in again.
 
+- Follow-ups merged as #104: menu entry "Stage maps" (both languages, leaders only), old
+  stage PDFs deleted once past their download window, bridge `reconnected` handler attached
+  before connect. PDFs stored under the earlier path scheme are not cleaned.
+
+Monitors from the map (design in `DESIGN-MONITORS.md`)
+- Daniel decided (popups, 2026-12-06): wedge control runs on the service day (06:00 local, or
+  the finalize time if later, until one hour after the end); the usual mix updates itself
+  after each service, last five kept, one-tap "undo last week"; strips show name + instrument
+  in 12 characters, a wedge mix is named after its person and shares one colour with that
+  person's channels, everything else white; the scene-recall warning wording is approved
+  ("A service is under way. Recalling this scene resets every channel and every wedge, and
+  can change what the room hears. Recall anyway?" / "Recall now" / "Cancel").
+- Slice A (server: grants from the plan, usual mixes, desk plan, cron, rules, MCP reads) and
+  slice B (bridge desk sync, PR #105) dispatched in parallel. C (web) follows A; D (scene
+  recall) follows B and the real-desk checks.
+- Review of #105 found eight problems, sent back as one fix round. The two serious ones: the
+  service-start freeze was checked only at the start of a pass, and a usual mix could load a
+  second time over a hand-set wedge after a bridge restart. Also: a non-numeric grant window
+  never expired, a malformed plan was half-applied, loads could reach any bus 1-16 and not
+  only the wedge mixes, a reply with no value read as "off", service length fixed at two
+  hours, and a retry write without a lease re-check. Holding: lease and socket checks,
+  address construction, level clamping, single-flight.
+- #105 merges after slice A (its type check needs A's `src/types/monitor.ts`). Colour writes
+  are built off (`DESK_SYNC_WRITE_COLOURS = false`).
+- No bridge release until three checks on the real console: the colour addresses, name
+  read-back at 12 characters, and how the fade-in sounds. Releasing is a gate.
+
 Follow-ups (not blocking)
-- A menu entry for the rooms page (`/stage`); it needs labels in both languages.
-- Expiry for the PDFs under `stage-sheets/` in storage.
 - Wording pass on the new screens (Mark final, Copy share link, Download PDF, Room set-up,
   the conflict and finalize messages, the email text, the QR caption).
-- Bridge: attach the `reconnected` handler earlier; a badge when commands are not landing.
+- Bridge: a badge when commands are not landing.
 
 Open for Daniel
 - Photos of the three sanctuary set-ups in the Drive folder (slice D).

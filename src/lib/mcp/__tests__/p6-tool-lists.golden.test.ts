@@ -59,6 +59,10 @@ export const BL_DROPPED_P6 = [
     "set_monitor_limits",
     "list_saved_mixes",
     "recall_mix",
+    // Monitors from the map (2026-12-06): usual mixes and the desk plan
+    "get_usual_mix",
+    "get_desk_sync",
+    "undo_usual_mix",
     // driveInbox
     "get_chart_inbox",
     "sync_chart_inbox",

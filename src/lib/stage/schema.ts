@@ -37,6 +37,14 @@ export const PatchInputSchema = z.object({
     device: id.optional(),
     socket: label.optional(),
     notes: z.string().max(500).optional(),
+    consoleName: z.string().min(1).max(12).optional().describe("Fixed console strip name, at most 12 characters"),
+    wedgeSafe: z.boolean().optional().describe("false: never brought up when a usual mix loads (open lectern, ark, choir mics)"),
+})
+
+/** A console scene slot (1-99; slot 0 is never recalled) and the name it must carry. */
+export const ConsoleSceneSchema = z.object({
+    slot: z.number().int().min(1).max(99),
+    name: z.string().min(1).max(32),
 })
 
 export const PatchOutputSchema = z.object({

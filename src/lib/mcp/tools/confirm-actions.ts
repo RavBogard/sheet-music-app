@@ -82,6 +82,7 @@ const USED_CHECK: Record<ConfirmTool, string> = {
     delete_contact: "Check whether the contact is gone (list_contacts) before doing anything else.",
     finalize_stage_plan: "Check the plan's revision and status (get_stage_plan) before doing anything else; do not finalize again unless the person wants a new revision.",
     enable_stage_emails: "Check the stage email setting (get_stage_plan or set_stage_recipients with dryRun) before doing anything else.",
+    undo_usual_mix: "Check the usual mix (get_usual_mix) before doing anything else; do not undo again unless the person wants to go back one more version.",
 }
 
 function tokenUsed(tool: ConfirmTool) {

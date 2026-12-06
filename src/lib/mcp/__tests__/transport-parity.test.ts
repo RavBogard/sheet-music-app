@@ -269,7 +269,7 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
             typeof d.from === "string" &&
             typeof d.to === "string" &&
             d.to !== d.from &&
-            withoutConfirmGuidance(withoutStageMaps(d.to)) === d.from,
+            withoutConfirmGuidance(withoutStageMaps(withoutMonitorMap(d.to))) === d.from,
     },
     {
         why:
@@ -281,6 +281,16 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
             /^body\/result\/tools\/\d+$/.test(field) &&
             d.from === undefined &&
             FEATURE_TOOLS.stageMaps.includes((d.to as { name?: string } | undefined)?.name ?? ""),
+    },
+    {
+        why:
+            "Monitors from the map (2026-12-06, mixer feature, crc only) added get_usual_mix, get_desk_sync and " +
+            "undo_usual_mix, registered last (after the stage-map tools), so they appear only as new entries after " +
+            "every recorded one in crc's tool lists.",
+        match: (d, _id, field) =>
+            /^body\/result\/tools\/\d+$/.test(field) &&
+            d.from === undefined &&
+            ["get_usual_mix", "get_desk_sync", "undo_usual_mix"].includes((d.to as { name?: string } | undefined)?.name ?? ""),
     },
     {
         why:
@@ -330,6 +340,11 @@ function withoutStageMaps(text: string): string {
         .replace(/\n\n## Stage maps\n[\s\S]*?\n$/, "\n")
         .replace(",\n  `finalize_stage_plan`, `enable_stage_emails`", "")
         .replace(/(- Switched on: [^\n]*?), stage maps\./, "$1.")
+}
+
+/** CRC's guide before monitors from the map: the wedge section's step 6 removed. */
+function withoutMonitorMap(text: string): string {
+    return text.replace(/\n6\. Wedges come from the stage plan\.[\s\S]*?on the console\.\n/, "\n")
 }
 
 /** The agent guide as it was before the confirmed tools: their section and cheat-sheet line removed. */

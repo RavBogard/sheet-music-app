@@ -94,6 +94,7 @@ import {
 } from "./monitor-observability"
 import { getBridgeHealth } from "./bridge-health"
 import { getMonitorLimits, setMonitorLimits, listSavedMixes, recallMix } from "./monitor-mixes"
+import { getDeskSync, getUsualMix, undoUsualMixTool } from "./usual-mix-tools"
 import {
     bridgeResync,
     bridgeReconnect,
@@ -3519,7 +3520,7 @@ export function registerMonitorTools(server: McpServer): void {
         "assign_monitor_bus",
         {
             description:
-                "Assign a band member to a personal wedge monitor bus so they can control their own wedge mix (on /monitor and via the monitor MCP tools). Admin / band_leader only. busIndex is 1-5; uid is the member's user id (discover via list_musicians). The member's display name is denormalized onto the bus automatically. Co-ownership is supported — several members can share one bus (e.g. a shared wedge). Idempotent: re-assigning someone already on the bus is a no-op (`changed:false`), except to refresh a changed display name. Unlike assign_musician this fires NO email/SMS/push and is trivially reversible (unassign_monitor_bus), so `dryRun` defaults to FALSE — the call commits by default; pass `dryRun:true` to preview the plan (resolved name, resulting bus roster, alreadyAssigned) without writing. Returns `{ok, busIndex, uid, userName, assignedTo, alreadyAssigned, changed, configuredBus, dryRun, committed, warning?}`. `warning` appears when the bus is valid (1-5) but not yet in config.monitorBuses.",
+                "Give a band member control of a wedge mix by hand: an override for the sound engineer, admins and band leaders. Musicians normally get their wedge from the final stage plan, for that service only; use this for a rehearsal or a change on the day. The entry lasts until an hour after the current or next service ends (`expiresAt`), and while it lasts it holds the bus: the plan's grant on that bus waits until it expires. busIndex is 1-5; uid is the member's user id (discover via list_musicians). The member's display name is denormalized onto the bus automatically. Co-ownership is supported — several members can share one bus (e.g. a shared wedge). Idempotent: re-assigning someone already on the bus is a no-op (`changed:false`), except to refresh a changed display name. Unlike assign_musician this fires NO email/SMS/push and is trivially reversible (unassign_monitor_bus), so `dryRun` defaults to FALSE — the call commits by default; pass `dryRun:true` to preview the plan (resolved name, resulting bus roster, alreadyAssigned) without writing. Returns `{ok, busIndex, uid, userName, assignedTo:[{userId, userName, source:'stage-map'|'manual', startsAt?, expiresAt?}], expiresAt, alreadyAssigned, changed, configuredBus, dryRun, committed, warning?}`. `warning` appears when the bus is valid (1-5) but not yet in config.monitorBuses.",
             inputSchema: {
                 busIndex: z
                     .number()
@@ -3549,7 +3550,7 @@ export function registerMonitorTools(server: McpServer): void {
         "unassign_monitor_bus",
         {
             description:
-                "Remove a band member from a personal wedge monitor bus (revokes their control of that bus's mix). Admin / band_leader only. busIndex is 1-5; uid is the member to remove. The member is NOT existence-checked, so you can clean up an assignment for a deleted user. Idempotent: removing someone who isn't on the bus is a safe no-op (`changed:false`). `dryRun` defaults to FALSE (commit); pass `dryRun:true` to preview. When the last user is removed the bus slot is cleared. Returns `{ok, busIndex, uid, assignedTo, previouslyAssigned, changed, dryRun, committed}`.",
+                "Remove a band member from a personal wedge monitor bus (revokes their control of that bus's mix). Sound engineer, admins and band leaders. A grant from the final stage plan comes back at the next wedge sync (within 15 minutes) unless the plan changes; the result warns when that applies. busIndex is 1-5; uid is the member to remove. The member is NOT existence-checked, so you can clean up an assignment for a deleted user. Idempotent: removing someone who isn't on the bus is a safe no-op (`changed:false`). `dryRun` defaults to FALSE (commit); pass `dryRun:true` to preview. When the last user is removed the bus slot is cleared. Returns `{ok, busIndex, uid, assignedTo, previouslyAssigned, changed, dryRun, committed, warning?}`.",
             inputSchema: {
                 busIndex: z
                     .number()
@@ -3731,6 +3732,7 @@ export function registerMonitorTools(server: McpServer): void {
         },
         async (args, extra) => jsonResult(await recallMix(uidFrom(extra), args)),
     )
+
 }
 
 /**
@@ -4710,5 +4712,46 @@ export function registerObservabilityTools(server: McpServer): void {
         },
         async (args, extra) =>
             jsonResult(await getAiSpendSummary(uidFrom(extra), args, orgFrom(extra))),
+    )
+}
+
+/**
+ * Monitors from the map (DESIGN-MONITORS.md 3.4, 3.5): usual mixes and the desk
+ * plan. Mixer tools (CRC only). Registered last, after the stage-map tools, so
+ * every earlier tool keeps its place in the list.
+ */
+export function registerMonitorMapTools(server: McpServer): void {
+    server.registerTool(
+        "get_usual_mix",
+        {
+            description:
+                "Read a person's usual wedge mix: the levels the app loads into their wedge before a service when they have a wedge of their own on the final stage plan. It is saved automatically after each such service (the last five are kept). `meDb` is the person's own inputs in dB; each source is relative to it, keyed `person:<id>` (follows that person wherever they stand) or `input:<id>` (a house input). Omit uid for your own; the sound engineer and admins may pass anyone's uid. Returns `{uid, usualMix: {meDb, sources:[{key, offsetDb, on}], updatedAt, updatedFrom, historyCount, previous} | null}`.",
+            inputSchema: {
+                uid: z.string().min(1).optional().describe("Whose usual mix; omit for your own"),
+            },
+        },
+        async (args, extra) => jsonResult(await getUsualMix(uidFrom(extra), args)),
+    )
+
+    server.registerTool(
+        "get_desk_sync",
+        {
+            description:
+                "Is the desk plan on the console? The server publishes what the X32 should show for the next service (strip names and colours, wedge names and colours, usual-mix loads) from the final stage plan; the bridge writes it whenever the studio PC is on and reads it back. `status`: 'confirmed' (on the desk, checked), 'waiting_for_bridge' (studio PC off: the plan goes on when it is switched on), 'console_not_answering', 'writing', 'interrupted', 'differences' (listed in sync.differences), 'frozen' (service under way: the desk is left as it is), 'behind' (bridge up, not caught up yet) or 'no_plan'. Sound engineer, admins and band leaders. Returns `{status, plan, sync, bridge}`.",
+            inputSchema: {},
+        },
+        async (_args, extra) => jsonResult(await getDeskSync(uidFrom(extra))),
+    )
+
+    server.registerTool(
+        "undo_usual_mix",
+        {
+            description:
+                "Undo last week: put YOUR OWN usual wedge mix back to the version before the latest save. Only your own; never another person's." +
+                twoStepText("changes nothing") +
+                " Returns `{done, usualMix}`.",
+            inputSchema: { confirmToken: confirmTokenSchema },
+        },
+        async (args, extra) => jsonResult(await undoUsualMixTool(uidFrom(extra), args, orgFrom(extra))),
     )
 }

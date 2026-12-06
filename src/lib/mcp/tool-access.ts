@@ -71,6 +71,8 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
     "bridge_get_log",
     "get_monitor_limits",
     "list_saved_mixes",
+    "get_usual_mix",
+    "get_desk_sync",
     // ops reads
     "get_ai_config",
     "list_review_queue",
@@ -182,6 +184,7 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
     "unassign_monitor_bus",
     "set_monitor_limits",
     "recall_mix",
+    "undo_usual_mix",
     // ops
     "backfill_content_hash",
     "backfill_heal_metadata",
