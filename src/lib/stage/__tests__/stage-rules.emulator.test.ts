@@ -86,12 +86,12 @@ describe("firestore.rules — stage maps", () => {
                 await assertFails(blMusician().collection(c).doc("bl-1").update({ name: "x" }))
             })
 
-            it("band leaders and admins write in their own org; orgId cannot move", async () => {
-                await assertSucceeds(crcLeader().collection(c).doc("new").set({ orgId: "crc", name: "x" }))
-                await assertSucceeds(crcAdmin().collection(c).doc("crc-1").update({ name: "y" }))
+            it("no client writes, not even a band leader or admin of the org", async () => {
+                await assertFails(crcLeader().collection(c).doc("new").set({ orgId: "crc", name: "x" }))
+                await assertFails(crcAdmin().collection(c).doc("crc-1").update({ name: "y" }))
                 await assertFails(crcAdmin().collection(c).doc("crc-1").update({ orgId: "brotherslazaroff" }))
                 await assertFails(crcLeader().collection(c).doc("unstamped").set({ name: "no org" }))
-                await assertSucceeds(blLeader().collection(c).doc("bl-1").delete())
+                await assertFails(blLeader().collection(c).doc("bl-1").delete())
             })
 
             it("signed-out readers get nothing", async () => {

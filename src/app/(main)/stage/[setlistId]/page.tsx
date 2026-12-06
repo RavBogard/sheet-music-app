@@ -13,11 +13,12 @@ export const dynamic = "force-dynamic"
  */
 export default async function StagePlanPage({ params }: { params: Promise<{ setlistId: string }> }) {
     const { setlistId } = await params
+    if (setlistId.includes("/")) notFound()
     const user = await getServerUser()
     if (!user) redirect("/login")
     if (!user.isMember) notFound()
     initAdmin()
-    const data = await loadStagePlanPage(getFirestore(), user.orgId, decodeURIComponent(setlistId))
+    const data = await loadStagePlanPage(getFirestore(), user.orgId, setlistId)
     if (!data) notFound()
     return <StagePlanClient initial={data} canEdit={user.isBandLeader} />
 }

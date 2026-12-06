@@ -386,28 +386,23 @@ service cloud.firestore {
       allow delete: if atLeast(strictDocOrg(), 'bl');
     }
     // Stage maps (2026-12-06): rooms, layouts and per-setlist plans. Members of
-    // the org read; band leaders and admins write. No public read: the share
+    // the org read; nobody writes from a client (every write goes through the
+    // server, which validates ids and shapes). No public read: the share
     // link is served server-side through the Admin SDK.
     match /stage_rooms/{roomId} {
       allow get: if atLeast(docOrg(), 'me');
       allow list: if atLeast(listOrg(), 'me');
-      allow create: if newOrgSet() && atLeast(newOrg(), 'bl');
-      allow update: if atLeast(docOrg(), 'bl') && orgKept();
-      allow delete: if atLeast(strictDocOrg(), 'bl');
+      allow create, update, delete: if false;
     }
     match /stage_layouts/{layoutId} {
       allow get: if atLeast(docOrg(), 'me');
       allow list: if atLeast(listOrg(), 'me');
-      allow create: if newOrgSet() && atLeast(newOrg(), 'bl');
-      allow update: if atLeast(docOrg(), 'bl') && orgKept();
-      allow delete: if atLeast(strictDocOrg(), 'bl');
+      allow create, update, delete: if false;
     }
     match /stage_plans/{planId} {
       allow get: if atLeast(docOrg(), 'me');
       allow list: if atLeast(listOrg(), 'me');
-      allow create: if newOrgSet() && atLeast(newOrg(), 'bl');
-      allow update: if atLeast(docOrg(), 'bl') && orgKept();
-      allow delete: if atLeast(strictDocOrg(), 'bl');
+      allow create, update, delete: if false;
     }
     match /templates/{templateId} {
       allow get: if atLeast(resource == null

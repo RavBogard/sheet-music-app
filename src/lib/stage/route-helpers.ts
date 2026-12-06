@@ -19,5 +19,5 @@ export async function withStage(auth: AuthResult, run: (db: FirebaseFirestore.Fi
 
 export function setlistIdOf(params: unknown): string {
     const id = (params as { setlistId?: unknown } | undefined)?.setlistId
-    return typeof id === "string" ? decodeURIComponent(id) : ""
+    return typeof id === "string" && !id.includes("/") ? id : ""
 }
