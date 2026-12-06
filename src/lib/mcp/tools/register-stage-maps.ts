@@ -20,6 +20,7 @@ import {
     editStagePlan,
     enableStageEmails,
     finalizeStagePlan,
+    generateStageSheet,
     getStageLayout,
     getStagePlan,
     getStageRoom,
@@ -34,8 +35,7 @@ import {
 
 /**
  * Stage maps — MCP registration (feature `stageMaps`, tenant-tools.ts).
- * Logic lives in stage-maps.ts. The PDF sheet (generate_stage_sheet) arrives
- * with the web slice.
+ * Logic lives in stage-maps.ts.
  */
 
 function jsonResult(data: unknown) {
@@ -311,6 +311,23 @@ export function registerStageMapTools(server: McpServer): void {
         async (args, extra) => {
             const { uid, org } = ctx(extra)
             return jsonResult(await enableStageEmails(uid, args, org))
+        },
+    )
+
+    // ── printable sheet (registered last, after slice A's tools) ─────────
+    server.registerTool(
+        "generate_stage_sheet",
+        {
+            description:
+                "Make the printable stage sheet (PDF) for a setlist's plan: the drawing on page 1 (one page per view), the lists on the last page (input list and monitor mixes for sound; chair counts, furniture and power for room set-up), with a QR code to the live share page. view: 'facilities' (room set-up), 'sound', or 'both' (default). Returns a 10-minute signed download URL (`downloadUrl`, `expiresAt`, `pageCount`, `storagePath`). A draft prints as DRAFT. Any member.",
+            inputSchema: {
+                setlistId: z.string().min(1),
+                view: z.enum(["facilities", "sound", "both"]).optional().describe("Default 'both'."),
+            },
+        },
+        async (args, extra) => {
+            const { uid, org } = ctx(extra)
+            return jsonResult(await generateStageSheet(uid, args, org))
         },
     )
 }

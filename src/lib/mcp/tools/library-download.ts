@@ -1,5 +1,6 @@
 import crypto from "crypto"
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib"
+import { stagePageForPacket } from "@/lib/stage/sheet-service"
 import { getStorage } from "firebase-admin/storage"
 import { initAdmin, getFirestore } from "@/lib/firebase-admin"
 import { checkUserRateLimit } from "@/lib/rate-limit"
@@ -350,6 +351,8 @@ export interface GenerateGigPacketResult {
     bondedCount: number
     appendedCount: number
     missingCharts: MissingChartEntry[]
+    /** Present (true) when the setlist's stage plan added a stage page. */
+    stagePage?: true
 }
 
 export async function generateGigPacket(
@@ -580,6 +583,25 @@ export async function generateGigPacket(
         }
     }
 
+    // The stage page (sound view and input list), only when the setlist has a
+    // stage plan. Like the order section, a failure costs this page and never
+    // the packet.
+    let stagePage = false
+    try {
+        const stageBytes = await stagePageForPacket(db, org, args.setlistId)
+        if (stageBytes) {
+            const src = await PDFDocument.load(stageBytes)
+            const pages = await mergedPdf.copyPages(src, src.getPageIndices())
+            for (const pg of pages) mergedPdf.addPage(pg)
+            stagePage = true
+        }
+    } catch (err) {
+        logger.warn("[mcp] gig packet stage page failed — charts still sent", {
+            setlistId: args.setlistId,
+            err: err instanceof Error ? err.message : String(err),
+        })
+    }
+
     if (missingCharts.length > 0) {
         await renderMissingChartsAppendix(mergedPdf, missingCharts)
     }
@@ -627,6 +649,7 @@ export async function generateGigPacket(
         bondedCount: bondedTracks.length,
         appendedCount,
         missingCharts,
+        ...(stagePage ? { stagePage: true } : {}),
     }
 }
 

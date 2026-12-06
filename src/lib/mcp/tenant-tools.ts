@@ -23,7 +23,7 @@ import type { OrgId } from "@/lib/org/types"
  *                      scheduling.
  *   todayFeed        — none: the feed is a cron and a public file, not a tool.
  *   perform          — none: Perform mode is the browser surface.
- *   stageMaps        — the 14 stage-map tools (rooms, layouts, plans, preview,
+ *   stageMaps        — the 15 stage-map tools (rooms, layouts, plans, preview,
  *                      finalize, email settings)
  *
  * open_chart_dropzone is not the Drive inbox (it is the batch upload pipeline)
@@ -75,6 +75,7 @@ export const FEATURE_TOOLS: Readonly<Record<keyof OrgFeatures, readonly string[]
         "finalize_stage_plan",
         "set_stage_recipients",
         "enable_stage_emails",
+        "generate_stage_sheet",
     ],
 }
 

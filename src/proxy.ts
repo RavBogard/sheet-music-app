@@ -114,7 +114,9 @@ const publicExactRoutes = [
 // /opengraph-image/*, /twitter-image/* — the share cards (re-audit P3 #12):
 //                  generateImageMetadata puts them at /opengraph-image/card, so an
 //                  exact match missed them and link previews got a 307 to /login.
-const publicPrefixes = ['/perform', '/qr', '/.well-known', '/invite', '/listen/', '/rehearse/', '/opengraph-image', '/twitter-image']
+// /stage/s/*     — a stage plan's share link (stage maps): read-only, the link is
+//                  the key, looked up server-side by its share id.
+const publicPrefixes = ['/perform', '/qr', '/.well-known', '/invite', '/listen/', '/rehearse/', '/opengraph-image', '/twitter-image', '/stage/s/']
 
 // Vestigial paths — these used to be the catch-all defaults the proxy
 // matcher couldn't avoid, and Next.js answered them with either a 307→/login

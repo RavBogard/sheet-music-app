@@ -1,0 +1,437 @@
+{
+    "title": {
+        "where": "Stage map page: page title",
+        "who": "members",
+        "maxLength": 24
+    },
+    "roomsTitle": {
+        "where": "Stage rooms page: page title",
+        "who": "members",
+        "maxLength": 24
+    },
+    "roomsMeta": {
+        "where": "Stage rooms page: the one meta line",
+        "who": "members",
+        "maxLength": 50
+    },
+    "roomsEmpty": {
+        "where": "Stage rooms page: empty state",
+        "who": "members",
+        "maxLength": 90
+    },
+    "layoutsNone": {
+        "where": "Stage rooms page: a room with no layouts",
+        "who": "members",
+        "maxLength": 60
+    },
+    "openStageMap": {
+        "where": "Setlist editor head: link to the setlist's stage map (text at wide widths, also the screen-reader name)",
+        "who": "leaders",
+        "maxLength": 20
+    },
+    "viewFull": {
+        "where": "Stage map page and Public stage share page: view tab and heading for the full drawing",
+        "who": "members",
+        "maxLength": 16
+    },
+    "viewFacilities": {
+        "where": "Stage map page and Public stage share page: view tab and heading for chairs, furniture and power",
+        "who": "members",
+        "maxLength": 20
+    },
+    "viewSound": {
+        "where": "Stage map page and Public stage share page: view tab and heading for people, channels and wedges",
+        "who": "members",
+        "maxLength": 16
+    },
+    "viewsLabel": {
+        "where": "Stage map page: screen-reader name of the view tabs",
+        "who": "members",
+        "maxLength": 20
+    },
+    "statusDraft": {
+        "where": "Stage map page and Public stage share page: plan status in the meta line",
+        "who": "members",
+        "maxLength": 12
+    },
+    "statusFinal": {
+        "where": "Stage map page and Public stage share page: plan status in the meta line",
+        "who": "members",
+        "maxLength": 12
+    },
+    "metaRevision": {
+        "where": "Stage map page and Public stage share page: meta line, the plan's revision number",
+        "who": "members",
+        "maxLength": 20
+    },
+    "metaAsOf": {
+        "where": "Stage map page and Public stage share page: meta line, when the plan last changed",
+        "who": "members",
+        "maxLength": 40
+    },
+    "metaService": {
+        "where": "Public stage share page: meta line, the service date",
+        "who": "anyone with the link (sound and facilities staff)",
+        "maxLength": 30
+    },
+    "layoutLabel": {
+        "where": "Stage map page: label of the layout picker",
+        "who": "leaders",
+        "maxLength": 16
+    },
+    "layoutPick": {
+        "where": "Stage map page: first option of the layout picker when there is no plan",
+        "who": "leaders",
+        "maxLength": 30
+    },
+    "layoutSuggested": {
+        "where": "Stage map page: a layout picker option that matches the service type",
+        "who": "leaders",
+        "maxLength": 60
+    },
+    "emptyTitle": {
+        "where": "Stage map page: empty state heading",
+        "who": "members",
+        "maxLength": 50
+    },
+    "emptyBody": {
+        "where": "Stage map page: empty state body, leaders",
+        "who": "leaders",
+        "maxLength": 60
+    },
+    "emptyReadOnly": {
+        "where": "Stage map page: empty state body, members who cannot edit",
+        "who": "members",
+        "maxLength": 60
+    },
+    "noLayouts": {
+        "where": "Stage map page: empty state when the tenant has no layouts",
+        "who": "members",
+        "maxLength": 90
+    },
+    "roomMissing": {
+        "where": "Stage map page: the plan's room was deleted",
+        "who": "members",
+        "maxLength": 90
+    },
+    "edit": {
+        "where": "Stage map page: turns on edit mode",
+        "who": "leaders",
+        "maxLength": 12
+    },
+    "doneEditing": {
+        "where": "Stage map page: turns off edit mode",
+        "who": "leaders",
+        "maxLength": 12
+    },
+    "editHint": {
+        "where": "Stage map page: hint under the tabs in edit mode",
+        "who": "leaders",
+        "maxLength": 60
+    },
+    "markFinal": {
+        "where": "Stage map page: primary button and the confirm dialog's action",
+        "who": "leaders",
+        "maxLength": 20
+    },
+    "finalConfirmTitle": {
+        "where": "Stage map page: confirm dialog title",
+        "who": "leaders",
+        "maxLength": 40
+    },
+    "finalConfirmBody": {
+        "where": "Stage map page: confirm dialog body",
+        "who": "leaders",
+        "maxLength": 120
+    },
+    "finalDone": {
+        "where": "Stage map page: toast after marking final",
+        "who": "leaders",
+        "maxLength": 40
+    },
+    "finalEmailed": {
+        "where": "Stage map page: toast detail, emails were sent",
+        "who": "leaders",
+        "maxLength": 30
+    },
+    "finalEmailsOff": {
+        "where": "Stage map page: toast detail, emails are switched off",
+        "who": "leaders",
+        "maxLength": 60
+    },
+    "cancel": {
+        "where": "Stage map page: cancel in dialogs and the item sheet",
+        "who": "leaders",
+        "maxLength": 12
+    },
+    "save": {
+        "where": "Stage map page, edit mode item sheet: save button",
+        "who": "leaders",
+        "maxLength": 12
+    },
+    "copyLink": {
+        "where": "Stage map page: button that copies the public link",
+        "who": "members",
+        "maxLength": 24
+    },
+    "linkCopied": {
+        "where": "Stage map page: toast after copying the link",
+        "who": "members",
+        "maxLength": 24
+    },
+    "linkNone": {
+        "where": "Stage map page: disabled copy button when the site address is unknown",
+        "who": "members",
+        "maxLength": 24
+    },
+    "download": {
+        "where": "Stage map page: button that makes and opens the printable sheet",
+        "who": "members",
+        "maxLength": 20
+    },
+    "conflict": {
+        "where": "Stage map page: toast on a save conflict",
+        "who": "leaders",
+        "maxLength": 100
+    },
+    "saveFailed": {
+        "where": "Stage map page: toast when a save fails",
+        "who": "leaders",
+        "maxLength": 40
+    },
+    "forbidden": {
+        "where": "Stage map page: toast when the server refuses a change",
+        "who": "members",
+        "maxLength": 70
+    },
+    "downloadFailed": {
+        "where": "Stage map page: toast when the PDF fails",
+        "who": "members",
+        "maxLength": 50
+    },
+    "listInputs": {
+        "where": "Stage lists (plan page and share page): heading",
+        "who": "members",
+        "maxLength": 24
+    },
+    "listMonitors": {
+        "where": "Stage lists (plan page and share page): heading",
+        "who": "members",
+        "maxLength": 24
+    },
+    "listSeating": {
+        "where": "Stage lists (plan page and share page): heading, before the total",
+        "who": "members",
+        "maxLength": 16
+    },
+    "listWarnings": {
+        "where": "Stage lists (plan page and share page): heading over the warnings (they inform, never block)",
+        "who": "members",
+        "maxLength": 16
+    },
+    "listNotes": {
+        "where": "Stage lists (plan page and share page): heading over the plan's general notes",
+        "who": "members",
+        "maxLength": 16
+    },
+    "notesFacilities": {
+        "where": "Stage lists (plan page and share page): heading",
+        "who": "members",
+        "maxLength": 30
+    },
+    "notesSound": {
+        "where": "Stage lists (plan page and share page): heading",
+        "who": "members",
+        "maxLength": 24
+    },
+    "colCh": {
+        "where": "Stage lists (plan page and share page): table column, console channel number",
+        "who": "members",
+        "maxLength": 6
+    },
+    "colSource": {
+        "where": "Stage lists (plan page and share page): table column",
+        "who": "members",
+        "maxLength": 12
+    },
+    "colWho": {
+        "where": "Stage lists (plan page and share page): table column, who uses the input",
+        "who": "members",
+        "maxLength": 12
+    },
+    "colMix": {
+        "where": "Stage lists (plan page and share page): table column, monitor mix number",
+        "who": "members",
+        "maxLength": 8
+    },
+    "colWedge": {
+        "where": "Stage lists (plan page and share page): table column",
+        "who": "members",
+        "maxLength": 12
+    },
+    "colFor": {
+        "where": "Stage lists (plan page and share page): table column, who the wedge is for",
+        "who": "members",
+        "maxLength": 12
+    },
+    "colBlock": {
+        "where": "Stage lists (plan page and share page): table column, a block of chairs",
+        "who": "members",
+        "maxLength": 12
+    },
+    "colRows": {
+        "where": "Stage lists (plan page and share page): table column",
+        "who": "members",
+        "maxLength": 10
+    },
+    "colChairs": {
+        "where": "Stage lists (plan page and share page): table column",
+        "who": "members",
+        "maxLength": 10
+    },
+    "chairsTotal": {
+        "where": "Stage lists (plan page and share page) and Stage rooms page: chair total",
+        "who": "members",
+        "maxLength": 20
+    },
+    "noInputs": {
+        "where": "Stage lists (plan page and share page): empty input list",
+        "who": "members",
+        "maxLength": 40
+    },
+    "noWedges": {
+        "where": "Stage lists (plan page and share page): empty monitor list",
+        "who": "members",
+        "maxLength": 30
+    },
+    "noChairs": {
+        "where": "Stage lists (plan page and share page): empty seating list",
+        "who": "members",
+        "maxLength": 30
+    },
+    "thisWeek": {
+        "where": "Stage lists (plan page and share page): marks a one-off input added for this week only",
+        "who": "members",
+        "maxLength": 16
+    },
+    "notInUse": {
+        "where": "Stage lists (plan page and share page): house inputs nobody uses this week",
+        "who": "members",
+        "maxLength": 200
+    },
+    "itemsTitle": {
+        "where": "Stage map page: heading of the item list in edit mode",
+        "who": "leaders",
+        "maxLength": 16
+    },
+    "mapLabel": {
+        "where": "Stage map page: screen-reader name of the drawing",
+        "who": "members",
+        "maxLength": 40
+    },
+    "sheetTitle": {
+        "where": "Stage map page, edit mode item sheet: title",
+        "who": "leaders",
+        "maxLength": 60
+    },
+    "fieldLabel": {
+        "where": "Stage map page, edit mode item sheet: field",
+        "who": "leaders",
+        "maxLength": 20
+    },
+    "fieldRole": {
+        "where": "Stage map page, edit mode item sheet: field, a position's role",
+        "who": "leaders",
+        "maxLength": 20
+    },
+    "fieldPerson": {
+        "where": "Stage map page, edit mode item sheet: field, who stands at a position",
+        "who": "leaders",
+        "maxLength": 20
+    },
+    "fieldNotes": {
+        "where": "Stage map page, edit mode item sheet: field",
+        "who": "leaders",
+        "maxLength": 20
+    },
+    "fieldMix": {
+        "where": "Stage map page, edit mode item sheet: field, the wedge's monitor mix",
+        "who": "leaders",
+        "maxLength": 20
+    },
+    "fieldRows": {
+        "where": "Stage map page, edit mode item sheet: field, rows of chairs",
+        "who": "leaders",
+        "maxLength": 20
+    },
+    "fieldChairs": {
+        "where": "Stage map page, edit mode item sheet: field",
+        "who": "leaders",
+        "maxLength": 24
+    },
+    "fieldChairsHint": {
+        "where": "Stage map page, edit mode item sheet: hint under the chairs field",
+        "who": "leaders",
+        "maxLength": 60
+    },
+    "fieldInvalid": {
+        "where": "Stage map page, edit mode item sheet: a field is empty or not a number",
+        "who": "leaders",
+        "maxLength": 50
+    },
+    "mixUnknown": {
+        "where": "Stage map page, edit mode item sheet: a wedge whose mix is not in the room",
+        "who": "leaders",
+        "maxLength": 16
+    },
+    "kindPosition": {
+        "where": "Stage map page, edit mode item sheet and the item list: item type",
+        "who": "leaders",
+        "maxLength": 16
+    },
+    "kindWedge": {
+        "where": "Stage map page, edit mode item sheet and the item list: item type",
+        "who": "leaders",
+        "maxLength": 16
+    },
+    "kindSeating": {
+        "where": "Stage map page, edit mode item sheet and the item list: item type",
+        "who": "leaders",
+        "maxLength": 16
+    },
+    "kindFurniture": {
+        "where": "Stage map page, edit mode item sheet and the item list: item type",
+        "who": "leaders",
+        "maxLength": 16
+    },
+    "kindGear": {
+        "where": "Stage map page, edit mode item sheet and the item list: item type",
+        "who": "leaders",
+        "maxLength": 16
+    },
+    "kindPower": {
+        "where": "Stage map page, edit mode item sheet and the item list: item type",
+        "who": "leaders",
+        "maxLength": 16
+    },
+    "kindCable": {
+        "where": "Stage map page, edit mode item sheet and the item list: item type",
+        "who": "leaders",
+        "maxLength": 16
+    },
+    "kindLabel": {
+        "where": "Stage map page, edit mode item sheet and the item list: item type",
+        "who": "leaders",
+        "maxLength": 16
+    },
+    "print": {
+        "where": "Public stage share page: print button",
+        "who": "anyone with the link (sound and facilities staff)",
+        "maxLength": 12
+    },
+    "sharedTitle": {
+        "where": "Public stage share page: title when the setlist has no name",
+        "who": "anyone with the link (sound and facilities staff)",
+        "maxLength": 24
+    }
+}

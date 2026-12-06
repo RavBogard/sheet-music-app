@@ -143,6 +143,8 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
     "finalize_stage_plan",
     "set_stage_recipients",
     "enable_stage_emails",
+    // writes the PDF to Storage, as generate_gig_packet
+    "generate_stage_sheet",
     "assign_musician",
     "unassign_musician",
     "respond_to_assignment",

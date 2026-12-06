@@ -4516,6 +4516,25 @@
    "annotations/openWorldHint": false,
    "annotations/idempotentHint": true
   },
+  "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b": {
+   "name": "generate_stage_sheet",
+   "title": "Make a printable stage sheet",
+   "description": "sha256:4d8f8d5b48d1deef",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties/setlistId/type": "string",
+   "inputSchema/properties/setlistId/minLength": 1,
+   "inputSchema/properties/view/description": "Default 'both'.",
+   "inputSchema/properties/view/type": "string",
+   "inputSchema/properties/view/enum/0": "facilities",
+   "inputSchema/properties/view/enum/1": "sound",
+   "inputSchema/properties/view/enum/2": "both",
+   "inputSchema/required/0": "setlistId",
+   "annotations/title": "Make a printable stage sheet",
+   "annotations/readOnlyHint": false,
+   "annotations/destructiveHint": false,
+   "annotations/openWorldHint": true
+  },
   "84356b9fca2fcf8dc1c225aa5046b9912df6a731d29e57bf1b5879d6b611c797": {
    "name": "list_setlists",
    "title": "List sets",
@@ -7096,6 +7115,10 @@
    {
     "name": "enable_stage_emails",
     "sha": "44874793b387c216b40672600a2e3e00cc8b042b15aba011a7ae3f4f6a1fff4e"
+   },
+   {
+    "name": "generate_stage_sheet",
+    "sha": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b"
    }
   ],
   "authoring:brotherslazaroff": [
@@ -7562,6 +7585,10 @@
    {
     "name": "enable_stage_emails",
     "sha": "44874793b387c216b40672600a2e3e00cc8b042b15aba011a7ae3f4f6a1fff4e"
+   },
+   {
+    "name": "generate_stage_sheet",
+    "sha": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b"
    }
   ],
   "ops": [
