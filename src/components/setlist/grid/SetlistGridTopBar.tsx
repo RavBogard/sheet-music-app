@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-import { AudioLines, ChevronLeft, Pencil, Play } from 'lucide-react'
+import { AudioLines, ChevronLeft, LayoutDashboard, Pencil, Play } from 'lucide-react'
 
 import { DirectionalIcon } from '@/components/i18n/DirectionalIcon'
 import { useT } from '@/i18n/client'
@@ -28,6 +28,8 @@ export interface SetlistGridTopBarProps {
     performHref?: string
     /** Recordings: link to the quiet Listen page for this setlist. Never shown in Perform. */
     listenHref?: string
+    /** Stage maps: link to this setlist's stage plan. Omitted when the feature is off. */
+    stageHref?: string
     /** Rehearse / Perform / Edit switch. When given it replaces the two links above. */
     modeSlot?: ReactNode
     /** BET-5: the gig line under the status line (band tenants). */
@@ -52,6 +54,7 @@ export function SetlistGridTopBar({
     onEditMeta,
     performHref,
     listenHref,
+    stageHref,
     modeSlot,
     gigSlot,
     metaSlot,
@@ -126,6 +129,22 @@ export function SetlistGridTopBar({
 
                 <div className="flex items-center gap-1.5 sm:gap-3 flex-shrink-0">
                     <SyncIndicator {...syncProps} />
+                    {stageHref ? (
+                        <Link
+                            href={stageHref}
+                            data-testid="setlist-grid-stage-link"
+                            aria-label={t('stage.openStageMap')}
+                            className={cn(
+                                'touch-hit inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-md px-2.5',
+                                'border border-border text-foreground text-sm font-semibold hover:bg-accent',
+                                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                                'transition-colors',
+                            )}
+                        >
+                            <LayoutDashboard aria-hidden className="h-4 w-4" />
+                            <span className="hidden lg:inline">{t('stage.openStageMap')}</span>
+                        </Link>
+                    ) : null}
                     {modeSlot ?? null}
                     {!modeSlot && listenHref ? (
                         <Link

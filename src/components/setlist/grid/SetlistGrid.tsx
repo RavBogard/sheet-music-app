@@ -1007,6 +1007,7 @@ export function SetlistGrid({
     const fmt = useFormat()
     const router = useRouter()
     const performOn = useFeature("perform")
+    const stageMapsOn = useFeature("stageMaps")
     const dialogCtx = useDeleteConfirmOptional()
 
     // Resolves a confirmation request via the precedence:
@@ -1514,6 +1515,7 @@ export function SetlistGrid({
                 syncProps={{ freshness }}
                 performHref={performOn ? `/perform/setlist/${setlistId}` : undefined}
                 listenHref={hasAnyTake ? `/rehearse/${setlistId}` : undefined}
+                stageHref={stageMapsOn && liveSetlist ? `/stage/${encodeURIComponent(setlistId)}` : undefined}
                 modeSlot={
                     performOn ? (
                         <SetlistModeSwitch setlistId={setlistId} current="edit" eventDate={liveSetlist?.eventDate ?? null} setlistOrg={(liveSetlist as { orgId?: string } | undefined)?.orgId} />

@@ -1,6 +1,6 @@
 {
   "authoring:crc": {
-    "list": "df45a409fe3fa543317c7397783c853353031b475ec5115a2ce07c6ff889f0f0",
+    "list": "b9b39cb8a76ba92ddac666a10183e78bc338ec9a83260bc974658b0794753e1a",
     "tools": {
       "list_setlists": "8eb354c1ca117a2ee53cb087d6eaf2562bdad31a351dcf9414f69a04ccbc242b",
       "get_setlist": "dcc8006f62ba75ff4fd0da9e609de1117817aac1dc082da45054b8874ae9dd3a",
@@ -135,11 +135,12 @@
       "edit_stage_plan": "b4772c861ed00bc89c6a4435c374d70e34035d20cb8013edb914d58c7fa26a63",
       "finalize_stage_plan": "8e9b2dd2ec5a11ca96adc6e2be759baf1fadac8c0674ffab90fac15e24e58729",
       "set_stage_recipients": "f8855d9b3b3357f3f0db02eb4341e12136780bd3234288aa75a554a8285e5f52",
-      "enable_stage_emails": "44874793b387c216b40672600a2e3e00cc8b042b15aba011a7ae3f4f6a1fff4e"
+      "enable_stage_emails": "44874793b387c216b40672600a2e3e00cc8b042b15aba011a7ae3f4f6a1fff4e",
+      "generate_stage_sheet": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b"
     }
   },
   "authoring:brotherslazaroff": {
-    "list": "f17d020365c043905a7f1f56a53b7c5d6983ac5a83e061d49dd0f3c43bd8452e",
+    "list": "35f5852e68cab4e341edbe8f8b790a85ca0a140c472e7502e5dcbf7627a63e72",
     "tools": {
       "list_setlists": "84356b9fca2fcf8dc1c225aa5046b9912df6a731d29e57bf1b5879d6b611c797",
       "get_setlist": "34d7366605fec20c9dbad4330bff8453f1bd2f63281f86d0d739759db737c615",
@@ -256,7 +257,8 @@
       "edit_stage_plan": "b4772c861ed00bc89c6a4435c374d70e34035d20cb8013edb914d58c7fa26a63",
       "finalize_stage_plan": "8e9b2dd2ec5a11ca96adc6e2be759baf1fadac8c0674ffab90fac15e24e58729",
       "set_stage_recipients": "f8855d9b3b3357f3f0db02eb4341e12136780bd3234288aa75a554a8285e5f52",
-      "enable_stage_emails": "44874793b387c216b40672600a2e3e00cc8b042b15aba011a7ae3f4f6a1fff4e"
+      "enable_stage_emails": "44874793b387c216b40672600a2e3e00cc8b042b15aba011a7ae3f4f6a1fff4e",
+      "generate_stage_sheet": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b"
     }
   },
   "ops": {

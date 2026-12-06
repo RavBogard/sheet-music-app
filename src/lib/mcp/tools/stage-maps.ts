@@ -12,8 +12,11 @@ import { renderSignalFlowSvg, renderStageSvg } from "@/lib/stage/render"
 import { StageItemsSchema } from "@/lib/stage/schema"
 import type { PlanOp } from "@/lib/stage/ops"
 import * as store from "@/lib/stage/store"
+import { generateStageSheetFor, type SheetDeps } from "@/lib/stage/sheet-service"
+import type { SheetView } from "@/lib/stage/sheet"
 import { readStageSettings, writeStageEmailEnabled, writeStageRecipients } from "@/lib/stage/settings"
-import { composeStageEmails, sendStageEmails, type StageEmail } from "@/lib/stage/email"
+import { sendStageEmails } from "@/lib/stage/email"
+import { finalizeAndNotify, finalizeContext as stageFinalizeContext, type FinalizeContext } from "@/lib/stage/finalize"
 import type {
     BaseShape,
     HousePatch,
@@ -141,8 +144,8 @@ function shareOf(plan: Pick<StagePlan, "shareId">, t: Tenant) {
     return {
         shareId: plan.shareId,
         url: t.host ? `https://${t.host}/stage/s/${plan.shareId}` : null,
-        live: false,
-        note: "The public page for this link is not built yet; do not hand the link out.",
+        live: true,
+        note: "Anyone with this link can see the plan (no sign-in); it always shows the latest version.",
     }
 }
 
@@ -502,44 +505,9 @@ export async function editStagePlan(uid: string, args: EditPlanArgs, org: OrgId)
 
 // ── finalize ────────────────────────────────────────────────────────────────
 
-interface FinalizeContext {
-    plan: StagePlan
-    room: StageRoom | null
-    setlistName: string
-    serviceDate?: string
-    revisionWouldBe: number
-    changes: { facilities: string[]; sound: string[] }
-    emails: StageEmail[]
-    emailEnabled: boolean
-}
-
 async function finalizeContext(d: DB, org: OrgId, setlistId: string): Promise<FinalizeContext | Envelope> {
-    const plan = await store.getPlan(d, org, setlistId)
-    if (!plan) return fromStore({ ok: false, code: "not_found", resource: "plan", id: setlistId, message: `Setlist '${setlistId}' has no stage plan here.` })
-    const [setlist, room, settings, t] = await Promise.all([
-        store.loadSetlistBrief(d, org, setlistId),
-        store.getRoom(d, org, plan.roomId),
-        readStageSettings(d, org),
-        tenant(org),
-    ])
-    const prev: StagePlanSnapshot | undefined = plan.finalSnapshot
-    const changes = {
-        facilities: planDiff(prev, plan, "facilities", room ?? undefined),
-        sound: planDiff(prev, plan, "sound", room ?? undefined),
-    }
-    const revisionWouldBe = (plan.revision ?? 0) + 1
-    const serviceDate = fmt(setlist?.eventDate ?? setlist?.date, t.timeZone, false)
-    const setlistName = setlist?.name ?? setlistId
-    return {
-        plan,
-        room,
-        setlistName,
-        serviceDate,
-        revisionWouldBe,
-        changes,
-        emails: composeStageEmails(settings.recipients, { setlistName, serviceDate, revision: revisionWouldBe, changes }),
-        emailEnabled: settings.emailEnabled,
-    }
+    const ctx = await stageFinalizeContext(d, org, setlistId)
+    return isStoreError(ctx) ? fromStore(ctx) : ctx
 }
 
 const isEnvelope = (v: unknown): v is Envelope => !!v && typeof v === "object" && (v as { ok?: unknown }).ok === false
@@ -590,19 +558,11 @@ export async function finalizeStagePlan(uid: string, args: { setlistId: string }
         execute: async (pin) => {
             const ctx = await finalizeContext(d, org, rest.setlistId)
             if (isEnvelope(ctx)) return ctx
-            const out = await store.finalizePlan(d, org, uid, rest.setlistId, { expectRev: pin.version ?? -1 })
+            const out = await finalizeAndNotify(d, org, uid, rest.setlistId, pin.version ?? -1, ctx, { send: deps.send })
             if (isStoreError(out)) return fromStore(out)
-            let emails: "off" | { enabled: true; sent: StageEmail[]; wouldSend: StageEmail[]; note: string } = "off"
-            if (ctx.emailEnabled) {
-                const settings = await readStageSettings(d, org)
-                const sent = await (deps.send ?? sendStageEmails)({ orgId: org, plan: out.plan, emails: ctx.emails, replyToUid: uid, settings })
-                emails = {
-                    enabled: true,
-                    sent: sent.sent,
-                    wouldSend: ctx.emails,
-                    note: sent.sent.length ? "Sent." : "Stage emails are not built yet; nothing was sent.",
-                }
-            }
+            const emails = out.emails.enabled
+                ? { enabled: true as const, sent: out.emails.sent, failed: out.emails.failed, wouldSend: out.emails.wouldSend, note: out.emails.sent.length ? "Sent." : "Nothing was sent." }
+                : ("off" as const)
             return {
                 ok: true,
                 done: true,
@@ -610,8 +570,9 @@ export async function finalizeStagePlan(uid: string, args: { setlistId: string }
                 status: out.plan.status,
                 revision: out.plan.revision,
                 finalDigest: out.plan.finalDigest,
-                changes: ctx.changes,
+                changes: out.changes,
                 emails,
+                ...(out.emails.enabled ? {} : { emailsIfSwitchedOn: out.emails.wouldSend }),
             }
         },
     })
@@ -681,3 +642,26 @@ export async function enableStageEmails(uid: string, args: { enabled: boolean } 
     })
 }
 
+
+// ── printable sheet ─────────────────────────────────────────────────────────
+
+export async function generateStageSheet(uid: string, args: { setlistId: string; view?: SheetView }, org: OrgId, deps: SheetDeps = {}) {
+    const d = db()
+    const g = await assertMember(d, uid, org)
+    if (g.ok !== true) return g
+    const view: SheetView = args.view ?? "both"
+    const out = await generateStageSheetFor(d, org, uid, args.setlistId, view, deps)
+    if (!out.ok) {
+        switch (out.code) {
+            case "not_found":
+                return richError("not_found", out.message, { resource: "plan", id: args.setlistId }, "Make one with set_stage_plan first.")
+            case "room_missing":
+                return richError("not_found", out.message, { resource: "room" })
+            case "render_failed":
+                return richError("render_failed", out.message, { errorCode: 502 }, "Retry generate_stage_sheet; preview_stage_map still shows the map and lists.")
+            case "storage_failed":
+                return richError("storage_upload_failed", out.message, { errorCode: 502 }, "Retry generate_stage_sheet.")
+        }
+    }
+    return { ...out, note: out.status === "draft" ? "This plan is a draft; the sheet says DRAFT." : undefined }
+}

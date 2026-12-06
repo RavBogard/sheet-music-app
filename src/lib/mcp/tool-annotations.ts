@@ -232,6 +232,7 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolHints>> = {
     get_stage_layout: read("Get a stage layout"),
     get_stage_plan: read("Get a {setlist}'s stage plan"),
     preview_stage_map: read("Preview a stage map"),
+    generate_stage_sheet: write("Make a printable stage sheet", "O"),
     save_stage_room: write("Save a stage room", "I"),
     save_stage_layout: write("Save a stage layout", "I"),
     delete_stage_layout: write("Delete a stage layout", "DI"),

@@ -273,7 +273,7 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
     },
     {
         why:
-            "Stage maps (2026-12-06, feature stageMaps, on for crc and Brothers Lazaroff) added 14 tools, registered " +
+            "Stage maps (2026-12-06, feature stageMaps, on for crc and Brothers Lazaroff) added 15 tools (generate_stage_sheet with slice C), registered " +
             "last, so they appear only as new entries after every recorded one, in every answer that lists tools. " +
             "Each new entry must be one of the stage-map tools (FEATURE_TOOLS.stageMaps); the recorded entries " +
             "before them are unchanged.",
