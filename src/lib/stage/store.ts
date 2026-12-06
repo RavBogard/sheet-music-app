@@ -203,6 +203,7 @@ export async function saveRoom(
         }) as Omit<StageRoom, "updatedAt">
         const big = tooLarge("room", doc)
         if (big) return big
+        // setlist-ops-not-a-setlist-write: a stage_rooms / stage_layouts / stage_plans doc
         if (opts.commit) tx.set(ref, encodePoints({ ...doc, updatedAt: FieldValue.serverTimestamp() }))
         return { ok: true as const, created: !previous, committed: opts.commit, doc: { ...doc, updatedAt: new Date().toISOString() }, previousRev: previous?.rev ?? null }
     })
@@ -260,6 +261,7 @@ export async function saveLayout(
         }) as Omit<StageLayout, "updatedAt">
         const big = tooLarge("layout", doc)
         if (big) return big
+        // setlist-ops-not-a-setlist-write: a stage_rooms / stage_layouts / stage_plans doc
         if (opts.commit) tx.set(ref, encodePoints({ ...doc, updatedAt: FieldValue.serverTimestamp() }))
         return {
             ok: true as const,
@@ -298,6 +300,7 @@ export async function deleteLayout(
                 message: `${draftPlans.length} draft plan(s) were made from this layout. Their maps are snapshots and stay as they are; pass force: true to delete the layout anyway.`,
             }
         }
+        // setlist-ops-not-a-setlist-write: a stage_rooms / stage_layouts / stage_plans doc
         if (opts.commit) tx.delete(ref)
         return { ok: true as const, committed: opts.commit, layout, draftPlans }
     })
@@ -312,7 +315,6 @@ export interface SetlistBrief {
     date?: unknown
     serviceType?: string | null
     musicians: Array<{ uid?: string; name: string; email?: string; instrument?: string }>
-    stagePlanId?: string
 }
 
 /** The setlist, when it is this tenant's. */
@@ -329,7 +331,6 @@ export async function loadSetlistBrief(db: DB, org: OrgId, setlistId: string, tx
         date: d.date,
         serviceType: (d.serviceType as string | null | undefined) ?? (d.templateType as string | undefined) ?? null,
         musicians: Array.isArray(d.musicians) ? (d.musicians as SetlistBrief["musicians"]).filter((m) => m && typeof m.name === "string") : [],
-        ...(typeof d.stagePlanId === "string" ? { stagePlanId: d.stagePlanId } : {}),
     }
 }
 
@@ -440,8 +441,8 @@ export async function setPlan(
         const big = tooLarge("plan", { ...plan, finalSnapshot: undefined })
         if (big) return big
         if (opts.commit) {
+            // setlist-ops-not-a-setlist-write: a stage_rooms / stage_layouts / stage_plans doc
             tx.set(ref, encodePoints({ ...plan, ...(previous?.finalAt ? { finalAt: previous.finalAt } : {}), updatedAt: FieldValue.serverTimestamp() }))
-            if (setlist.stagePlanId !== ref.id) tx.update(db.collection("setlists").doc(input.setlistId), { stagePlanId: ref.id })
         }
         return {
             ok: true as const,
@@ -496,6 +497,7 @@ export async function editPlan(
         if (big) return big
         if (opts.commit) {
             const { id: _id, ...rest } = next
+            // setlist-ops-not-a-setlist-write: a stage_rooms / stage_layouts / stage_plans doc
             tx.set(ref, encodePoints({ ...rest, id: ref.id, updatedAt: FieldValue.serverTimestamp() }))
         }
         return { ok: true as const, committed: opts.commit, plan: { ...next, updatedAt: opts.commit ? new Date().toISOString() : plan.updatedAt }, summary: applied.summary, room }
@@ -545,6 +547,7 @@ export async function finalizePlan(
             rev: (plan.rev ?? 0) + 1,
         }
         const { id: _id, ...rest } = next
+        // setlist-ops-not-a-setlist-write: a stage_rooms / stage_layouts / stage_plans doc
         tx.set(ref, encodePoints({ ...rest, id: ref.id, finalAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }))
         const now = new Date().toISOString()
         return { ok: true as const, plan: { ...next, finalAt: now, updatedAt: now }, ...(plan.finalSnapshot ? { previousSnapshot: plan.finalSnapshot } : {}) }

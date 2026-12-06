@@ -165,7 +165,7 @@ describe("stage maps MCP tools (emulator)", () => {
         const stored = (await db().collection("stage_plans").doc("plan__sl-crc").get()).data()!
         expect(stored).toMatchObject({ orgId: CRC, setlistId: "sl-crc", layoutId, status: "draft", revision: 0, rev: 1 })
         expect(stored.shareId).toMatch(/^[A-Za-z0-9_-]{22,}$/)
-        expect((await db().collection("setlists").doc("sl-crc").get()).data()?.stagePlanId).toBe("plan__sl-crc")
+        expect((await db().collection("setlists").doc("sl-crc").get()).data()?.stagePlanId).toBeUndefined()
         // Remaking needs the plan's rev.
         expect(code(await setStagePlan(LEADER, { setlistId: "sl-crc", layoutId, dryRun: false, force: true }, CRC))).toBe("stale_version")
     })
