@@ -125,7 +125,7 @@ interface StagePlan {
 }
 ```
 
-Added to `Setlist`: `stagePlanId?: string` (new field; nothing renamed).
+Nothing is added to `Setlist`: the plan id is derived from the setlist id (`plan__<setlistId>`).
 
 Org config (`orgs/{id}` schema): feature key `stageMaps` (on for both tenants), and
 `stageMaps: { emailEnabled: boolean (default false); recipients: { name, email, view: 'facilities'|'sound' }[] }`.
