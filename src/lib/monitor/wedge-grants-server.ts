@@ -37,9 +37,9 @@ import { deriveWedgeGrants, grantWindow, GRANT_AFTER_END_MS, GRANT_OPENS_LOCAL, 
  *
  * Hand assignments win: a manual entry is never deleted or replaced before its
  * `expiresAt`, and while one is active on a bus no plan grant is written there
- * (and the desk plan leaves that bus alone). A legacy entry with no source and
- * no expiry is stamped `source: 'manual'` expiring at the end of tomorrow
- * (local) the first time it is seen, never deleted outright.
+ * (and the desk plan leaves that bus alone). A standing assignment (no
+ * expiry: every entry made before stage maps) is never stamped, expired or
+ * removed, and does not hold its bus against a plan grant.
  *
  * CRC only, and only plans whose room has `consoleLinked: true`: any other
  * tenant or room is a no-op by construction (it only ever reads CRC's plans,
@@ -200,7 +200,6 @@ export async function reconcileWedgeGrants(db: DB, now: number, deps: ReconcileD
     for (const p of plans) {
         for (const [bus, list] of p.grants) wanted.set(bus, [...(wanted.get(bus) ?? []), ...list])
     }
-    const legacyExpiry = endOfTomorrow(now, tz)
 
     const ref = db.collection("config").doc("monitor")
     const deskRef = db.collection(DESK_PLAN_PATH[0]).doc(DESK_PLAN_PATH[1])
@@ -228,18 +227,14 @@ export async function reconcileWedgeGrants(db: DB, now: number, deps: ReconcileD
                     expiredDropped++
                     continue
                 }
-                if (a.expiresAt === undefined) {
-                    // Legacy or unexpiring hand entry: treat as manual, expiring at the end of tomorrow.
-                    const stamped: BusAssignment = { ...a, source: "manual", expiresAt: legacyExpiry }
-                    stampedLegacy.push({ bus, userId: a.userId, userName: a.userName, expiresAt: legacyExpiry })
-                    kept.push(stamped)
-                    continue
-                }
+                // A standing assignment (no expiry: every entry made before
+                // stage maps) is left exactly as it is. It never expires and
+                // it does not hold the bus against a plan grant.
                 kept.push(a)
             }
             expiredDropped += before.filter((a) => a.source === "stage-map" && isExpired(a, now)).length
             // An active hand assignment holds the bus: no plan grant there until it expires.
-            const held = activeOccupants(kept, now).length > 0
+            const held = activeOccupants(kept.filter((a) => a.expiresAt !== undefined), now).length > 0
             if (held && grants.some((a) => !isExpired(a, now))) overridden.push(bus)
             const live = held ? [] : grants.filter((a) => !isExpired(a, now))
             const open = live.filter((a) => typeof a.startsAt !== "number" || now >= a.startsAt)
