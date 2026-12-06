@@ -437,7 +437,7 @@ async function main() {
             if (x32.isConnected()) {
                 await x32.syncFullState(config.getConfig().monitorBuses)
                 await transport.writeFullState()
-                void deskSync?.run("lease-acquired")
+                void deskSync?.onLeaseAcquired()
             }
             // Publish health immediately rather than waiting out the rest of the
             // 60s heartbeat tick: a takeover that isn't visible for another minute

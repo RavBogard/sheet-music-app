@@ -65,13 +65,25 @@ export interface DeskSyncItem {
     reason?: string
 }
 
-export type DeskLoadStatus = "applied" | "skipped-touched" | "skipped-late" | "failed"
+/**
+ * `started` is the claim written before a load's first console write. A load
+ * found `started` but not `applied` by a later process is `skipped-late`, never resumed.
+ */
+export type DeskLoadStatus = "started" | "applied" | "skipped-touched" | "skipped-late" | "failed"
 
 export interface DeskSyncLoad {
     loadId: string
     status: DeskLoadStatus
     /** How many send targets the bridge's own ceiling check lowered. */
     clamped: number
+    /** The load's window end (epoch ms); lets old records be pruned. */
+    notAfter?: number
+}
+
+/** A write-freeze window the bridge has seen; persisted so a restart keeps it. */
+export interface DeskFreezeWindow {
+    from: number
+    until: number
 }
 
 export interface DeskSync {
@@ -83,8 +95,10 @@ export interface DeskSync {
     items: DeskSyncItem[]
     loads: DeskSyncLoad[]
     bridgeVersion: string
-    /** Set when the newest desk-plan was rejected (the previous good plan stays in force). */
+    /** Set while the newest desk-plan is rejected (the bridge then writes nothing to the desk). */
     error?: string
+    /** Write-freeze windows seen and not yet ended (merged across saves). */
+    freezeWindows?: DeskFreezeWindow[]
 }
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)

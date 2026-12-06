@@ -71,7 +71,16 @@ export interface DeskPort {
 
 export interface DeskSyncStore {
     load(): Promise<DeskSync | null>
-    save(doc: DeskSync): Promise<void>
+    /**
+     * Save by merging: stored load records are never erased (a stored record wins
+     * unless its id is in `advance`), freeze windows are unioned. Use `mergeDeskSync`.
+     */
+    save(doc: DeskSync, advance: string[]): Promise<void>
+    /**
+     * Atomically record `started` for the load id. False (and nothing written) if
+     * any record for it already exists. Use `claimInto`.
+     */
+    claimLoad(loadId: string, notAfter: number): Promise<boolean>
 }
 
 export interface DeskSyncDeps {
@@ -121,12 +130,57 @@ async function runPooled(tasks: Array<() => Promise<void>>, cap: number): Promis
     await Promise.all(Array.from({ length: Math.min(cap, tasks.length) }, worker))
 }
 
+/** How long to wait before retrying a load that could not start (store read, claim or save failed). */
+export const LOAD_RETRY_MS = 15_000
+const LOAD_RECORD_KEEP_MS = 24 * 60 * 60 * 1000
+
+function windowEnd(plan: DeskPlan): number {
+    // An end at or before the start is invalid: use start + 4 h, never an empty window.
+    return typeof plan.serviceEndMs === "number" && plan.serviceEndMs > plan.freezeAtMs
+        ? plan.serviceEndMs
+        : plan.freezeAtMs + FREEZE_AFTER_START_MS
+}
+
+/**
+ * Merge an outgoing desk-sync document into the stored one. Load records are
+ * never erased: stored records win unless this process is advancing that load
+ * (`advance`). Freeze windows are unioned and pruned once ended.
+ */
+export function mergeDeskSync(existing: DeskSync | null, incoming: DeskSync, advance: string[], now: number): DeskSync {
+    const loads = new Map<string, DeskSyncLoad>()
+    for (const l of existing?.loads ?? []) if (l && typeof l.loadId === "string") loads.set(l.loadId, l)
+    for (const l of incoming.loads ?? []) if (!loads.has(l.loadId) || advance.includes(l.loadId)) loads.set(l.loadId, l)
+    const wins = new Map<number, number>()
+    for (const w of [...(existing?.freezeWindows ?? []), ...(incoming.freezeWindows ?? [])]) {
+        if (w && Number.isFinite(w.from) && Number.isFinite(w.until)) wins.set(w.from, Math.max(w.until, wins.get(w.from) ?? 0))
+    }
+    return {
+        ...incoming,
+        loads: [...loads.values()].filter((l) => l.notAfter === undefined || l.notAfter > now - LOAD_RECORD_KEEP_MS),
+        freezeWindows: [...wins].filter(([, until]) => until > now).map(([from, until]) => ({ from, until })),
+    }
+}
+
+/** The stored document with a `started` record added, or null if the load already has a record. */
+export function claimInto(existing: DeskSync | null, loadId: string, notAfter: number, now: number): DeskSync | null {
+    if (existing?.loads?.some((l) => l.loadId === loadId)) return null
+    const base: DeskSync = existing ?? { generation: 0, at: now, phase: "idle", items: [], loads: [], bridgeVersion: "" }
+    return { ...base, loads: [...(base.loads ?? []), { loadId, status: "started", clamped: 0, notAfter }] }
+}
+
 export class DeskSyncReconciler {
+    /** The newest desk-plan document received (raw); evaluated at the start of every pass. */
+    private latestRaw: unknown = null
     private plan: DeskPlan | null = null
-    /** Why the newest desk-plan was rejected (the previous good plan stays in force). */
+    /** Why the newest plan is rejected. While set, nothing is written to the desk. */
     private planError: string | null = null
     /** Every write-freeze window seen (start -> end); a newer plan never lifts one. */
     private freezeWindows = new Map<number, number>()
+    private windowsDirty = false
+    /** True after a failed save, until a later save succeeds: no load starts meanwhile. */
+    private saveLatched = false
+    /** Loads whose in-memory record this process is advancing in the store. */
+    private mine = new Set<string>()
     private readonly startedAt: number
     private enabled = false
     private current: Promise<void> | null = null
@@ -151,26 +205,32 @@ export class DeskSyncReconciler {
 
     /** Called with the raw desk-plan doc on every change. */
     setPlan(raw: unknown): void {
-        if (raw === null || raw === undefined) {
-            this.plan = null
-            this.planError = null
-        } else {
-            const parsed = parseDeskPlanStrict(raw)
-            const err = "error" in parsed ? parsed.error : this.configError(parsed.plan)
-            if (err || !("plan" in parsed)) {
-                // Keep the previous good plan; the error shows in desk-sync.
-                this.planError = err
-            } else {
-                this.plan = parsed.plan
-                this.planError = null
-                const until = parsed.plan.serviceEndMs ?? parsed.plan.freezeAtMs + FREEZE_AFTER_START_MS
-                this.freezeWindows.set(
-                    parsed.plan.freezeAtMs,
-                    Math.max(until, this.freezeWindows.get(parsed.plan.freezeAtMs) ?? 0),
-                )
-            }
-        }
+        this.latestRaw = raw
+        // Remember its freeze window now, even if a newer plan replaces it before any pass.
+        const parsed = raw === null || raw === undefined ? null : parseDeskPlanStrict(raw)
+        if (parsed && "plan" in parsed) this.noteWindow(parsed.plan)
         if (this.enabled) void this.run("plan-changed")
+    }
+
+    /** Parse and check the newest plan. A rejected plan means no writes at all (fail closed). */
+    private evaluate(): { plan: DeskPlan | null; error: string | null } {
+        const raw = this.latestRaw
+        if (raw === null || raw === undefined) return { plan: null, error: null }
+        const parsed = parseDeskPlanStrict(raw)
+        if ("error" in parsed) return { plan: null, error: parsed.error }
+        const cfg = this.configError(parsed.plan)
+        if (cfg) return { plan: null, error: cfg }
+        this.noteWindow(parsed.plan)
+        return { plan: parsed.plan, error: null }
+    }
+
+    private noteWindow(plan: DeskPlan): void {
+        const from = plan.freezeAtMs
+        const until = windowEnd(plan)
+        if (until > (this.freezeWindows.get(from) ?? 0)) {
+            this.freezeWindows.set(from, until)
+            this.windowsDirty = true
+        }
     }
 
     /** Buses outside the bridge's monitorBuses are never written. */
@@ -196,6 +256,12 @@ export class DeskSyncReconciler {
     async runFirst(): Promise<void> {
         this.enable()
         if (!this.hasRun) await this.run("first-sync")
+    }
+
+    /** This bridge just became active: re-read desk-sync before anything is written. */
+    onLeaseAcquired(): Promise<void> {
+        this.restored = false
+        return this.run("lease-acquired")
     }
 
     stop(): void {
@@ -236,20 +302,37 @@ export class DeskSyncReconciler {
         return this.canRun() && !this.isFrozen(this.now())
     }
 
-    private async restoreResults(): Promise<void> {
-        if (this.restored) return
-        try {
-            const doc = await this.deps.store.load()
-            if (doc) {
-                this.lastGeneration = doc.generation ?? 0
-                for (const l of doc.loads ?? []) {
-                    if (l && typeof l.loadId === "string") this.results.set(l.loadId, l)
-                }
+    /** Fold a stored desk-sync into memory: records, generation and freeze windows. */
+    private absorb(doc: DeskSync | null): void {
+        if (!doc) return
+        this.lastGeneration = Math.max(this.lastGeneration, doc.generation ?? 0)
+        for (const w of doc.freezeWindows ?? []) {
+            if (w && Number.isFinite(w.from) && Number.isFinite(w.until) && w.until > (this.freezeWindows.get(w.from) ?? 0)) {
+                this.freezeWindows.set(w.from, w.until)
             }
+        }
+        for (const l of doc.loads ?? []) {
+            if (!l || typeof l.loadId !== "string" || this.mine.has(l.loadId)) continue
+            if (l.status === "started") {
+                // Someone claimed it and never finished: never resumed.
+                this.results.set(l.loadId, { ...l, status: "skipped-late" })
+                this.mine.add(l.loadId)
+            } else {
+                this.results.set(l.loadId, l)
+            }
+        }
+    }
+
+    /** The start-up read. Until it succeeds nothing is written to the desk or saved. */
+    private async ensureRestored(): Promise<boolean> {
+        if (this.restored) return true
+        try {
+            this.absorb(await this.deps.store.load())
             this.restored = true
         } catch (err) {
-            this.log("[DeskSync] could not read previous desk-sync (continuing):", err)
+            this.log("[DeskSync] could not read desk-sync; writing nothing until it can be read:", err)
         }
+        return this.restored
     }
 
     private buildItems(plan: DeskPlan): Item[] {
@@ -307,25 +390,32 @@ export class DeskSyncReconciler {
 
     private async pass(reason: string): Promise<void> {
         if (!this.canRun()) return
-        const plan = this.plan
-        if (!plan) {
-            if (this.planError) await this.publish(null, "differences", [], this.lastGeneration)
+        if (!(await this.ensureRestored())) {
+            this.scheduleWake([this.now() + LOAD_RETRY_MS])
             return
         }
-        await this.restoreResults()
+        const { plan, error } = this.evaluate()
+        this.planError = error
+        if (this.saveLatched) await this.publish(plan, "writing", [], this.lastGeneration) // probe; clears the latch on success
+        if (error) {
+            // Fail closed: the newest plan is rejected, so write nothing, not even names.
+            await this.publish(null, "differences", [], this.lastGeneration)
+            return
+        }
+        if (!plan) return
         this.hasRun = true
-        const cfgErr = this.configError(plan)
-        if (cfgErr) {
-            // Config changed under a stored plan: write nothing for it.
-            this.planError = cfgErr
-            await this.publish(plan, "differences", [], this.lastGeneration)
-            return
-        }
         const start = this.now()
         this.log(`[DeskSync] pass (${reason}) generation ${plan.generation}${this.isFrozen(start) ? " FROZEN" : ""}`)
 
         const out: DeskSyncItem[] = []
         let wrote = false
+        let preparing: Promise<boolean> | null = null
+        // Before the first write of a pass, save the freeze windows seen so a restart keeps them.
+        const prepareWrites = async (): Promise<boolean> => {
+            preparing ??= this.publish(plan, "writing", [], this.lastGeneration)
+            await preparing
+            return !this.windowsDirty && this.canWrite()
+        }
         const tasks = this.buildItems(plan).map((item) => async () => {
             const readSafe = async (): Promise<DeskSyncValue | null> => {
                 try {
@@ -346,12 +436,9 @@ export class DeskSyncReconciler {
             // First write, then one bounded retry; lease, socket and freeze are re-checked before each write.
             for (let attempt = 0; attempt < 2 && !same(item.want, got); attempt++) {
                 if (!this.canWrite()) break
-                if (!wrote) {
-                    wrote = true
-                    await this.publish(plan, "writing", [], this.lastGeneration)
-                    if (!this.canWrite()) break
-                }
+                if (!(await prepareWrites())) break
                 item.write()
+                wrote = true
                 got = await readSafe()
             }
             out.push({
@@ -364,7 +451,7 @@ export class DeskSyncReconciler {
         await runPooled(tasks, MAX_IN_FLIGHT)
         out.sort((a, b) => (a.target < b.target ? -1 : a.target > b.target ? 1 : 0))
 
-        // Usual-mix loads. None run until the previous desk-sync was read successfully.
+        // Usual-mix loads.
         const wakes: number[] = []
         for (const load of plan.loads) {
             if (this.results.has(load.loadId)) continue
@@ -373,40 +460,77 @@ export class DeskSyncReconciler {
                 wakes.push(load.notBefore)
                 continue
             }
-            const settle = (status: DeskSyncLoad["status"]) =>
-                this.results.set(load.loadId, { loadId: load.loadId, status, clamped: 0 })
+            const settle = (status: DeskSyncLoad["status"]) => {
+                this.results.set(load.loadId, { loadId: load.loadId, status, clamped: 0, notAfter: load.notAfter })
+                this.mine.add(load.loadId)
+            }
+            const retryLater = () => {
+                if (t < load.notAfter) wakes.push(t + LOAD_RETRY_MS)
+            }
             if (t > load.notAfter) {
                 settle("skipped-late")
                 continue
             }
-            if (!this.restored) continue
             // A restarted bridge never loads into a window that was already open.
             if (load.notBefore < this.startedAt) {
                 settle("skipped-late")
                 continue
             }
             // Not started unless it can finish before any write freeze begins.
-            if (this.isFrozen(t + LOAD_TIME_ALLOWANCE_MS) || !this.canWrite()) {
-                if (this.isFrozen(t + LOAD_TIME_ALLOWANCE_MS)) settle("skipped-late")
+            if (this.isFrozen(t + LOAD_TIME_ALLOWANCE_MS)) {
+                settle("skipped-late")
+                continue
+            }
+            if (!this.canWrite()) continue
+            if (this.saveLatched) {
+                retryLater()
                 continue
             }
             if (this.deps.wasBusTouchedSince(load.bus, load.notBefore)) {
                 settle("skipped-touched")
                 continue
             }
-            let res: DeskSyncLoad | null = null
+            // Fresh server read: any bridge that recorded this load stops us (lease bounces, other hosts).
             try {
-                res = await this.applyLoad(load)
+                this.absorb(await this.deps.store.load())
             } catch (err) {
-                // Lease, socket or freeze hit mid-load: not marked, so a later run may resume it.
+                this.log("[DeskSync] fresh desk-sync read failed; load not started:", err)
+                retryLater()
+                continue
+            }
+            if (this.results.has(load.loadId)) continue
+            if (!(await prepareWrites())) {
+                retryLater()
+                continue
+            }
+            // Claim it (compare-and-set on the load id) BEFORE the first console write.
+            let claimed = false
+            try {
+                claimed = await this.deps.store.claimLoad(load.loadId, load.notAfter)
+            } catch (err) {
+                this.saveLatched = true
+                this.log("[DeskSync] could not claim load; not started:", err)
+                retryLater()
+                continue
+            }
+            if (!claimed) {
+                // Someone else holds it; the next fresh read shows what they recorded.
+                continue
+            }
+            this.results.set(load.loadId, { loadId: load.loadId, status: "started", clamped: 0, notAfter: load.notAfter })
+            this.mine.add(load.loadId)
+            let res: DeskSyncLoad
+            try {
+                res = (await this.applyLoad(load)) ?? { loadId: load.loadId, status: "failed", clamped: 0 }
+            } catch (err) {
+                // Lease, socket or freeze hit mid-load. It stays unfinished: never resumed.
                 this.log(`[DeskSync] load ${load.loadId} interrupted:`, err)
+                res = { loadId: load.loadId, status: "failed", clamped: 0 }
             }
-            if (res) {
-                this.results.set(load.loadId, res)
-                wrote = true
-                // Persist before the next load; if that fails, run no further loads this pass.
-                if (!(await this.publish(plan, "writing", out, this.lastGeneration))) break
-            }
+            this.results.set(load.loadId, { ...res, notAfter: load.notAfter })
+            wrote = true
+            // Persist before the next load; if that fails, no further load starts until a save succeeds.
+            if (!(await this.publish(plan, "writing", out, this.lastGeneration))) break
         }
 
         if (wrote) {
@@ -419,7 +543,7 @@ export class DeskSyncReconciler {
         this.lastGeneration = plan.generation
         const frozen = this.isFrozen(start) || this.isFrozen(this.now())
         const allOk = out.every((i) => i.status === "ok")
-        const phase = frozen ? "frozen" : allOk && !this.planError ? "confirmed" : "differences"
+        const phase = frozen ? "frozen" : allOk ? "confirmed" : "differences"
         await this.publish(plan, phase, out, plan.generation)
         this.scheduleWake(wakes)
     }
@@ -433,27 +557,33 @@ export class DeskSyncReconciler {
         ;(this.wakeTimer as { unref?: () => void }).unref?.()
     }
 
-    /** Returns false if the document could not be saved. */
+    /** Returns false if the document could not be saved. Only called after the start-up read. */
     private async publish(
         plan: DeskPlan | null,
         phase: DeskSync["phase"],
         items: DeskSyncItem[],
         generation: number,
     ): Promise<boolean> {
+        if (!this.restored) return false
         const loads = (plan?.loads ?? []).map((l) => this.results.get(l.loadId)).filter((l): l is DeskSyncLoad => !!l)
+        const now = this.now()
         const doc: DeskSync = {
             generation,
-            at: this.now(),
+            at: now,
             phase,
             items,
             loads,
             bridgeVersion: this.deps.bridgeVersion ?? "unknown",
+            freezeWindows: [...this.freezeWindows].filter(([, until]) => until > now).map(([from, until]) => ({ from, until })),
         }
         if (this.planError) doc.error = this.planError
         try {
-            await this.deps.store.save(doc)
+            await this.deps.store.save(doc, [...this.mine])
+            this.saveLatched = false
+            this.windowsDirty = false
             return true
         } catch (err) {
+            this.saveLatched = true
             this.log("[DeskSync] publishing desk-sync failed:", err)
             return false
         }
@@ -558,16 +688,28 @@ export class DeskSyncReconciler {
     }
 }
 
-/** Firestore-backed store for `monitor-live/desk-sync` (Admin SDK). */
-export function createFirestoreDeskSyncStore(db: Firestore): DeskSyncStore {
+/** Firestore-backed store for `monitor-live/desk-sync` (Admin SDK, transactions). */
+export function createFirestoreDeskSyncStore(db: Firestore, now: () => number = Date.now): DeskSyncStore {
     const ref = () => db.doc("monitor-live/desk-sync")
     return {
         async load() {
             const snap = await ref().get()
             return snap.exists ? (snap.data() as DeskSync) : null
         },
-        async save(doc) {
-            await ref().set(doc)
+        async save(doc, advance) {
+            await db.runTransaction(async (tx) => {
+                const snap = await tx.get(ref())
+                tx.set(ref(), mergeDeskSync(snap.exists ? (snap.data() as DeskSync) : null, doc, advance, now()))
+            })
+        },
+        async claimLoad(loadId, notAfter) {
+            return db.runTransaction(async (tx) => {
+                const snap = await tx.get(ref())
+                const next = claimInto(snap.exists ? (snap.data() as DeskSync) : null, loadId, notAfter, now())
+                if (!next) return false
+                tx.set(ref(), next)
+                return true
+            })
         },
     }
 }
