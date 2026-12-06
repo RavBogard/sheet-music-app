@@ -433,6 +433,15 @@ export class X32Client extends EventEmitter {
             return
         }
 
+        // Channel colour: /ch/01/config/color (feeds monitor-live/state; 0 until read)
+        const chColorMatch = msg.address.match(/^\/ch\/(\d+)\/config\/color$/)
+        if (chColorMatch && (msg.args[0]?.type === "i" || msg.args[0]?.type === "f")) {
+            const idx = parseInt(chColorMatch[1])
+            const ch = this.channels.find(c => c.index === idx)
+            if (ch) ch.color = Number(msg.args[0].value)
+            return
+        }
+
         // Bus name: /bus/01/config/name
         const busNameMatch = msg.address.match(/^\/bus\/(\d+)\/config\/name$/)
         if (busNameMatch && msg.args[0]?.type === "s") {
@@ -597,6 +606,18 @@ export class X32Client extends EventEmitter {
         return (msg.args[0]?.value as string) || `Bus ${bus}`
     }
 
+    /** Colour index 0-15. UNVERIFIED on the real desk (see desk-sync DESK_SYNC_WRITE_COLOURS). */
+    async queryChannelColor(ch: number): Promise<number> {
+        const msg = await this.query(`/ch/${String(ch).padStart(2, "0")}/config/color`)
+        return Number(msg.args[0]?.value ?? 0)
+    }
+
+    /** Colour index 0-15. UNVERIFIED on the real desk. */
+    async queryBusColor(bus: number): Promise<number> {
+        const msg = await this.query(`/bus/${String(bus).padStart(2, "0")}/config/color`)
+        return Number(msg.args[0]?.value ?? 0)
+    }
+
     async queryBusFader(bus: number): Promise<number> {
         const addr = `/bus/${String(bus).padStart(2, "0")}/mix/fader`
         const msg = await this.query(addr)
@@ -613,13 +634,18 @@ export class X32Client extends EventEmitter {
     async querySendLevel(ch: number, bus: number): Promise<number> {
         const addr = `/ch/${String(ch).padStart(2, "0")}/mix/${String(bus).padStart(2, "0")}/level`
         const msg = await this.query(addr)
-        return (msg.args[0]?.value as number) || 0
+        // A reply without a numeric argument is an unread send, never level 0.
+        const v = msg.args[0]?.value
+        if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`Bad reply: ${addr}`)
+        return v
     }
 
     async querySendOn(ch: number, bus: number): Promise<boolean> {
         const addr = `/ch/${String(ch).padStart(2, "0")}/mix/${String(bus).padStart(2, "0")}/on`
         const msg = await this.query(addr)
-        return (msg.args[0]?.value as number) === 1
+        const v = msg.args[0]?.value
+        if (typeof v !== "number" || !Number.isFinite(v)) throw new Error(`Bad reply: ${addr}`)
+        return v === 1
     }
 
     async queryMatrixName(mtx: number): Promise<string> {
@@ -641,6 +667,31 @@ export class X32Client extends EventEmitter {
     }
 
     // ─── Commands (set values on X32) ───
+
+    // Desk-sync writes (names and colours). No scheduleConfirm: the reconciler
+    // reads every value back itself.
+
+    setChannelName(ch: number, name: string): void {
+        this.send(`/ch/${String(ch).padStart(2, "0")}/config/name`, [{ type: "s", value: name }])
+    }
+
+    setBusName(bus: number, name: string): void {
+        this.send(`/bus/${String(bus).padStart(2, "0")}/config/name`, [{ type: "s", value: name }])
+    }
+
+    /** Colour index 0-15. UNVERIFIED on the real desk. */
+    setChannelColor(ch: number, color: number): void {
+        this.send(`/ch/${String(ch).padStart(2, "0")}/config/color`, [
+            { type: "i", value: Math.max(0, Math.min(15, Math.round(color))) },
+        ])
+    }
+
+    /** Colour index 0-15. UNVERIFIED on the real desk. */
+    setBusColor(bus: number, color: number): void {
+        this.send(`/bus/${String(bus).padStart(2, "0")}/config/color`, [
+            { type: "i", value: Math.max(0, Math.min(15, Math.round(color))) },
+        ])
+    }
 
     setBusFader(bus: number, value: number): void {
         const addr = `/bus/${String(bus).padStart(2, "0")}/mix/fader`

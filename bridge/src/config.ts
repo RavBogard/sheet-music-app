@@ -7,7 +7,7 @@
  */
 
 import * as admin from "firebase-admin"
-import { MonitorConfig } from "./types"
+import type { BusAssignment, MonitorConfig } from "./types"
 import type { BridgeDiagnostics } from "./bridge-control"
 import type { LaunchReason } from "./launch-info"
 import { canStealLease, type LeaseIdentity, type LeaseRecord } from "./lease-identity"
@@ -18,6 +18,29 @@ const DEFAULT_CONFIG: MonitorConfig = {
     x32Port: 10023,
     monitorBuses: [1, 2, 3, 4],
     busAssignments: {},
+}
+
+/**
+ * The occupants of one bus slot whose grant window covers `now`. An entry with
+ * no window is always active; a window field that is present but not a finite
+ * number makes the grant inactive. Copy of `activeOccupants` in
+ * src/lib/monitor/bus-index.ts: the bridge enforces expiry itself, so a missed
+ * server clean-up never leaves someone with a wedge they no longer stand at.
+ * Both ends of the window are inclusive.
+ */
+export function activeOccupants(
+    slot: BusAssignment | BusAssignment[] | null | undefined,
+    now: number = Date.now(),
+): BusAssignment[] {
+    if (!slot) return []
+    const list = Array.isArray(slot) ? slot : [slot]
+    return list.filter(
+        (a) =>
+            !!a &&
+            // A window field that is present but not a finite number makes the grant inactive.
+            (a.startsAt === undefined || (Number.isFinite(a.startsAt) && typeof a.startsAt === "number" && now >= a.startsAt)) &&
+            (a.expiresAt === undefined || (Number.isFinite(a.expiresAt) && typeof a.expiresAt === "number" && now <= a.expiresAt)),
+    )
 }
 
 export class ConfigManager {
@@ -100,6 +123,39 @@ export class ConfigManager {
         }
     }
 
+    /**
+     * Watch `monitor-live/desk-plan` (what the desk should look like). Calls
+     * `onPlan` with the raw document data on every change, including the first
+     * snapshot; a missing doc is passed as null. Re-subscribes after an error,
+     * like `startWatching`. Returns a stop function.
+     */
+    watchDeskPlan(onPlan: (raw: unknown) => void): () => void {
+        let stopped = false
+        let unsub: (() => void) | null = null
+        const attach = () => {
+            unsub = this.db.doc("monitor-live/desk-plan").onSnapshot(
+                (snap) => {
+                    try {
+                        onPlan(snap.exists ? snap.data() : null)
+                    } catch (err) {
+                        console.error("[Config] desk-plan handler failed:", (err as Error).message)
+                    }
+                },
+                (err) => {
+                    console.error("[Config] desk-plan watch error:", err.message)
+                    unsub = null
+                    if (!stopped) setTimeout(() => { if (!stopped) attach() }, 5000)
+                },
+            )
+        }
+        attach()
+        return () => {
+            stopped = true
+            if (unsub) unsub()
+            unsub = null
+        }
+    }
+
     getConfig(): MonitorConfig {
         return this.config
     }
@@ -133,8 +189,7 @@ export class ConfigManager {
      */
     getUserBus(uid: string): number | null {
         for (const [busStr, assignment] of Object.entries(this.config.busAssignments)) {
-            if (!assignment) continue
-            const occupants = Array.isArray(assignment) ? assignment : [assignment]
+            const occupants = activeOccupants(assignment)
             if (occupants.some((a) => a?.userId === uid)) {
                 return parseInt(busStr)
             }
@@ -147,11 +202,10 @@ export class ConfigManager {
      * (e.g. a wedge and a side fill); the command authorizer must honour all of
      * them, not just the first. Same normalization as `getUserBus`.
      */
-    getUserBuses(uid: string): number[] {
+    getUserBuses(uid: string, now: number = Date.now()): number[] {
         const out: number[] = []
         for (const [busStr, assignment] of Object.entries(this.config.busAssignments ?? {})) {
-            if (!assignment) continue
-            const occupants = Array.isArray(assignment) ? assignment : [assignment]
+            const occupants = activeOccupants(assignment, now)
             if (occupants.some((a) => a?.userId === uid)) {
                 const idx = parseInt(busStr)
                 if (!Number.isNaN(idx)) out.push(idx)

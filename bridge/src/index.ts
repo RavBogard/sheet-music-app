@@ -33,6 +33,7 @@ import { AutoSnapshotWriter, fetchTodayServices } from "./auto-snapshots"
 import { publishActiveHeartbeat } from "./heartbeat-health"
 import { wireConnectionPublishing } from "./connection-publish"
 import { createReconnectGuard } from "./reconnect-guard"
+import { DeskSyncReconciler, createFirestoreDeskSyncStore } from "./desk-sync"
 import { detectWatchdogInstalled, isLaunchReason, type LaunchReason } from "./launch-info"
 
 /**
@@ -206,10 +207,15 @@ async function main() {
     // The reconnect handler is attached BEFORE the first connect so a reconnect
     // during start-up is not missed; the guard defers the resync until start-up
     // is done (markInitialised, below), then resyncs once if one was seen.
+    // Desk sync (monitors from the map). Created after the transport; the
+    // reconnect handler below reaches it through this binding.
+    let deskSync: DeskSyncReconciler | null = null
     const reconnectGuard = createReconnectGuard(async () => {
         console.log("[Bridge] X32 reconnected — resyncing mixer state")
         // Current bus list, not the one captured at startup (config may have changed).
         await x32.syncFullState(config.getConfig().monitorBuses)
+        // Then catch the desk up with the desk plan (no-op unless lease held and socket alive).
+        await deskSync?.run("reconnected")
     })
     x32.on("reconnected", reconnectGuard.onReconnected)
 
@@ -275,6 +281,22 @@ async function main() {
     //    B10 — the transport drains commands + writes state only while we hold the lease.
     const transport = new FirestoreTransport(x32, config, () => leaseHeld)
     transport.start()
+
+    // Desk sync: reconcile the desk with monitor-live/desk-plan. Plan changes
+    // are fed in by the watcher; runs start only after start-up (runFirst).
+    deskSync = new DeskSyncReconciler({
+        desk: x32,
+        store: createFirestoreDeskSyncStore(db),
+        isActive: () => leaseHeld,
+        getMonitorBuses: () => config.getConfig().monitorBuses ?? [],
+        getCeilings: () => (config.getConfig() as unknown as { ceilings?: unknown }).ceilings,
+        wasBusTouchedSince: (bus, since) => transport.wasBusTouchedSince(bus, since),
+        getBusTouches: () => transport.getBusTouches(),
+        bridgeVersion: process.env.BRIDGE_VERSION || "2.0.0",
+        // Names and colours read back during a pass already refreshed the mirror; publish it.
+        onWritten: () => transport.writeFullState(),
+    })
+    const stopDeskPlanWatch = config.watchDeskPlan((raw) => deskSync?.setPlan(raw))
 
     // MIXER-12 — launch reason (decided by main.ts before startup). Whether the
     // watchdog task exists is detected LATER, detached, after the heartbeat and
@@ -416,6 +438,7 @@ async function main() {
             if (x32.isConnected()) {
                 await x32.syncFullState(config.getConfig().monitorBuses)
                 await transport.writeFullState()
+                void deskSync?.onLeaseAcquired()
             }
             // Publish health immediately rather than waiting out the rest of the
             // 60s heartbeat tick: a takeover that isn't visible for another minute
@@ -562,12 +585,16 @@ async function main() {
 
     // Start-up is done: let a deferred reconnect resync run (once) and later ones run at once.
     await reconnectGuard.markInitialised()
+    // Once after the first full sync (skipped if a deferred reconnect already ran one).
+    await deskSync.runFirst()
 
     // Graceful shutdown
     const shutdown = async () => {
         console.log("\n[Bridge] Shutting down...")
         clearInterval(heartbeatInterval)
         clearInterval(leaseInterval)
+        stopDeskPlanWatch()
+        deskSync?.stop()
         clearInterval(selftestInterval)
         clearInterval(watchdogCheckInterval)
         clearInterval(snapshotInterval)
