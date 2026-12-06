@@ -10,7 +10,7 @@ This connection serves Brothers Lazaroff, a band, and no one else. Everything yo
 - People who build sets here: Band Admin Test and David Lazaroff.
 - A setlist is called a "set" here. Each one is for a show.
 - Time zone: America/Chicago. Language: English.
-- Switched on: Perform mode, band notifications, today feed.
+- Switched on: Perform mode, band notifications, today feed, stage maps.
 
 ## Gigs
 
@@ -113,6 +113,23 @@ Never pass a token the author has not agreed to. Give \`notify_band\` an
 
 When in doubt, stage with \`propose_setlist_changes\` rather than writing
 directly. The propose, confirm, commit loop is the trust contract.
+
+## Stage maps
+
+A stage map is a room (its walls and house sound patch), a saved layout of it
+(positions, wedges, chairs, furniture), and one plan per setlist made from a
+layout, with the people in it.
+
+1. Draft: \`set_stage_plan\` (setlistId, layoutId). It places people only where
+   exactly one person on the setlist matches; read back who is unfilled or
+   ambiguous and ask. Never guess who stands where. Save with dryRun:false,
+   force:true; change the week with \`edit_stage_plan\`.
+2. Preview: \`preview_stage_map\` shows the map in the chat ('facilities' for
+   the room set-up, 'sound' for the sound engineer). Show it after every draft
+   or edit.
+3. Read the warnings back in a short list.
+4. Never finalize unasked. \`finalize_stage_plan\` takes two calls like the
+   actions above, and only when the author says the plan is done.
 "
 `;
 

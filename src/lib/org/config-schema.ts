@@ -119,7 +119,7 @@ export const LegalSchema = z.object({
     useCrcText: z.boolean().default(false),
 })
 
-export const FEATURE_KEYS = ["mixer", "driveInbox", "schedulingEmails", "todayFeed", "notifyBand", "perform"] as const
+export const FEATURE_KEYS = ["mixer", "driveInbox", "schedulingEmails", "todayFeed", "notifyBand", "perform", "stageMaps"] as const
 export const FeaturesSchema = z.object({
     mixer: z.boolean().default(false),
     driveInbox: z.boolean().default(false),
@@ -127,6 +127,8 @@ export const FeaturesSchema = z.object({
     todayFeed: z.boolean().default(false),
     notifyBand: z.boolean().default(false),
     perform: z.boolean().default(true),
+    /** Stage maps (2026-12-06): rooms, layouts and per-setlist stage plans. */
+    stageMaps: z.boolean().default(false),
 })
 export type OrgFeatures = z.infer<typeof FeaturesSchema>
 

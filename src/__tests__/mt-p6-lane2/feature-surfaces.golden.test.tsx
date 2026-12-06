@@ -258,7 +258,7 @@ function withFlags(capture: Print, f: OrgFeatures): Print {
     return out
 }
 
-const ALL_ON: OrgFeatures = { mixer: true, driveInbox: true, schedulingEmails: true, todayFeed: true, notifyBand: true, perform: true }
+const ALL_ON: OrgFeatures = { mixer: true, driveInbox: true, schedulingEmails: true, todayFeed: true, notifyBand: true, perform: true, stageMaps: true }
 const TODAY = today as Record<"crc" | "brotherslazaroff", Record<Viewer, Print>>
 
 function throwaway(features: Partial<OrgFeatures>, id = "throwaway"): OrgConfig {

@@ -224,6 +224,23 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolHints>> = {
     find_contact: read("Find a contact"),
     create_contact: write("Save a contact", "I"),
     delete_contact: write("Delete a contact", "DI"),
+
+    // ── Stage maps ──────────────────────────────────────────────────────────
+    list_stage_rooms: read("List stage rooms"),
+    get_stage_room: read("Get a stage room"),
+    list_stage_layouts: read("List stage layouts"),
+    get_stage_layout: read("Get a stage layout"),
+    get_stage_plan: read("Get a {setlist}'s stage plan"),
+    preview_stage_map: read("Preview a stage map"),
+    save_stage_room: write("Save a stage room", "I"),
+    save_stage_layout: write("Save a stage layout", "I"),
+    delete_stage_layout: write("Delete a stage layout", "DI"),
+    set_stage_plan: write("Make a {setlist}'s stage plan"),
+    edit_stage_plan: write("Edit a stage plan"),
+    // Bumps the revision; with emails on, reaches people.
+    finalize_stage_plan: write("Finalize a stage plan", "O"),
+    set_stage_recipients: write("Set stage email recipients", "I"),
+    enable_stage_emails: write("Switch stage emails on or off", "I"),
     list_musicians: read("List musicians"),
     find_user: read("Find a person"),
     get_musician_profile: read("Get a musician's profile"),
