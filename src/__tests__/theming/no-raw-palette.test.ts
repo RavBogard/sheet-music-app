@@ -17,6 +17,9 @@ import { describe, expect, it } from "vitest"
  * only with a reason a token cannot serve.
  */
 const EXCEPTIONS: Record<string, { classes: string[]; why: string }> = {
+    "src/app/(main)/stage/page.tsx": { classes: ["bg-white"], why: "the stage drawing is a printed sheet: dark ink on white paper in every theme" },
+    "src/app/stage/s/[shareId]/page.tsx": { classes: ["bg-white"], why: "the stage drawing is a printed sheet: dark ink on white paper in every theme" },
+    "src/components/stage/StageMapCanvas.tsx": { classes: ["bg-white"], why: "the stage drawing is a printed sheet: dark ink on white paper in every theme" },
     // Translucent white washes on the --shell top bar. They tint whatever the
     // shell is (CRC book-cloth, BL teal), so they re-skin correctly.
     "src/components/nav/DesktopHeader.tsx": {
