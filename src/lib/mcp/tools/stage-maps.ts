@@ -573,6 +573,7 @@ export async function finalizeStagePlan(uid: string, args: { setlistId: string }
                 changes: out.changes,
                 emails,
                 ...(out.emails.enabled ? {} : { emailsIfSwitchedOn: out.emails.wouldSend }),
+                wedges: out.wedges,
             }
         },
     })

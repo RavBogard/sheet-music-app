@@ -16,8 +16,9 @@ import { mirrorLegacyRoles } from "@/test-stubs/mirror-legacy-roles"
  *  - get_command_status (MCP-D3): monitor-access gating, invalid_argument,
  *    pending when no ack doc, and applied/rejected/timeout/unknown shapes read
  *    from the reserved `monitor-live/commands/acks/{commandId}` doc.
- *  - assign_monitor_bus / unassign_monitor_bus (MCP-D4): trusted-leader gating
- *    (admin/band_leader ALLOW, musician DENY), bus-range + uid validation,
+ *  - assign_monitor_bus / unassign_monitor_bus (MCP-D4): the sound engineer,
+ *    admins and band leaders (musician DENY), each change one transaction on
+ *    one bus slot, entries written `source: 'manual'` with an `expiresAt`, bus-range + uid validation,
  *    dryRun-preview vs. commit, array-form write, idempotency, co-ownership,
  *    and the not-in-monitorBuses soft warning.
  */
@@ -27,6 +28,7 @@ describe("MCP monitor observability + assignment tools (emulator)", () => {
     const BAND_LEADER = "david-band-leader"
     const MUSICIAN = "guitar-player-uid" // owns bus 1
     const TARGET = "target-musician-uid" // assignable user
+    const ENGINEER = "drew-engineer" // crc musician with the sound engineer flag
 
     function db() {
         return getFirestore(app)
@@ -97,7 +99,10 @@ describe("MCP monitor observability + assignment tools (emulator)", () => {
     // ─── get_command_status (MCP-D3) ─────────────────────────────────────
 
     // SEC-02: role gates read memberships only; give each seeded person theirs.
-    beforeEach(async () => { await mirrorLegacyRoles(db()) })
+    beforeEach(async () => {
+        await mirrorLegacyRoles(db())
+        await db().collection("memberships").doc(`crc__${ENGINEER}`).set({ uid: ENGINEER, tenantId: "crc", role: "musician", soundEngineer: true })
+    })
 
     it("denies a user with no monitor access", async () => {
         // BAND_LEADER has no assigned bus + isn't admin/SE → no monitor access.
@@ -184,7 +189,7 @@ describe("MCP monitor observability + assignment tools (emulator)", () => {
 
     // ─── assign_monitor_bus (MCP-D4) — gating + validation ───────────────
 
-    it("musician is DENIED (trusted-leader only)", async () => {
+    it("a musician is DENIED (musicians get wedges from the plan)", async () => {
         const r = await assignMonitorBus(MUSICIAN, {
             busIndex: 2,
             uid: TARGET,
@@ -192,23 +197,19 @@ describe("MCP monitor observability + assignment tools (emulator)", () => {
         })
         expect(r).toMatchObject({
             ok: false,
-            error: { machine_code: "forbidden_role", code: 403 },
+            error: { machine_code: "monitor_access_denied" },
         })
     })
 
-    it("admin AND band_leader are both allowed (dryRun)", async () => {
-        const a = (await assignMonitorBus(ADMIN, {
-            busIndex: 2,
-            uid: TARGET,
-            dryRun: true,
-        })) as { ok: true; committed: boolean }
-        expect(a.ok).toBe(true)
-        const b = (await assignMonitorBus(BAND_LEADER, {
-            busIndex: 2,
-            uid: TARGET,
-            dryRun: true,
-        })) as { ok: true; committed: boolean }
-        expect(b.ok).toBe(true)
+    it("admin, the sound engineer AND a band leader are allowed (dryRun)", async () => {
+        for (const caller of [ADMIN, ENGINEER, BAND_LEADER]) {
+            const r = (await assignMonitorBus(caller, {
+                busIndex: 2,
+                uid: TARGET,
+                dryRun: true,
+            })) as { ok: true; committed: boolean }
+            expect(r.ok).toBe(true)
+        }
     })
 
     it("rejects an out-of-range busIndex (0, 6, non-int)", async () => {
@@ -261,7 +262,7 @@ describe("MCP monitor observability + assignment tools (emulator)", () => {
         expect(r.committed).toBe(false)
         expect(r.userName).toBe("Target Musician")
         expect(r.assignedTo).toEqual([
-            { userId: TARGET, userName: "Target Musician" },
+            { userId: TARGET, userName: "Target Musician", source: "manual", expiresAt: expect.any(String) },
         ])
         const cfg = await readConfig()
         expect((cfg.busAssignments as Record<string, unknown>)["2"]).toBeUndefined()
@@ -276,7 +277,7 @@ describe("MCP monitor observability + assignment tools (emulator)", () => {
         expect(r.changed).toBe(true)
         const cfg = await readConfig()
         expect((cfg.busAssignments as Record<string, unknown>)["2"]).toEqual([
-            { userId: TARGET, userName: "Target Musician" },
+            { userId: TARGET, userName: "Target Musician", source: "manual", expiresAt: expect.any(Number) },
         ])
     })
 
@@ -349,8 +350,21 @@ describe("MCP monitor observability + assignment tools (emulator)", () => {
         })
         expect(r).toMatchObject({
             ok: false,
-            error: { machine_code: "forbidden_role" },
+            error: { machine_code: "monitor_access_denied" },
         })
+    })
+
+    it("a band leader may unassign (dryRun)", async () => {
+        const r = (await unassignMonitorBus(BAND_LEADER, { busIndex: 1, uid: MUSICIAN, dryRun: true })) as { ok: boolean }
+        expect(r.ok).toBe(true)
+    })
+
+    it("unassigning a stage-map grant warns that the next wedge sync gives it back", async () => {
+        await db().collection("config").doc("monitor").update({
+            "busAssignments.3": [{ userId: TARGET, userName: "Target Musician", source: "stage-map", setlistId: "s1", startsAt: 1, expiresAt: Date.now() + 3_600_000 }],
+        })
+        const r = (await unassignMonitorBus(ADMIN, { busIndex: 3, uid: TARGET, dryRun: true })) as { ok: true; warning?: string }
+        expect(r.warning).toMatch(/stage plan/)
     })
 
     it("dryRun previews the removal without writing", async () => {

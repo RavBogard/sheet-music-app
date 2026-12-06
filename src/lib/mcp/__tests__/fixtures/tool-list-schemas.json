@@ -1,6 +1,6 @@
 {
   "authoring:crc": {
-    "list": "b9b39cb8a76ba92ddac666a10183e78bc338ec9a83260bc974658b0794753e1a",
+    "list": "face0fb81c1c4552622d6eb8cf27c955ff7d551e12625b29e60944aa00299ff4",
     "tools": {
       "list_setlists": "8eb354c1ca117a2ee53cb087d6eaf2562bdad31a351dcf9414f69a04ccbc242b",
       "get_setlist": "dcc8006f62ba75ff4fd0da9e609de1117817aac1dc082da45054b8874ae9dd3a",
@@ -75,8 +75,8 @@
       "set_matrix_fader": "ec2fd1d96dd60f0a51540d00d386beac86fb3fa3e22b88476cc8b10441e0769b",
       "set_matrix_mute": "fb7e9320262b2f9307dd70de3317b5e5d47ea95d34b0c5a910be1e9b838d8c53",
       "get_command_status": "3c1a2f9c6ab52be9e3392d0a28195d708cdce72be8e3df5971997494d534ef9a",
-      "assign_monitor_bus": "3d19283bec696970f7be53fba8c6fc3da4ef97ff9f2e1dee6942276d0f3fc36a",
-      "unassign_monitor_bus": "58e63c4995bb4d0beae0495357c3217136703348364908aaca3e88db81672153",
+      "assign_monitor_bus": "62b8586ee66cc3347dfce51a52b0a78f8cb0d75ceefd7c52abdee71e14eea174",
+      "unassign_monitor_bus": "62ebde7e3d820eb7f30e98d4e973534fa5f52aee32b9ac280c0b7ab72f7b3e7c",
       "get_bridge_health": "0cee55cbbc3bcb66e6b2de3b9e55129146f8d7013470bcf624b7eb71446c40b7",
       "get_monitor_limits": "8846c7cd4e96152dd687e0016bbdd19b43175d9c176cf434414b415eb4727a80",
       "set_monitor_limits": "3032233cd61b960f3db01bc01d9cf224c97cf70a3c848ef086fc1b748118297d",
@@ -128,19 +128,22 @@
       "get_stage_layout": "e9f3a4c8bab510c395d5bd4405f4a9813331e752bfd445def60b6782a0a6bbe0",
       "get_stage_plan": "4ac2c5c6e6937d57036199e3543029269933db318b47c7ca6fb1cc4b8273055c",
       "preview_stage_map": "873a97fad5fe56146f1650f401176909a5780e56dcf314e308f5679d999a8a7e",
-      "save_stage_room": "aa658d44bcd1647db5446eb798e071b397c408ba9da3fed8a3aed5f9f2fe219e",
+      "save_stage_room": "c3a0a7e1724f7a81d4b1cc3782767c6c674f00bc5d8415eb01fb3893381ed07d",
       "save_stage_layout": "5838610d2fd0b40b562cb14e247ff998f5bd508804989e84a5343645b2ce685e",
       "delete_stage_layout": "5850e2edf0b8d551f41d26797c7c2e5ede4ae2a3580c83fc4963e70f54ada19e",
       "set_stage_plan": "a33338ba0c3bf3f63d1413d4573c36001bfd0078d661d3ce69d21e34f4d35144",
-      "edit_stage_plan": "b4772c861ed00bc89c6a4435c374d70e34035d20cb8013edb914d58c7fa26a63",
+      "edit_stage_plan": "7ceca3ea6b54bc7080c7e6bd7798712e9fb48f58097919835ca0c97d033f4d7a",
       "finalize_stage_plan": "8e9b2dd2ec5a11ca96adc6e2be759baf1fadac8c0674ffab90fac15e24e58729",
       "set_stage_recipients": "f8855d9b3b3357f3f0db02eb4341e12136780bd3234288aa75a554a8285e5f52",
       "enable_stage_emails": "44874793b387c216b40672600a2e3e00cc8b042b15aba011a7ae3f4f6a1fff4e",
-      "generate_stage_sheet": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b"
+      "generate_stage_sheet": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b",
+      "get_usual_mix": "e76e3b3a109d213c0be44fed4285e431335bd8446e00ee626071f011233250ba",
+      "get_desk_sync": "9ae21392359b3e8606633f7b178488921c653ec4f23923823897981adf45fccf",
+      "undo_usual_mix": "c3a909d0ccb7922ff4eb1c8ddc6e77200314c7e6095c50dec3373f7b4265a14f"
     }
   },
   "authoring:brotherslazaroff": {
-    "list": "35f5852e68cab4e341edbe8f8b790a85ca0a140c472e7502e5dcbf7627a63e72",
+    "list": "1587894f506847d2136ea6067ed90e1a6e7c1b7e6e4c8c378ba5d5e214d16e18",
     "tools": {
       "list_setlists": "84356b9fca2fcf8dc1c225aa5046b9912df6a731d29e57bf1b5879d6b611c797",
       "get_setlist": "34d7366605fec20c9dbad4330bff8453f1bd2f63281f86d0d739759db737c615",
@@ -250,11 +253,11 @@
       "get_stage_layout": "e9f3a4c8bab510c395d5bd4405f4a9813331e752bfd445def60b6782a0a6bbe0",
       "get_stage_plan": "612d8656e1a1887e45e19d5324ed4c37d99d96da6dfd9a2770728e33b987d8ee",
       "preview_stage_map": "873a97fad5fe56146f1650f401176909a5780e56dcf314e308f5679d999a8a7e",
-      "save_stage_room": "aa658d44bcd1647db5446eb798e071b397c408ba9da3fed8a3aed5f9f2fe219e",
+      "save_stage_room": "c3a0a7e1724f7a81d4b1cc3782767c6c674f00bc5d8415eb01fb3893381ed07d",
       "save_stage_layout": "5838610d2fd0b40b562cb14e247ff998f5bd508804989e84a5343645b2ce685e",
       "delete_stage_layout": "5850e2edf0b8d551f41d26797c7c2e5ede4ae2a3580c83fc4963e70f54ada19e",
       "set_stage_plan": "f0f5798162c10fa4a2691ba5408ac75b1a3b3f2d8ce4bf524a153d83534f0bb8",
-      "edit_stage_plan": "b4772c861ed00bc89c6a4435c374d70e34035d20cb8013edb914d58c7fa26a63",
+      "edit_stage_plan": "7ceca3ea6b54bc7080c7e6bd7798712e9fb48f58097919835ca0c97d033f4d7a",
       "finalize_stage_plan": "8e9b2dd2ec5a11ca96adc6e2be759baf1fadac8c0674ffab90fac15e24e58729",
       "set_stage_recipients": "f8855d9b3b3357f3f0db02eb4341e12136780bd3234288aa75a554a8285e5f52",
       "enable_stage_emails": "44874793b387c216b40672600a2e3e00cc8b042b15aba011a7ae3f4f6a1fff4e",

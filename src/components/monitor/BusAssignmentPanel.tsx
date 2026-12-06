@@ -3,8 +3,7 @@
 import { useState, useEffect, useCallback } from "react"
 import { MonitorConfig, BusAssignment } from "@/types/monitor"
 import { fetchTenantPeople } from "@/lib/users-firebase"
-import { doc, updateDoc } from "firebase/firestore"
-import { getDb } from "@/lib/firebase"
+import { apiFetch } from "@/lib/api-client"
 import { toast } from "sonner"
 import { Users, X, ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -83,36 +82,34 @@ export function BusAssignmentPanel({ config }: BusAssignmentPanelProps) {
         return () => document.removeEventListener("click", handleClick)
     }, [openDropdown])
 
-    const saveAssignments = useCallback(async (busIdx: number, assignments: BusAssignment[]) => {
-        const newAssignments = { ...config.busAssignments }
-        newAssignments[String(busIdx)] = assignments.length > 0 ? assignments : null
-
+    // One bus, one person, through the server (a transaction on that slot only;
+    // an added entry is a timed manual override). The panel never writes the map.
+    const changeBus = useCallback(async (busIdx: number, uid: string, action: "add" | "remove"): Promise<boolean> => {
         try {
-            const db = await getDb()
-            await updateDoc(doc(db, "config", "monitor"), {
-                busAssignments: newAssignments,
+            const res = await apiFetch("/api/monitor/bus-assignment", {
+                method: "POST",
+                body: JSON.stringify({ busIndex: busIdx, uid, action }),
             })
+            if (!res.ok) throw new Error(String(res.status))
+            return true
         } catch {
             toast.error("Failed to update bus assignment")
+            return false
         }
-    }, [config.busAssignments])
+    }, [])
 
-    const addUser = useCallback((busIdx: number, user: RosterUser) => {
+    const addUser = useCallback(async (busIdx: number, user: RosterUser) => {
         const current = getAssignments(config.busAssignments?.[String(busIdx)])
         if (current.some(a => a.userId === user.uid)) return // already assigned
-        const next = [...current, { userId: user.uid, userName: user.displayName || "Unknown" }]
-        saveAssignments(busIdx, next)
-        toast.success(`Added ${user.displayName} to Bus ${busIdx}`)
         setOpenDropdown(null)
-    }, [config.busAssignments, saveAssignments])
+        if (await changeBus(busIdx, user.uid, "add")) toast.success(`Added ${user.displayName} to Bus ${busIdx}`)
+    }, [config.busAssignments, changeBus])
 
-    const removeUser = useCallback((busIdx: number, userId: string) => {
+    const removeUser = useCallback(async (busIdx: number, userId: string) => {
         const current = getAssignments(config.busAssignments?.[String(busIdx)])
         const removed = current.find(a => a.userId === userId)
-        const next = current.filter(a => a.userId !== userId)
-        saveAssignments(busIdx, next)
-        if (removed) toast.success(`Removed ${removed.userName} from Bus ${busIdx}`)
-    }, [config.busAssignments, saveAssignments])
+        if ((await changeBus(busIdx, userId, "remove")) && removed) toast.success(`Removed ${removed.userName} from Bus ${busIdx}`)
+    }, [config.busAssignments, changeBus])
 
     const parsedBuses = config.monitorBuses || []
 

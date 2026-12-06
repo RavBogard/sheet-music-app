@@ -573,6 +573,22 @@ service cloud.firestore {
       allow read: if mixerOperator() && resource.data.get('uid', '') == request.auth.uid;
       allow write: if false;
     }
+    // Monitors from the map (DESIGN-MONITORS.md 3.2). The desk plan is written
+    // by the server, the desk sync by the bridge, a usual mix by the server; all
+    // through the Admin SDK, so no client writes any of them. crc only: the
+    // mixer functions are scoped to bridgeOrg().
+    match /monitor-live/desk-plan {
+      allow read: if mixerReader();
+      allow write: if false;
+    }
+    match /monitor-live/desk-sync {
+      allow read: if mixerReader();
+      allow write: if false;
+    }
+    match /monitor-live/usual/people/{uid} {
+      allow read: if (mixerReader() && request.auth.uid == uid) || mixerPrivileged();
+      allow write: if false;
+    }
 
     // ── AUDIT / SERVER-ONLY ────────────────────────────────────────────────
     match /auditLogs/{logId} {

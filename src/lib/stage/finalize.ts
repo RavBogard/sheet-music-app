@@ -9,6 +9,9 @@ import { renderStageSheetPdf, type PdfRenderFn } from "./sheet"
 import { isRenderFailure } from "@/lib/chart-render/render-client"
 import { formatStageDate } from "./view"
 import * as store from "./store"
+import { MIXER_ORG_ID } from "@/lib/org/features-client"
+import { logger } from "@/lib/logger"
+import type { WedgeReconcileReport } from "@/lib/monitor/wedge-grants-server"
 
 /**
  * Stage maps — finalizing a plan and the change notice, shared by the MCP tool
@@ -64,11 +67,23 @@ export type FinalizeEmails =
     | { enabled: false; sent: []; wouldSend: StageEmail[] }
     | { enabled: true; sent: StageEmail[]; failed: Array<{ to: string; reason: string }>; wouldSend: StageEmail[] }
 
+/**
+ * Wedge control after a finalize (DESIGN-MONITORS.md 3.3): `not_linked` for any
+ * tenant but CRC or a room without `consoleLinked` (nothing touched); `failed`
+ * when the reconcile threw (the finalize still stands; the 15-minute wedge-sync
+ * cron rebuilds the grants); otherwise the reconcile's report.
+ */
+export type FinalizeWedges =
+    | { status: "not_linked" }
+    | { status: "failed"; reason: string }
+    | ({ status: "reconciled" } & WedgeReconcileReport)
+
 export interface FinalizeOutcome {
     ok: true
     plan: StagePlan
     changes: { facilities: string[]; sound: string[] }
     emails: FinalizeEmails
+    wedges: FinalizeWedges
 }
 
 export interface FinalizeDeps {
@@ -77,6 +92,25 @@ export interface FinalizeDeps {
     /** Passed to sendStageEmails (mailer, Reply-To lookup, PDF render). */
     mail?: SendStageEmailsDeps
     render?: PdfRenderFn
+    /** Replaces the wedge reconcile (tests). */
+    reconcileWedges?: (db: DB, now: number) => Promise<WedgeReconcileReport>
+}
+
+/**
+ * Rebuild wedge grants and the desk plan after a finalize. CRC only, and only
+ * for a console-linked room; never throws, so a failure here never fails the
+ * finalize.
+ */
+export async function wedgesAfterFinalize(db: DB, org: OrgId, room: StageRoom | null, deps: Pick<FinalizeDeps, "reconcileWedges"> = {}): Promise<FinalizeWedges> {
+    if (org !== MIXER_ORG_ID || room?.consoleLinked !== true) return { status: "not_linked" }
+    try {
+        const reconcile = deps.reconcileWedges ?? (await import("@/lib/monitor/wedge-grants-server")).reconcileWedgeGrants
+        const report = await reconcile(db, Date.now())
+        return { status: "reconciled", ...report }
+    } catch (err) {
+        logger.warn("[stage finalize] wedge grants not rebuilt (the finalize stands; wedge-sync will retry):", err)
+        return { status: "failed", reason: err instanceof Error ? err.message : String(err) }
+    }
 }
 
 async function finalizerEmail(uid: string): Promise<string | null> {
@@ -94,7 +128,8 @@ async function finalizerEmail(uid: string): Promise<string | null> {
 export async function finalizeAndNotify(db: DB, org: OrgId, uid: string, setlistId: string, expectRev: number, ctx: FinalizeContext, deps: FinalizeDeps = {}): Promise<FinalizeOutcome | store.StoreError> {
     const out = await store.finalizePlan(db, org, uid, setlistId, { expectRev })
     if (!out.ok) return out
-    if (!ctx.emailEnabled) return { ok: true, plan: out.plan, changes: ctx.changes, emails: { enabled: false, sent: [], wouldSend: ctx.emails } }
+    const wedges = await wedgesAfterFinalize(db, org, ctx.room, deps)
+    if (!ctx.emailEnabled) return { ok: true, plan: out.plan, changes: ctx.changes, emails: { enabled: false, sent: [], wouldSend: ctx.emails }, wedges }
 
     // The second lock: read the switch again at send time.
     const settings = await readStageSettings(db, org)
@@ -116,5 +151,6 @@ export async function finalizeAndNotify(db: DB, org: OrgId, uid: string, setlist
         plan: out.plan,
         changes: ctx.changes,
         emails: { enabled: true, sent: result.sent, failed: (result.failed ?? []).map((f) => ({ to: f.email.to.email, reason: f.reason })), wouldSend: ctx.emails },
+        wedges,
     }
 }

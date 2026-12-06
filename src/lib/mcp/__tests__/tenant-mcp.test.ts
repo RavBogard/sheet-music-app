@@ -74,9 +74,11 @@ const P4_BEFORE = JSON.parse(
 const P5_ADDED = ["create_collection", "set_collection_sharing"]
 // Stage maps (2026-12-06): the stageMaps tools, on for both tenants, registered last.
 const STAGE_ADDED = [...FEATURE_TOOLS.stageMaps]
+// Monitors from the map (2026-12-06): three mixer tools (crc only), registered last.
+const MONITOR_MAP_ADDED = ["get_usual_mix", "get_desk_sync", "undo_usual_mix"]
 const BEFORE = {
-    crc: [...P4_BEFORE.crc, ...P5_ADDED, ...STAGE_ADDED],
-    brotherslazaroff: [...P4_BEFORE.brotherslazaroff, ...P5_ADDED, ...STAGE_ADDED],
+    crc: [...P4_BEFORE.crc, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED],
+    brotherslazaroff: [...P4_BEFORE.brotherslazaroff, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED],
 }
 
 const GOLDEN_CRC = fs

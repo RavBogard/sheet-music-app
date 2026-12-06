@@ -39,6 +39,7 @@ export const CONFIRM_TOOLS = [
     "delete_contact",
     "finalize_stage_plan",
     "enable_stage_emails",
+    "undo_usual_mix",
 ] as const
 export type ConfirmTool = (typeof CONFIRM_TOOLS)[number]
 
