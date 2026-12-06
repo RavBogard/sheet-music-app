@@ -201,6 +201,8 @@ export async function reconcileWedgeGrants(db: DB, now: number, deps: ReconcileD
         for (const [bus, list] of p.grants) wanted.set(bus, [...(wanted.get(bus) ?? []), ...list])
     }
 
+    const firstReleaseStamp = endOfTomorrow(Date.UTC(2026, 11, 6, 20), tz)
+
     const ref = db.collection("config").doc("monitor")
     const deskRef = db.collection(DESK_PLAN_PATH[0]).doc(DESK_PLAN_PATH[1])
     const outcome = await db.runTransaction(async (tx) => {
@@ -230,6 +232,14 @@ export async function reconcileWedgeGrants(db: DB, now: number, deps: ReconcileD
                 // A standing assignment (no expiry: every entry made before
                 // stage maps) is left exactly as it is. It never expires and
                 // it does not hold the bus against a plan grant.
+                // Repair: the first release stamped standing entries on
+                // 2026-12-06 with an expiry at the end of the next day. Those
+                // are put back as standing entries.
+                if (a.source === "manual" && a.expiresAt === firstReleaseStamp) {
+                    const { source: _source, expiresAt: _expiresAt, ...standing } = a
+                    kept.push(standing)
+                    continue
+                }
                 kept.push(a)
             }
             expiredDropped += before.filter((a) => a.source === "stage-map" && isExpired(a, now)).length
