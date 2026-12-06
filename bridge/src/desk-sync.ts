@@ -69,13 +69,23 @@ export interface DeskPort {
     setSendOn(ch: number, bus: number, on: boolean): void
 }
 
+export interface SaveOptions {
+    /** Load keys whose incoming record this process is advancing. */
+    advance: string[]
+    /** Load keys still in the current plan: their records are never pruned. */
+    keep: string[]
+    /** False when this bridge does not hold the lease: generation, items and error are left as stored. */
+    holdsLease: boolean
+}
+
 export interface DeskSyncStore {
     load(): Promise<DeskSync | null>
     /**
      * Save by merging: stored load records are never erased (a stored record wins
-     * unless its id is in `advance`), freeze windows are unioned. Use `mergeDeskSync`.
+     * unless its key is in `advance`, and a stored terminal status is never changed),
+     * freeze windows and bus touch times are unioned. Use `mergeDeskSync`.
      */
-    save(doc: DeskSync, advance: string[]): Promise<void>
+    save(doc: DeskSync, opts: SaveOptions): Promise<void>
     /**
      * Atomically record `started` for the load id. False (and nothing written) if
      * any record for it already exists. Use `claimInto`.
@@ -94,6 +104,8 @@ export interface DeskSyncDeps {
     getCeilings: () => unknown
     /** True if a send or master on the bus was set by command at or after `sinceMs`. */
     wasBusTouchedSince: (bus: number, sinceMs: number) => boolean
+    /** Per-bus last command time in this process; the reconciler persists it so another bridge sees it. */
+    getBusTouches?: () => Record<number, number>
     now?: () => number
     sleep?: (ms: number) => Promise<void>
     bridgeVersion?: string
@@ -134,6 +146,9 @@ async function runPooled(tasks: Array<() => Promise<void>>, cap: number): Promis
 export const LOAD_RETRY_MS = 15_000
 const LOAD_RECORD_KEEP_MS = 24 * 60 * 60 * 1000
 
+/** Once-ever identity of a load: its loadKey when the plan has one, else its loadId. */
+const keyOf = (l: { loadId: string; loadKey?: string }) => l.loadKey ?? l.loadId
+
 function windowEnd(plan: DeskPlan): number {
     // An end at or before the start is invalid: use start + 4 h, never an empty window.
     return typeof plan.serviceEndMs === "number" && plan.serviceEndMs > plan.freezeAtMs
@@ -146,20 +161,41 @@ function windowEnd(plan: DeskPlan): number {
  * never erased: stored records win unless this process is advancing that load
  * (`advance`). Freeze windows are unioned and pruned once ended.
  */
-export function mergeDeskSync(existing: DeskSync | null, incoming: DeskSync, advance: string[], now: number): DeskSync {
+export function mergeDeskSync(existing: DeskSync | null, incoming: DeskSync, opts: SaveOptions, now: number): DeskSync {
     const loads = new Map<string, DeskSyncLoad>()
     for (const l of existing?.loads ?? []) if (l && typeof l.loadId === "string") loads.set(l.loadId, l)
-    for (const l of incoming.loads ?? []) if (!loads.has(l.loadId) || advance.includes(l.loadId)) loads.set(l.loadId, l)
+    for (const l of incoming.loads ?? []) {
+        const stored = loads.get(l.loadId)
+        if (!stored) loads.set(l.loadId, l)
+        else if (opts.advance.includes(l.loadId) && !isTerminal(stored.status)) loads.set(l.loadId, l)
+    }
     const wins = new Map<number, number>()
     for (const w of [...(existing?.freezeWindows ?? []), ...(incoming.freezeWindows ?? [])]) {
         if (w && Number.isFinite(w.from) && Number.isFinite(w.until)) wins.set(w.from, Math.max(w.until, wins.get(w.from) ?? 0))
     }
-    return {
-        ...incoming,
-        loads: [...loads.values()].filter((l) => l.notAfter === undefined || l.notAfter > now - LOAD_RECORD_KEEP_MS),
-        freezeWindows: [...wins].filter(([, until]) => until > now).map(([from, until]) => ({ from, until })),
+    const touched: Record<string, number> = {}
+    for (const src of [existing?.busTouched, incoming.busTouched]) {
+        for (const [bus, t] of Object.entries(src ?? {})) {
+            if (Number.isFinite(t) && t > now - LOAD_RECORD_KEEP_MS) touched[bus] = Math.max(t, touched[bus] ?? 0)
+        }
     }
+    const status = existing && !opts.holdsLease
+        ? { generation: existing.generation, at: existing.at, phase: existing.phase, items: existing.items, bridgeVersion: existing.bridgeVersion, error: existing.error }
+        : {}
+    const merged: DeskSync = {
+        ...incoming,
+        ...status,
+        loads: [...loads.values()].filter(
+            (l) => opts.keep.includes(l.loadId) || l.notAfter === undefined || l.notAfter > now - LOAD_RECORD_KEEP_MS,
+        ),
+        freezeWindows: [...wins].filter(([, until]) => until > now).map(([from, until]) => ({ from, until })),
+        busTouched: touched,
+    }
+    if (merged.error === undefined) delete merged.error
+    return merged
 }
+
+const isTerminal = (s: string) => s !== "started"
 
 /** The stored document with a `started` record added, or null if the load already has a record. */
 export function claimInto(existing: DeskSync | null, loadId: string, notAfter: number, now: number): DeskSync | null {
@@ -171,7 +207,7 @@ export function claimInto(existing: DeskSync | null, loadId: string, notAfter: n
 export class DeskSyncReconciler {
     /** The newest desk-plan document received (raw); evaluated at the start of every pass. */
     private latestRaw: unknown = null
-    private plan: DeskPlan | null = null
+    private lastGoodPlan: DeskPlan | null = null
     /** Why the newest plan is rejected. While set, nothing is written to the desk. */
     private planError: string | null = null
     /** Every write-freeze window seen (start -> end); a newer plan never lifts one. */
@@ -181,6 +217,12 @@ export class DeskSyncReconciler {
     private saveLatched = false
     /** Loads whose in-memory record this process is advancing in the store. */
     private mine = new Set<string>()
+    /** Bus touch times read from desk-sync (other bridges, earlier runs). */
+    private storedTouches = new Map<number, number>()
+    /** The raw plan this pass is working from; a different latestRaw aborts every write. */
+    private passRaw: unknown = null
+    /** Wake times of the pass in progress (so a thrown pass still schedules one). */
+    private wakes: number[] = []
     private readonly startedAt: number
     private enabled = false
     private current: Promise<void> | null = null
@@ -285,6 +327,8 @@ export class DeskSyncReconciler {
                 } while (this.rerun)
             } catch (err) {
                 this.log("[DeskSync] pass failed:", err)
+                // Still wake up later so loads waiting in their window retry.
+                this.scheduleWake([...this.wakes, this.now() + LOAD_RETRY_MS])
             } finally {
                 this.current = null
             }
@@ -299,7 +343,21 @@ export class DeskSyncReconciler {
 
     /** Every desk write re-checks this, so nothing reaches the desk during the freeze. */
     private canWrite(): boolean {
-        return this.canRun() && !this.isFrozen(this.now())
+        return this.restored && this.passRaw === this.latestRaw && this.canRun() && !this.isFrozen(this.now())
+    }
+
+    /** True if a command moved a send or master on the bus at or after `sinceMs` (this process or a stored touch). */
+    private touchedSince(bus: number, sinceMs: number): boolean {
+        return this.deps.wasBusTouchedSince(bus, sinceMs) || (this.storedTouches.get(bus) ?? 0) >= sinceMs
+    }
+
+    private currentTouches(): Record<string, number> {
+        const out: Record<string, number> = {}
+        for (const [bus, t] of this.storedTouches) out[String(bus)] = t
+        for (const [bus, t] of Object.entries(this.deps.getBusTouches?.() ?? {})) {
+            out[bus] = Math.max(t, out[bus] ?? 0)
+        }
+        return out
     }
 
     /** Fold a stored desk-sync into memory: records, generation and freeze windows. */
@@ -311,14 +369,19 @@ export class DeskSyncReconciler {
                 this.freezeWindows.set(w.from, w.until)
             }
         }
+        for (const [bus, t] of Object.entries(doc.busTouched ?? {})) {
+            const n = Number(bus)
+            if (Number.isFinite(n) && Number.isFinite(t) && t > (this.storedTouches.get(n) ?? 0)) this.storedTouches.set(n, t)
+        }
         for (const l of doc.loads ?? []) {
-            if (!l || typeof l.loadId !== "string" || this.mine.has(l.loadId)) continue
-            if (l.status === "started") {
-                // Someone claimed it and never finished: never resumed.
-                this.results.set(l.loadId, { ...l, status: "skipped-late" })
-                this.mine.add(l.loadId)
-            } else {
+            if (!l || typeof l.loadId !== "string") continue
+            if (isTerminal(l.status)) {
+                // A stored terminal status is final, whoever wrote it.
                 this.results.set(l.loadId, l)
+            } else if (!this.results.has(l.loadId)) {
+                // Someone else claimed it and never finished here: skipped, never resumed.
+                // Not ours to advance in the store.
+                this.results.set(l.loadId, { ...l, status: "skipped-late" })
             }
         }
     }
@@ -395,6 +458,9 @@ export class DeskSyncReconciler {
             return
         }
         const { plan, error } = this.evaluate()
+        this.passRaw = this.latestRaw
+        if (plan) this.lastGoodPlan = plan
+        this.wakes = []
         this.planError = error
         if (this.saveLatched) await this.publish(plan, "writing", [], this.lastGeneration) // probe; clears the latch on success
         if (error) {
@@ -414,7 +480,7 @@ export class DeskSyncReconciler {
         const prepareWrites = async (): Promise<boolean> => {
             preparing ??= this.publish(plan, "writing", [], this.lastGeneration)
             await preparing
-            return !this.windowsDirty && this.canWrite()
+            return this.restored && !this.windowsDirty && this.canWrite()
         }
         const tasks = this.buildItems(plan).map((item) => async () => {
             const readSafe = async (): Promise<DeskSyncValue | null> => {
@@ -436,7 +502,7 @@ export class DeskSyncReconciler {
             // First write, then one bounded retry; lease, socket and freeze are re-checked before each write.
             for (let attempt = 0; attempt < 2 && !same(item.want, got); attempt++) {
                 if (!this.canWrite()) break
-                if (!(await prepareWrites())) break
+                if (!(await prepareWrites()) || !this.canWrite()) break // re-checked synchronously before the write
                 item.write()
                 wrote = true
                 got = await readSafe()
@@ -452,17 +518,18 @@ export class DeskSyncReconciler {
         out.sort((a, b) => (a.target < b.target ? -1 : a.target > b.target ? 1 : 0))
 
         // Usual-mix loads.
-        const wakes: number[] = []
+        const wakes = this.wakes
         for (const load of plan.loads) {
-            if (this.results.has(load.loadId)) continue
+            const key = keyOf(load)
+            if (this.results.has(key)) continue
             const t = this.now()
             if (t < load.notBefore) {
                 wakes.push(load.notBefore)
                 continue
             }
             const settle = (status: DeskSyncLoad["status"]) => {
-                this.results.set(load.loadId, { loadId: load.loadId, status, clamped: 0, notAfter: load.notAfter })
-                this.mine.add(load.loadId)
+                this.results.set(key, { loadId: key, status, clamped: 0, notAfter: load.notAfter })
+                this.mine.add(key)
             }
             const retryLater = () => {
                 if (t < load.notAfter) wakes.push(t + LOAD_RETRY_MS)
@@ -486,8 +553,12 @@ export class DeskSyncReconciler {
                 retryLater()
                 continue
             }
-            if (this.deps.wasBusTouchedSince(load.bus, load.notBefore)) {
+            if (this.touchedSince(load.bus, load.notBefore)) {
                 settle("skipped-touched")
+                if (!(await this.publish(plan, "writing", out, this.lastGeneration))) {
+                    wakes.push(this.now() + LOAD_RETRY_MS)
+                    break
+                }
                 continue
             }
             // Fresh server read: any bridge that recorded this load stops us (lease bounces, other hosts).
@@ -498,15 +569,25 @@ export class DeskSyncReconciler {
                 retryLater()
                 continue
             }
-            if (this.results.has(load.loadId)) continue
+            if (this.results.has(key)) continue
+            if (!this.canWrite()) continue
             if (!(await prepareWrites())) {
                 retryLater()
                 continue
             }
-            // Claim it (compare-and-set on the load id) BEFORE the first console write.
+            // Hand-set rule again, right before the claim (after the awaits above).
+            if (this.touchedSince(load.bus, load.notBefore)) {
+                settle("skipped-touched")
+                if (!(await this.publish(plan, "writing", out, this.lastGeneration))) {
+                    wakes.push(this.now() + LOAD_RETRY_MS)
+                    break
+                }
+                continue
+            }
+            // Claim it (compare-and-set on the load key) BEFORE the first console write.
             let claimed = false
             try {
-                claimed = await this.deps.store.claimLoad(load.loadId, load.notAfter)
+                claimed = await this.deps.store.claimLoad(key, load.notAfter)
             } catch (err) {
                 this.saveLatched = true
                 this.log("[DeskSync] could not claim load; not started:", err)
@@ -517,8 +598,8 @@ export class DeskSyncReconciler {
                 // Someone else holds it; the next fresh read shows what they recorded.
                 continue
             }
-            this.results.set(load.loadId, { loadId: load.loadId, status: "started", clamped: 0, notAfter: load.notAfter })
-            this.mine.add(load.loadId)
+            this.results.set(key, { loadId: key, status: "started", clamped: 0, notAfter: load.notAfter })
+            this.mine.add(key)
             let res: DeskSyncLoad
             try {
                 res = (await this.applyLoad(load)) ?? { loadId: load.loadId, status: "failed", clamped: 0 }
@@ -527,10 +608,13 @@ export class DeskSyncReconciler {
                 this.log(`[DeskSync] load ${load.loadId} interrupted:`, err)
                 res = { loadId: load.loadId, status: "failed", clamped: 0 }
             }
-            this.results.set(load.loadId, { ...res, notAfter: load.notAfter })
+            this.results.set(key, { ...res, loadId: key, notAfter: load.notAfter })
             wrote = true
             // Persist before the next load; if that fails, no further load starts until a save succeeds.
-            if (!(await this.publish(plan, "writing", out, this.lastGeneration))) break
+            if (!(await this.publish(plan, "writing", out, this.lastGeneration))) {
+                wakes.push(this.now() + LOAD_RETRY_MS)
+                break
+            }
         }
 
         if (wrote) {
@@ -539,6 +623,11 @@ export class DeskSyncReconciler {
             } catch (err) {
                 this.log("[DeskSync] onWritten failed:", err)
             }
+        }
+        if (this.passRaw !== this.latestRaw) {
+            // A newer plan arrived mid-pass: the rerun handles it; nothing stale is published.
+            this.scheduleWake(wakes)
+            return
         }
         this.lastGeneration = plan.generation
         const frozen = this.isFrozen(start) || this.isFrozen(this.now())
@@ -565,7 +654,7 @@ export class DeskSyncReconciler {
         generation: number,
     ): Promise<boolean> {
         if (!this.restored) return false
-        const loads = (plan?.loads ?? []).map((l) => this.results.get(l.loadId)).filter((l): l is DeskSyncLoad => !!l)
+        const loads = (plan?.loads ?? []).map((l) => this.results.get(keyOf(l))).filter((l): l is DeskSyncLoad => !!l)
         const now = this.now()
         const doc: DeskSync = {
             generation,
@@ -575,10 +664,15 @@ export class DeskSyncReconciler {
             loads,
             bridgeVersion: this.deps.bridgeVersion ?? "unknown",
             freezeWindows: [...this.freezeWindows].filter(([, until]) => until > now).map(([from, until]) => ({ from, until })),
+            busTouched: this.currentTouches(),
         }
         if (this.planError) doc.error = this.planError
         try {
-            await this.deps.store.save(doc, [...this.mine])
+            await this.deps.store.save(doc, {
+                advance: [...this.mine],
+                keep: (plan ?? this.lastGoodPlan)?.loads.map(keyOf) ?? [],
+                holdsLease: this.deps.isActive(),
+            })
             this.saveLatched = false
             this.windowsDirty = false
             return true
@@ -639,8 +733,9 @@ export class DeskSyncReconciler {
         // A load with nothing to apply is never 'applied'.
         if (live.length === 0) return { loadId: load.loadId, status: "failed", clamped }
 
-        // 1. Mutes and pull-downs.
+        // 1. Mutes and pull-downs. Hand-set rule once more, right before the first send write.
         guard()
+        if (this.touchedSince(bus, load.notBefore)) return { loadId: load.loadId, status: "skipped-touched", clamped }
         const unmute: Array<{ ch: number }> = []
         const ramp: Array<{ ch: number; start: number; end: number }> = []
         for (const w of live) {
@@ -696,10 +791,10 @@ export function createFirestoreDeskSyncStore(db: Firestore, now: () => number = 
             const snap = await ref().get()
             return snap.exists ? (snap.data() as DeskSync) : null
         },
-        async save(doc, advance) {
+        async save(doc, opts) {
             await db.runTransaction(async (tx) => {
                 const snap = await tx.get(ref())
-                tx.set(ref(), mergeDeskSync(snap.exists ? (snap.data() as DeskSync) : null, doc, advance, now()))
+                tx.set(ref(), mergeDeskSync(snap.exists ? (snap.data() as DeskSync) : null, doc, opts, now()))
             })
         },
         async claimLoad(loadId, notAfter) {

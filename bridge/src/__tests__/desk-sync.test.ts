@@ -9,6 +9,7 @@ import {
     FREEZE_AFTER_START_MS,
     type DeskPort,
     type DeskSyncStore,
+    type SaveOptions,
 } from "../desk-sync"
 import type { DeskPlan, DeskSync } from "../desk-types"
 
@@ -22,7 +23,7 @@ class FakeDesk implements DeskPort {
     sends = new Map<string, { level: number; on: boolean }>()
     writes: string[] = []
     stuck = new Set<string>()
-    onNameWrite: (() => void) | null = null
+    onNameWrite: ((ch: number) => void) | null = null
     /** Throw from the Nth send write onward (simulates losing the console mid-load). */
     failSendWritesAfter = Infinity
     private sendWrites = 0
@@ -34,7 +35,7 @@ class FakeDesk implements DeskPort {
     async queryBusColor(bus: number) { return this.busColors.get(bus) ?? 0 }
     setChannelName(ch: number, name: string) {
         this.writes.push(`ch:${ch}:name`)
-        this.onNameWrite?.()
+        this.onNameWrite?.(ch)
         if (!this.stuck.has(`ch:${ch}:name`)) this.chNames.set(ch, name)
     }
     setBusName(bus: number, name: string) {
@@ -77,10 +78,10 @@ class MemStore implements DeskSyncStore {
         if (this.failLoad) throw new Error("read failed")
         return this.doc
     }
-    async save(d: DeskSync, advance: string[]) {
+    async save(d: DeskSync, opts: SaveOptions) {
         if (this.failAllSaves) throw new Error("save failed")
         if (this.failSaveWithStatus && d.loads.some((l) => l.status === this.failSaveWithStatus)) throw new Error("save failed")
-        this.doc = mergeDeskSync(this.doc, d, advance, this.clock())
+        this.doc = mergeDeskSync(this.doc, d, opts, this.clock())
         this.history.push(this.doc)
     }
     async claimLoad(loadId: string, notAfter: number) {
@@ -109,18 +110,20 @@ const plan = (over: Partial<DeskPlan> = {}): DeskPlan => ({
     ...over,
 })
 
-function setup(opts: { now?: number; desk?: FakeDesk; store?: MemStore; touched?: boolean; ceilings?: unknown; colours?: boolean; buses?: number[]; onSleep?: (c: { t: number }) => void } = {}) {
+function setup(opts: { now?: number; desk?: FakeDesk; store?: MemStore; touched?: boolean; ceilings?: unknown; colours?: boolean; buses?: number[]; touchedFn?: (n: number) => boolean; touches?: Record<number, number>; onSleep?: (c: { t: number }) => void } = {}) {
     const desk = opts.desk ?? new FakeDesk()
     const store = opts.store ?? new MemStore()
     const clock = { t: opts.now ?? 500_000 }
     const sleeps: number[] = []
+    let touchCalls = 0
     const r = new DeskSyncReconciler({
         desk,
         store,
         isActive: () => active.v,
         getMonitorBuses: () => opts.buses ?? [1, 2, 3, 4, 5, 6],
         getCeilings: () => opts.ceilings,
-        wasBusTouchedSince: () => opts.touched ?? false,
+        wasBusTouchedSince: () => (opts.touchedFn ? opts.touchedFn(++touchCalls) : opts.touched ?? false),
+        getBusTouches: () => opts.touches ?? {},
         now: () => clock.t,
         sleep: async (ms) => { sleeps.push(ms); opts.onSleep?.(clock) },
         writeColours: opts.colours ?? false,
@@ -336,7 +339,7 @@ describe("desk sync: usual-mix loads", () => {
         c.r.setPlan(plan({ channels: [], buses: [], loads: [load()] }))
         await c.r.runFirst()
         expect(desk.writes).toEqual([])
-        expect(store2.doc?.loads[0].status).toBe("skipped-late")
+        expect(store2.doc?.loads[0].status).toBe("started") // absorbing someone's claim never overwrites it
     })
 
     it("never writes a load while frozen", async () => {
@@ -386,7 +389,7 @@ describe("desk sync: review fixes", () => {
         const { desk, r, clock } = setup()
         live.push(r)
         desk.stuck.add("ch:7:name")
-        desk.onNameWrite = () => { clock.t = FREEZE }
+        desk.onNameWrite = (ch) => { if (ch === 7) clock.t = FREEZE }
         r.setPlan(plan())
         await r.runFirst()
         expect(desk.writes.filter((w) => w === "ch:7:name")).toHaveLength(1)
@@ -466,7 +469,7 @@ describe("desk sync: review fixes", () => {
         }
         await r.runFirst()
         expect(desk.writes).toEqual([])
-        expect(store.doc?.loads[0].status).toBe("skipped-late")
+        expect(store.doc?.loads[0].status).toBe("started") // the other bridge's record is left alone
     })
 
     it("A: a failed claim means the load does not run", async () => {
@@ -496,7 +499,7 @@ describe("desk sync: review fixes", () => {
         const merged = mergeDeskSync(
             { ...store.doc!, loads: [{ loadId: "z", status: "applied", clamped: 0 }] },
             { ...store.doc!, loads: [{ loadId: "z", status: "failed", clamped: 0 }] },
-            [],
+            { advance: ["z"], keep: [], holdsLease: true },
             500_000,
         )
         expect(merged.loads.find((l) => l.loadId === "z")?.status).toBe("applied")
@@ -595,7 +598,7 @@ describe("desk sync: review fixes", () => {
         const { desk, r, active } = setup()
         live.push(r)
         desk.stuck.add("ch:7:name")
-        desk.onNameWrite = () => { active.v = false }
+        desk.onNameWrite = (ch) => { if (ch === 7) active.v = false }
         r.setPlan(plan())
         await r.runFirst()
         expect(desk.writes.filter((w) => w === "ch:7:name")).toHaveLength(1)
@@ -648,5 +651,190 @@ describe("desk sync: second review fixes", () => {
         await r.run("config fixed")
         expect(store.doc?.error).toBeUndefined()
         expect(desk.busNames.get(5)).toBe("Horn")
+    })
+})
+
+describe("desk sync: third review fixes", () => {
+    const seed = (d: FakeDesk) => {
+        d.sends.set("1:5", { level: 0.1, on: true })
+        d.sends.set("2:5", { level: 0.6, on: true })
+    }
+    const ld = (over = {}) => ({
+        loadId: "sl1:2:5:u1", bus: 5, uid: "u1", notBefore: 500_000, notAfter: FREEZE,
+        targets: [{ ch: 1, level: 0.4, on: true }, { ch: 2, level: 0.2, on: true }],
+        ...over,
+    })
+    const bare = (loads: unknown[]) => plan({ channels: [], buses: [], loads: loads as DeskPlan["loads"] })
+
+    it("1: a rejected plan arriving mid-pass stops further writes and loads", async () => {
+        const { desk, store, r } = setup()
+        live.push(r)
+        desk.onNameWrite = () => r.setPlan({ ...plan(), channels: "garbage" })
+        r.setPlan(plan({ loads: [ld()] }))
+        seed(desk)
+        await r.runFirst()
+        expect(desk.writes.filter((w) => w.endsWith(":name"))).toHaveLength(1)
+        expect(desk.writes.some((w) => w.startsWith("level:") || w.startsWith("on:"))).toBe(false)
+        expect(store.doc?.error).toBeTruthy()
+    })
+
+    it("2a: the hand-set check repeats right before the claim", async () => {
+        const { desk, store, r } = setup({ touchedFn: (n) => n >= 2 })
+        live.push(r)
+        seed(desk)
+        r.setPlan(bare([ld()]))
+        await r.runFirst()
+        expect(store.claims).toEqual([])
+        expect(desk.writes).toEqual([])
+        expect(store.doc?.loads[0].status).toBe("skipped-touched")
+    })
+
+    it("2a: and again right before the first send write", async () => {
+        const { desk, store, r } = setup({ touchedFn: (n) => n >= 3 })
+        live.push(r)
+        seed(desk)
+        r.setPlan(bare([ld()]))
+        await r.runFirst()
+        expect(store.claims).toHaveLength(1)
+        expect(desk.writes).toEqual([])
+        expect(store.doc?.loads[0].status).toBe("skipped-touched")
+    })
+
+    it("2b: skipped-touched is saved straight away", async () => {
+        const { desk, store, r } = setup({ touched: true })
+        live.push(r)
+        seed(desk)
+        r.setPlan(bare([ld()]))
+        await r.runFirst()
+        const first = store.history.findIndex((h) => h.loads.some((l) => l.status === "skipped-touched"))
+        expect(first).toBeGreaterThanOrEqual(0)
+        expect(store.history[first].phase).toBe("writing")
+    })
+
+    it("2c: touch times persist in desk-sync, so another bridge sees touches it never processed", async () => {
+        const store = new MemStore()
+        const a = setup({ store, touches: { 5: 600_000 } })
+        live.push(a.r)
+        a.r.setPlan(plan())
+        await a.r.runFirst()
+        expect(store.doc?.busTouched).toEqual({ "5": 600_000 })
+        const b = setup({ store })
+        live.push(b.r)
+        seed(b.desk)
+        b.clock.t = 700_000
+        b.r.setPlan(bare([ld()]))
+        await b.r.runFirst()
+        expect(b.desk.writes).toEqual([])
+        expect(store.doc?.loads[0].status).toBe("skipped-touched")
+    })
+
+    it("3: regaining the lease mid-pass stops writes until desk-sync is read again", async () => {
+        const store = new MemStore()
+        const { desk, r } = setup({ store })
+        live.push(r)
+        desk.onNameWrite = () => {
+            store.failLoad = true
+            void r.onLeaseAcquired()
+        }
+        r.setPlan(plan())
+        await r.runFirst()
+        expect(desk.writes.filter((w) => w.endsWith(":name"))).toHaveLength(1)
+    })
+
+    it("4: a stored terminal status is never changed; someone else's started stays theirs", () => {
+        const stored: DeskSync = { generation: 1, at: 1, phase: "confirmed", items: [], loads: [{ loadId: "k", status: "applied", clamped: 0 }], bridgeVersion: "a" }
+        const merged = mergeDeskSync(stored, { ...stored, loads: [{ loadId: "k", status: "failed", clamped: 0 }] }, { advance: ["k"], keep: [], holdsLease: true }, 10)
+        expect(merged.loads[0].status).toBe("applied")
+        const started: DeskSync = { ...stored, loads: [{ loadId: "k", status: "started", clamped: 0 }] }
+        const adv = mergeDeskSync(started, { ...stored, loads: [{ loadId: "k", status: "applied", clamped: 0 }] }, { advance: ["k"], keep: [], holdsLease: true }, 10)
+        expect(adv.loads[0].status).toBe("applied")
+        const noAdv = mergeDeskSync(started, { ...stored, loads: [{ loadId: "k", status: "skipped-late", clamped: 0 }] }, { advance: [], keep: [], holdsLease: true }, 10)
+        expect(noAdv.loads[0].status).toBe("started")
+    })
+
+    it("4: a bridge without the lease does not overwrite generation, items or error", () => {
+        const stored: DeskSync = { generation: 7, at: 5, phase: "confirmed", items: [], loads: [], bridgeVersion: "a" }
+        const merged = mergeDeskSync(stored, { generation: 2, at: 9, phase: "differences", items: [{ target: "x", want: 1, got: 2, status: "mismatch" }], loads: [], bridgeVersion: "b", error: "e" }, { advance: [], keep: [], holdsLease: false }, 10)
+        expect(merged).toMatchObject({ generation: 7, at: 5, phase: "confirmed", items: [], bridgeVersion: "a" })
+        expect(merged.error).toBeUndefined()
+    })
+
+    it("4: absorbing another bridge's started record leaves it in the store", async () => {
+        const store = new MemStore()
+        await store.claimLoad("sl1:2:5:u1", FREEZE)
+        const { desk, r } = setup({ store })
+        live.push(r)
+        seed(desk)
+        r.setPlan(bare([ld()]))
+        await r.runFirst()
+        await r.run("again")
+        expect(store.doc?.loads[0].status).toBe("started")
+        expect(desk.writes).toEqual([])
+    })
+
+    it("5: after a failed save latches the loads, a wake timer retries the rest inside the window", async () => {
+        vi.useFakeTimers()
+        try {
+            const store = new MemStore()
+            store.failSaveWithStatus = "applied"
+            const { desk, r } = setup({ store })
+            live.push(r)
+            seed(desk)
+            desk.sends.set("1:1", { level: 0.1, on: true })
+            r.setPlan(bare([ld(), ld({ loadId: "sl1:2:1:u2", bus: 1, uid: "u2" })]))
+            await r.runFirst()
+            expect(desk.writes.some((w) => w.startsWith("level:1:1:"))).toBe(false)
+            store.failSaveWithStatus = null
+            await vi.advanceTimersByTimeAsync(LOAD_RETRY_MS + 1_000)
+            expect(desk.writes.some((w) => w.startsWith("level:1:1:"))).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("5: a pass that throws still schedules a retry", async () => {
+        vi.useFakeTimers()
+        try {
+            const { desk, store, r } = setup({
+                touchedFn: (n) => {
+                    if (n === 1) throw new Error("boom")
+                    return false
+                },
+            })
+            live.push(r)
+            seed(desk)
+            r.setPlan(bare([ld()]))
+            await r.runFirst()
+            expect(store.claims).toEqual([])
+            await vi.advanceTimersByTimeAsync(LOAD_RETRY_MS + 1_000)
+            expect(store.doc?.loads[0].status).toBe("applied")
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("6: once-ever is keyed on loadKey, so a re-finalize with a new loadId does not load again", async () => {
+        const { desk, store, r } = setup()
+        live.push(r)
+        seed(desk)
+        r.setPlan(bare([ld({ loadKey: "u1:svc1" })]))
+        await r.runFirst()
+        expect(store.doc?.loads[0]).toMatchObject({ loadId: "u1:svc1", status: "applied" })
+        desk.writes.length = 0
+        r.setPlan(bare([ld({ loadKey: "u1:svc1", loadId: "sl1:3:5:u1" })]))
+        await r.run("refinalized")
+        expect(desk.writes).toEqual([])
+        expect(store.claims).toEqual(["u1:svc1"])
+    })
+
+    it("6: loadKey must be a string, and records for keys still in the plan are never pruned", () => {
+        const { r, store } = setup()
+        live.push(r)
+        r.setPlan({ ...bare([ld()]), loads: [{ ...ld(), loadKey: 5 }] })
+        void store
+        const old: DeskSync = { generation: 1, at: 1, phase: "idle", items: [], loads: [{ loadId: "k", status: "applied", clamped: 0, notAfter: 1 }], bridgeVersion: "a" }
+        const day = 25 * 3_600_000
+        expect(mergeDeskSync(old, old, { advance: [], keep: [], holdsLease: true }, day).loads).toHaveLength(0)
+        expect(mergeDeskSync(old, old, { advance: [], keep: ["k"], holdsLease: true }, day).loads).toHaveLength(1)
     })
 })

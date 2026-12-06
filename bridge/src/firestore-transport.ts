@@ -667,6 +667,11 @@ export class FirestoreTransport {
         }
     }
 
+    /** Per-bus last command time (epoch ms) in this process, for desk-sync to persist. */
+    getBusTouches(): Record<number, number> {
+        return Object.fromEntries(this.busTouchedAt)
+    }
+
     /** True if a send or master on `bus` was set by command at or after `sinceMs`. */
     wasBusTouchedSince(bus: number, sinceMs: number): boolean {
         const t = this.busTouchedAt.get(bus)

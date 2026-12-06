@@ -291,6 +291,7 @@ async function main() {
         getMonitorBuses: () => config.getConfig().monitorBuses ?? [],
         getCeilings: () => (config.getConfig() as unknown as { ceilings?: unknown }).ceilings,
         wasBusTouchedSince: (bus, since) => transport.wasBusTouchedSince(bus, since),
+        getBusTouches: () => transport.getBusTouches(),
         bridgeVersion: process.env.BRIDGE_VERSION || "2.0.0",
         // Names and colours read back during a pass already refreshed the mirror; publish it.
         onWritten: () => transport.writeFullState(),

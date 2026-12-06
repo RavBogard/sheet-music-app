@@ -28,6 +28,12 @@ export interface DeskLoadTarget {
 
 export interface DeskLoad {
     loadId: string
+    /**
+     * Stable identity of the load across plan revisions (person + service). When
+     * present, once-ever bookkeeping (claims, records) is keyed on it instead of
+     * `loadId`, so a re-finalize cannot run the same person's load twice.
+     */
+    loadKey?: string
     bus: number
     uid: string
     targets: DeskLoadTarget[]
@@ -76,6 +82,7 @@ export interface DeskSyncLoad {
     status: DeskLoadStatus
     /** How many send targets the bridge's own ceiling check lowered. */
     clamped: number
+    /** Here `loadId` holds the load's key: `loadKey` when the plan has one, else its `loadId`. */
     /** The load's window end (epoch ms); lets old records be pruned. */
     notAfter?: number
 }
@@ -97,6 +104,8 @@ export interface DeskSync {
     bridgeVersion: string
     /** Set while the newest desk-plan is rejected (the bridge then writes nothing to the desk). */
     error?: string
+    /** Per-bus time (epoch ms) a send or master was last set by command; merged, max wins. */
+    busTouched?: Record<string, number>
     /** Write-freeze windows seen and not yet ended (merged across saves). */
     freezeWindows?: DeskFreezeWindow[]
 }
@@ -153,7 +162,16 @@ export function parseDeskPlanStrict(raw: unknown): DeskPlanParse {
             }
             targets.push({ ch: x.ch, level: x.level, on: x.on })
         }
-        loads.push({ loadId: l.loadId, bus: l.bus, uid: l.uid, notBefore: l.notBefore, notAfter: l.notAfter, targets })
+        if (l.loadKey !== undefined && !isStr(l.loadKey)) return { error: `desk-plan: bad loadKey in load ${l.loadId}` }
+        loads.push({
+            loadId: l.loadId,
+            ...(isStr(l.loadKey) ? { loadKey: l.loadKey } : {}),
+            bus: l.bus,
+            uid: l.uid,
+            notBefore: l.notBefore,
+            notAfter: l.notAfter,
+            targets,
+        })
     }
     return {
         plan: {
