@@ -60,6 +60,26 @@ Monitors from the map (design in `DESIGN-MONITORS.md`)
   address construction, level clamping, single-flight.
 - #105 merges after slice A (its type check needs A's `src/types/monitor.ts`). Colour writes
   are built off (`DESK_SYNC_WRITE_COLOURS = false`).
+- Slice A merged as #106. Review findings fixed before merge: grants are written only once
+  their window is open; a failed read changes nothing; each load carries a `loadKey`
+  (setlist + bus + person) so a re-finalize does not reload a usual mix; two services on one
+  day never overlap on a bus; hand assignments go through one server endpoint in a
+  transaction and win until they expire; an idle desk plan is published when there is no
+  service or the plan fails validation; a dead desk is never saved as a usual mix.
+  Decided by the lead: band leaders keep assign/unassign through MCP (the builder had removed
+  it); an undo after the mix has loaded takes effect from the next service.
+- Slice B merged as #105 after three fix rounds (a second and third were allowed because the
+  findings were audible-in-a-service failures). Known limit left in: a hand move made after a
+  bridge's last save is forgotten if that bridge dies before saving again.
+- GATE: hotfix #107 straight after #106 went live — proceeded because #106 stamped every
+  standing wedge assignment with an expiry at the end of the next day, which would have
+  removed the band's wedge control with no sanctuary plan to replace it. Standing assignments
+  (no expiry) are now never stamped, expired or removed and do not block a plan grant. A
+  repair, active until 2026-12-07 06:00 UTC only, restores entries the first release stamped;
+  the repair code can be deleted after that.
+- Slice C (web) is PR #108. Review found one problem, fixed: with the released bridge (which
+  writes no desk-sync) every service with a final plan would have raised a false "not
+  confirmed" alert. The usual-mix buttons show only on a wedge held from a final plan.
 - No bridge release until three checks on the real console: the colour addresses, name
   read-back at 12 characters, and how the fade-in sounds. Releasing is a gate.
 
