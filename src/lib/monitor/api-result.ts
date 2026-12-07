@@ -17,6 +17,11 @@ const STATUS: Record<string, number> = {
     mix_limit_reached: 409,
     monitor_state_unavailable: 503,
     recall_failed: 503,
+    usual_mix_no_grant: 403,
+    usual_mix_no_plan: 409,
+    usual_mix_none: 404,
+    usual_mix_shared_wedge: 409,
+    usual_mix_nothing_usable: 409,
 }
 
 export function monitorResponse(result: unknown): NextResponse {

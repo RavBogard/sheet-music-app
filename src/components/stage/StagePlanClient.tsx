@@ -14,6 +14,8 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { useT } from "@/i18n/client"
+import { useFormat } from "@/i18n/format-client"
+import { DESK_STATUS_KEYS } from "@/lib/monitor/desk-sync-status"
 import { apiFetch } from "@/lib/api-client"
 import { applyPlanOps, type PlanOp } from "@/lib/stage/ops"
 import type { StagePlanPageData } from "@/lib/stage/page-data"
@@ -43,6 +45,7 @@ type ApiBody = { ok: boolean; error?: string; page?: StagePlanPageData; download
 
 export function StagePlanClient({ initial, canEdit }: { initial: StagePlanPageData; canEdit: boolean }) {
     const t = useT()
+    const fmt = useFormat()
     const [page, setPage] = useState(initial)
     const [view, setView] = useState<StageView>("full")
     const [editing, setEditing] = useState(false)
@@ -141,6 +144,10 @@ export function StagePlanClient({ initial, canEdit }: { initial: StagePlanPageDa
         const body = await send("/sheet", { view: sheetView })
         if (body?.downloadUrl) window.open(body.downloadUrl, "_blank", "noopener")
     }
+
+    const unsignedIds = useMemo(() => new Set((page.sound?.unsigned ?? []).map((u) => u.positionId)), [page.sound])
+    const desk = page.sound?.desk
+    const deskLine = desk && desk.status !== "no_plan" && desk.status !== "not_reported" ? t(DESK_STATUS_KEYS[desk.status], { time: desk.at == null ? "" : fmt.date(new Date(desk.at), { hour: "numeric", minute: "2-digit" }) }) : undefined
 
     const selectedItem = pv && selected ? pv.plan.items.find((i) => i.id === selected) ?? null : null
     const meta = pv
@@ -270,7 +277,7 @@ export function StagePlanClient({ initial, canEdit }: { initial: StagePlanPageDa
                             )}
                         </div>
                         <aside>
-                            <StageLists view={pv} which={view} t={t} />
+                            <StageLists view={pv} which={view} t={t} unsignedIds={unsignedIds} deskLine={deskLine} />
                         </aside>
                     </div>
                     <ItemSheet

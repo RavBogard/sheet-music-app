@@ -86,5 +86,6 @@
     "kindCable": "Cable",
     "kindLabel": "Label",
     "print": "Print",
-    "sharedTitle": "Stage plan"
+    "sharedTitle": "Stage plan",
+    "notSignedIn": "has not signed in"
 }

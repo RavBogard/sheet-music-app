@@ -6,8 +6,9 @@ import { useMonitorAccess } from "@/hooks/use-monitor-access"
 import { useMonitorConnection } from "@/hooks/use-monitor-connection"
 import { useMonitorStore } from "@/lib/monitor-store"
 import { hasAssignedBus } from "@/lib/monitor/bus-index"
-import { ConnectionIndicator } from "@/components/monitor/ConnectionIndicator"
+import { ConnectionIndicator, isMixerOffline } from "@/components/monitor/ConnectionIndicator"
 import { MonitorTabs } from "@/components/monitor/MonitorTabs"
+import { WedgeBar } from "@/components/monitor/WedgeBar"
 import { MatrixPanel } from "@/components/monitor/MatrixPanel"
 import { BusAssignmentPanel } from "@/components/monitor/BusAssignmentPanel"
 import { DefaultChannelPicker } from "@/components/monitor/DefaultChannelPicker"
@@ -253,6 +254,12 @@ export default function MonitorClient() {
     const allSends = Array.isArray(myBus.sends) ? myBus.sends : []
 
     return (
+        <>
+        {hasAssignedBus(myBusIndex) && (
+            <div className="max-w-lg mx-auto px-4 pt-4">
+                <WedgeBar busIndex={myBusIndex} disabled={isMixerOffline(status, bridge)} />
+            </div>
+        )}
         <MonitorTabs
             myBus={myBus}
             channels={Array.isArray(channels) ? channels : []}
@@ -273,5 +280,6 @@ export default function MonitorClient() {
             onMatrixOn={handleMatrixOn}
             onToggleStar={toggleStar}
         />
+        </>
     )
 }

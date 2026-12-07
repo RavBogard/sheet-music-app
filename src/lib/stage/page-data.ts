@@ -3,6 +3,7 @@ import { rowOrg } from "@/lib/mcp/org-context"
 import type { OrgId } from "@/lib/org/types"
 import { stagePlanIdFor, type StageLayout, type StagePlan, type StageRoom } from "@/types/stage"
 import * as store from "./store"
+import { loadSoundExtras, type SoundExtras } from "./sound-extras"
 import { formatStageDate, planContentView, roomView, type StagePageView } from "./view"
 
 /**
@@ -55,6 +56,8 @@ export interface StagePlanPageData {
     roomMissing: boolean
     shareUrl: string | null
     layouts: LayoutChoice[]
+    /** Console-linked CRC rooms only: unsigned wedge people and the desk-sync status (the sound view). */
+    sound?: SoundExtras
 }
 
 function layoutChoices(layouts: StageLayout[], rooms: StageRoom[], serviceType: string | null | undefined): LayoutChoice[] {
@@ -77,12 +80,14 @@ export async function loadStagePlanPage(db: DB, org: OrgId, setlistId: string): 
     ])
     const serviceDate = formatStageDate(setlist.eventDate ?? setlist.date, clock.timeZone, false)
     const room = plan ? rooms.find((r) => r.id === plan.roomId) ?? null : null
+    const sound = plan && room ? await loadSoundExtras(db, org, plan, room) : null
     return {
         setlist: { id: setlist.id, name: setlist.name, ...(serviceDate ? { serviceDate } : {}) },
         view: plan && room ? buildPageView(plan, room, setlist, clock) : null,
         roomMissing: !!plan && !room,
         shareUrl: plan ? shareUrlFor(plan.shareId, clock) : null,
         layouts: layoutChoices(layouts, rooms, setlist.serviceType),
+        ...(sound ? { sound } : {}),
     }
 }
 

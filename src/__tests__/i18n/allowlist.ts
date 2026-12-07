@@ -43,7 +43,6 @@ export const ALLOWLIST: readonly AllowEntry[] = [
         "Bus Assignments",
         "— Bus",
         "Bus",
-        "Remove",
         "Add",
         "All users assigned",
     ]),
