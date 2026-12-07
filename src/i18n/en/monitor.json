@@ -120,5 +120,7 @@
     "deskLoadApplied": "loaded",
     "deskLoadTouched": "skipped: someone had already moved it",
     "deskLoadLate": "skipped: too late",
-    "deskLoadFailed": "failed, wedge left as it was"
+    "deskLoadFailed": "failed, wedge left as it was",
+    "deskNotReported": "The studio PC has not reported on the desk plan yet",
+    "assignRemove": "Remove {name}"
 }

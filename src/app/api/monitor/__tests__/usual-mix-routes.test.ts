@@ -204,6 +204,14 @@ describe("save my usual mix", () => {
         expect(stored.history).toHaveLength(1)
     })
 
+    it("refused when the desk is not connected", async () => {
+        const st = db.docs.get("monitor-live/state")!
+        st.x32Connected = false
+        const r = await post("usual", "rae", { busIndex: 2 })
+        expect(r.json.error.machine_code).toBe("monitor_state_unavailable")
+        expect(db.docs.has(`${USUAL}/rae`)).toBe(false)
+    })
+
     it("only your own wedge, and not a shared one", async () => {
         expect((await post("usual", "david", { busIndex: 2 })).json.error.machine_code).toBe("usual_mix_no_grant")
         const shared = await post("usual", "david", { busIndex: 1 })

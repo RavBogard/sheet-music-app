@@ -38,12 +38,22 @@ describe("desk plan line", () => {
 
     it("a plan the desk has not caught up with, bridge answering, is not confirmed", () => {
         expect(run({ sync: { generation: 3, phase: "confirmed", at: at(90) } })).toMatchObject({ problem: true, signature: "desk-unconfirmed", line: expect.stringContaining("not confirmed") })
-        expect(run({ sync: null })).toMatchObject({ problem: true })
+        // plan changed a while ago, the bridge answers but has not written anything for it
+        expect(run({ plan: { generation: 4, setlistId: "s1", updatedAt: at(60) }, sync: { generation: 3, phase: "confirmed", at: at(90) } })).toMatchObject({ problem: true })
     })
 
     it("with the bridge not running it is only a note (the bridge verdict names the cause)", () => {
         expect(run({ bridge: { lastSeen: at(30) - 20 * MIN } })).toMatchObject({ problem: false })
         expect(run({ bridge: undefined })).toMatchObject({ problem: false })
+    })
+
+    it("no desk-sync document at all (the released bridge) gives no line and no problem", () => {
+        expect(run({ sync: null })).toBeNull()
+    })
+
+    it("a plan the bridge is still picking up is a note, not an alert", () => {
+        expect(run({ sync: { generation: 3, phase: "writing", at: at(31) } })).toMatchObject({ problem: false })
+        expect(run({ plan: { generation: 4, setlistId: "s1", updatedAt: at(30) - 60_000 }, sync: { generation: 3, phase: "confirmed", at: at(90) } })).toMatchObject({ problem: false })
     })
 
     it("no plan, or a plan for another service, gives no line", () => {

@@ -14,10 +14,14 @@ export type DeskSyncStatus =
     | "differences"
     | "frozen"
     | "behind"
+    | "not_reported"
+    | "not_reported"
 
 /** The bridge counts as seen within this long of its last heartbeat (as get_bridge_health). */
 export const BRIDGE_SEEN_S = 120
 /** A write pass stuck at `writing` longer than this was interrupted. */
+/** A plan changed this recently is still being picked up by the bridge. */
+export const CATCHUP_MS = 2 * 60_000
 export const WRITING_STALE_MS = 2 * 60_000
 
 /**
@@ -25,12 +29,14 @@ export const WRITING_STALE_MS = 2 * 60_000
  * (DESIGN-MONITORS.md 3.5 "honest status"). Pure.
  */
 export function deskSyncStatus(
-    plan: { generation?: unknown } | null,
+    plan: { generation?: unknown; updatedAt?: unknown } | null,
     sync: { generation?: unknown; phase?: unknown; at?: unknown } | null,
     bridge: { lastSeenAgeS: number | null; socketAlive: boolean | null },
     now: number,
 ): DeskSyncStatus {
     if (!plan || typeof plan.generation !== "number") return "no_plan"
+    // The released bridge never writes desk-sync: say nothing is known, not "behind".
+    if (!sync) return "not_reported"
     const seen = bridge.lastSeenAgeS != null && bridge.lastSeenAgeS <= BRIDGE_SEEN_S
     const sameGen = !!sync && sync.generation === plan.generation
     if (sync?.phase === "frozen") return "frozen"
@@ -42,7 +48,9 @@ export function deskSyncStatus(
         const at = typeof sync.at === "number" ? sync.at : null
         return at != null && now - at > WRITING_STALE_MS ? "interrupted" : "writing"
     }
-    return "behind"
+    // A plan the bridge has had under CATCHUP_MS to pick up is still arriving, not behind.
+    const planAt = typeof plan.updatedAt === "number" ? plan.updatedAt : null
+    return planAt != null && now - planAt < CATCHUP_MS ? "writing" : "behind"
 }
 
 /** The `monitor.*` message key that words each status (the panel and the plan page share them). */
@@ -56,6 +64,7 @@ export const DESK_STATUS_KEYS: Record<DeskSyncStatus, string> = {
     differences: "monitor.deskDifferences",
     frozen: "monitor.deskFrozen",
     behind: "monitor.deskBehind",
+    not_reported: "monitor.deskNotReported",
 }
 
 /** One item of `desk-sync.items` that is not `ok`, in the parts a sentence needs. */

@@ -131,7 +131,7 @@ export async function saveMyUsualMix(db: DB, uid: string, args: { busIndex?: num
     }
     const { snapshot, updatedAt } = await loadMixerStateMeta(db)
     const live = (Array.isArray(snapshot?.buses) ? (snapshot!.buses as BusInfo[]) : []).find((b) => b?.index === bus)
-    if (!live || !Array.isArray(live.sends) || isStateStale(computeStateAgeSeconds(updatedAt, now))) {
+    if ((snapshot as { x32Connected?: unknown } | null)?.x32Connected === false || !live || !Array.isArray(live.sends) || isStateStale(computeStateAgeSeconds(updatedAt, now))) {
         return richError(
             "monitor_state_unavailable",
             "The mixer's levels for this wedge are not current, so nothing was saved.",

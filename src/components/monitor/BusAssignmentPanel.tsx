@@ -181,8 +181,9 @@ export function BusAssignmentPanel({ config }: BusAssignmentPanelProps) {
                                                     variant="ghost"
                                                     size="icon-xs"
                                                     onClick={() => removeUser(busIdx, a.userId)}
-                                                    className="ml-0.5 h-5 w-5 hover:bg-brand/20"
-                                                    title={`Remove ${a.userName}`}
+                                                    className="ms-0.5 min-h-[44px] min-w-[44px] hover:bg-brand/20"
+                                                    aria-label={t("monitor.assignRemove", { name: a.userName })}
+                                                    title={t("monitor.assignRemove", { name: a.userName })}
                                                 >
                                                     <X className="w-3 h-3" />
                                                 </Button>

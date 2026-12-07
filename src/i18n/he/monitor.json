@@ -120,5 +120,7 @@
     "deskLoadApplied": "נטען",
     "deskLoadTouched": "דולג: מישהו כבר הזיז אותו",
     "deskLoadLate": "דולג: מאוחר מדי",
-    "deskLoadFailed": "נכשל, המוניטור נשאר כפי שהיה"
+    "deskLoadFailed": "נכשל, המוניטור נשאר כפי שהיה",
+    "deskNotReported": "המחשב באולפן עוד לא דיווח על תוכנית השולחן",
+    "assignRemove": "הסרת {name}"
 }

@@ -225,7 +225,7 @@ export interface DeskPlanCheck {
  *    "not confirmed".
  */
 export function evaluateDeskPlan(input: {
-    plan: { generation?: unknown; setlistId?: unknown } | null
+    plan: { generation?: unknown; setlistId?: unknown; updatedAt?: unknown } | null
     sync: { generation?: unknown; phase?: unknown; at?: unknown; items?: unknown } | null
     bridge: BridgeHeartbeat | undefined
     serviceSetlistId: string
@@ -246,7 +246,8 @@ export function evaluateDeskPlan(input: {
         },
         now,
     )
-    if (status === "no_plan") return null
+    // No desk-sync document at all: the released bridge never writes one, so say nothing.
+    if (status === "no_plan" || status === "not_reported") return null
     if (status === "confirmed") return { line: "Desk plan: published and confirmed on the desk.", problem: false, signature: "" }
     if (status === "differences") {
         const n = deskDifferences(sync?.items).length
@@ -255,6 +256,9 @@ export function evaluateDeskPlan(input: {
             problem: true,
             signature: "desk-differences",
         }
+    }
+    if (status === "writing") {
+        return { line: "Desk plan: published; the bridge is putting it onto the desk now.", problem: false, signature: "" }
     }
     if (status === "waiting_for_bridge") {
         return { line: "Desk plan: published; it goes onto the desk when the bridge is running.", problem: false, signature: "" }

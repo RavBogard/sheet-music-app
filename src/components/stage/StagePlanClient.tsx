@@ -147,7 +147,7 @@ export function StagePlanClient({ initial, canEdit }: { initial: StagePlanPageDa
 
     const unsignedIds = useMemo(() => new Set((page.sound?.unsigned ?? []).map((u) => u.positionId)), [page.sound])
     const desk = page.sound?.desk
-    const deskLine = desk && desk.status !== "no_plan" ? t(DESK_STATUS_KEYS[desk.status], { time: desk.at == null ? "" : fmt.date(new Date(desk.at), { hour: "numeric", minute: "2-digit" }) }) : undefined
+    const deskLine = desk && desk.status !== "no_plan" && desk.status !== "not_reported" ? t(DESK_STATUS_KEYS[desk.status], { time: desk.at == null ? "" : fmt.date(new Date(desk.at), { hour: "numeric", minute: "2-digit" }) }) : undefined
 
     const selectedItem = pv && selected ? pv.plan.items.find((i) => i.id === selected) ?? null : null
     const meta = pv

@@ -640,5 +640,15 @@
         "where": "Engineer console: status of a usual-mix load that failed",
         "who": "the sound engineer and admins",
         "maxLength": 40
+    },
+    "deskNotReported": {
+        "where": "Engineer console: desk status when the studio computer has never reported on the desk plan",
+        "who": "the sound engineer and admins",
+        "maxLength": 60
+    },
+    "assignRemove": {
+        "where": "Bus assignments panel: name and tooltip of the remove button beside a person on a wedge",
+        "who": "the sound engineer and admins",
+        "maxLength": 30
     }
 }

@@ -46,6 +46,10 @@ describe("BusAssignmentPanel: where each entry came from", () => {
         expect(within(map).queryByRole("button")).toBeNull()
         expect(within(hand).getByRole("button")).toBeTruthy()
         expect(within(standing).getByRole("button")).toBeTruthy()
+        // the remove button is a 44px target with a catalogued name
+        const rm = within(hand).getByRole("button")
+        expect(rm.className).toContain("min-h-[44px]")
+        expect(rm.getAttribute("aria-label")).toBe("Remove Hal")
         // every entry says how it got there
         for (const el of [map, hand, standing]) expect(within(el).getByTestId("assignment-caption").textContent?.length).toBeGreaterThan(0)
     })
@@ -78,6 +82,13 @@ describe("DeskSyncPanel", () => {
         h.desk = { loading: false, plan: { generation: 3 }, sync: { generation: 3, at: NOW, phase: "confirmed", items: [], loads: [] } }
         render(<DeskSyncPanel bridge={bridge} />)
         expect(screen.getByTestId("desk-sync-status").textContent).toMatch(/^On the desk, checked /)
+    })
+
+    it("no desk-sync document yet: a neutral line, not an error", () => {
+        h.desk = { loading: false, plan: { generation: 4 }, sync: null }
+        render(<DeskSyncPanel bridge={bridge} />)
+        expect(screen.getByTestId("desk-sync-status").getAttribute("data-status")).toBe("not_reported")
+        expect(screen.getByTestId("desk-sync-status").textContent).toBe("The studio PC has not reported on the desk plan yet")
     })
 
     it("status follows the data: waiting for the studio PC, a refused plan shows its error", () => {
