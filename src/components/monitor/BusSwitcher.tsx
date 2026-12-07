@@ -8,7 +8,7 @@ import { useMyWedges } from "@/hooks/use-usual-mix"
  * MIXER-15: someone on two or more wedge buses picks which one they are
  * mixing. Renders nothing for the usual one-bus musician. With two wedges each
  * is labelled by its position on the stage plan when the plan names it
- * ("Guitar · Mix 3"); the compact Perform popover keeps the plain bus number.
+ * ("Guitar, Mix 3"); the compact Perform popover keeps the plain bus number.
  */
 export function BusSwitcher({ compact = false }: { compact?: boolean }) {
     const t = useT()
