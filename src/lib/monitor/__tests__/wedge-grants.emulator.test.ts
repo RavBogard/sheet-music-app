@@ -102,13 +102,13 @@ describe("wedge grants (emulator)", () => {
     const deps = { loadSchedule: schedule, mixerEnabled: async () => true, timeZone: "America/Chicago" }
     const config = async () => (await db().collection("config").doc("monitor").get()).data()!
 
-    it("the crc reconcile grants from the final plan, lets hand assignments win, stamps legacy entries, and is idempotent", async () => {
+    it("the crc reconcile grants from the final plan, lets hand assignments win, leaves standing entries alone, and is idempotent", async () => {
         await seedCrcPlan()
         const first = await reconcileWedgeGrants(db(), NOW, deps)
         expect(first.skipped).toBeUndefined()
         expect(first.services.map((s) => s.setlistId)).toEqual(["s-crc"])
         expect(first.overriddenBuses).toEqual([2]) // Drew's override holds bus 2 over Rae's grant
-        expect(first.stampedLegacy.map((l) => [l.bus, l.userId])).toEqual([[4, "u-old"]])
+        expect(first.stampedLegacy).toEqual([])
 
         const cfg = await config()
         const bus1 = cfg.busAssignments["1"] as Any[]
@@ -119,8 +119,7 @@ describe("wedge grants (emulator)", () => {
         }
         expect(cfg.busAssignments["2"]).toEqual(MONITOR.busAssignments["2"]) // Drew's override stays, untouched
         expect(cfg.busAssignments["3"]).toBeNull() // expired grant dropped
-        expect(cfg.busAssignments["4"]).toEqual([{ userId: "u-old", userName: "Old Hand", source: "manual", expiresAt: first.stampedLegacy[0].expiresAt }])
-        expect(first.stampedLegacy[0].expiresAt).toBeGreaterThan(NOW + 86_400_000 - 1)
+        expect(cfg.busAssignments["4"]).toEqual(MONITOR.busAssignments["4"]) // a standing assignment is never stamped or expired
         expect(JSON.stringify(cfg.busAssignments)).not.toContain("u-bl")
 
         const desk = (await db().collection("monitor-live").doc("desk-plan").get()).data()!
