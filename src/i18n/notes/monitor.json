@@ -406,5 +406,239 @@
         "who": "musicians",
         "maxLength": 90,
         "context": "A 'bus' is the mixer output that feeds one musician's wedge."
+    },
+    "wedgeBarLabel": {
+        "where": "Monitor page: accessible name of the box above the mixer that names the musician's own wedge",
+        "who": "musicians",
+        "maxLength": 30
+    },
+    "mixNumber": {
+        "where": "Monitor page: the wedge's mix number, in the heading and in the engineer's load list",
+        "who": "musicians, the sound engineer",
+        "maxLength": 12,
+        "context": "{bus} is a number 1 to 5. A mix is what one wedge (stage monitor speaker) plays."
+    },
+    "busOptionNamed": {
+        "where": "Monitor page: one button of the switcher between a person's two wedges",
+        "who": "musicians",
+        "maxLength": 30,
+        "context": "{position} is the place on the stage, such as 'Vocals' or 'Guitar'. {bus} is a number."
+    },
+    "usualLoad": {
+        "where": "Monitor page: button that puts the person's saved usual wedge mix onto their wedge",
+        "who": "musicians",
+        "maxLength": 30,
+        "context": "A 'usual mix' is the wedge balance this person usually uses; it is saved for them and follows them from week to week."
+    },
+    "usualSave": {
+        "where": "Monitor page: button that saves the levels the person hears now as their usual wedge mix",
+        "who": "musicians",
+        "maxLength": 34
+    },
+    "usualNone": {
+        "where": "Monitor page: line under the usual-mix buttons for someone with no saved usual mix; also the message when loading fails for that reason",
+        "who": "musicians",
+        "maxLength": 90
+    },
+    "usualSharedWedge": {
+        "where": "Monitor page: line under the usual-mix buttons when two people share one wedge; also the message when saving is refused",
+        "who": "musicians",
+        "maxLength": 90,
+        "context": "Two people sharing one wedge hear the same mix."
+    },
+    "usualNoGrant": {
+        "where": "Monitor page: message when the usual mix cannot be used on this wedge",
+        "who": "musicians",
+        "maxLength": 90,
+        "context": "The stage plan is the map of who stands where this week."
+    },
+    "usualLoadHint": {
+        "where": "Monitor page: line under the title of the load-usual-mix dialog",
+        "who": "musicians",
+        "maxLength": 60
+    },
+    "usualNothing": {
+        "where": "Monitor page: line in the load-usual-mix dialog when nothing would change",
+        "who": "musicians",
+        "maxLength": 60
+    },
+    "usualNewOff": {
+        "where": "Monitor page: note in the load-usual-mix dialog about inputs the usual mix has never seen",
+        "who": "musicians",
+        "maxLength": 70,
+        "context": "An input is one microphone or instrument line on the mixer."
+    },
+    "usualLoadConfirm": {
+        "where": "Monitor page: confirm button of the load-usual-mix dialog",
+        "who": "musicians",
+        "maxLength": 16
+    },
+    "usualLoaded": {
+        "where": "Monitor page: brief confirmation after tapping Load it",
+        "who": "musicians",
+        "maxLength": 40
+    },
+    "usualLoadFailed": {
+        "where": "Monitor page: error after a failed load of the usual mix",
+        "who": "musicians",
+        "maxLength": 60
+    },
+    "usualSaved": {
+        "where": "Monitor page: brief confirmation after saving the usual mix",
+        "who": "musicians",
+        "maxLength": 40
+    },
+    "usualSaveFailed": {
+        "where": "Monitor page: error after a failed save of the usual mix",
+        "who": "musicians",
+        "maxLength": 60
+    },
+    "assignFromMapWindow": {
+        "where": "Bus assignments panel: small line under a person who has the wedge from the stage plan, with when control opens and closes",
+        "who": "the sound engineer and admins",
+        "maxLength": 50,
+        "context": "{from} and {until} are a weekday and time. 'The map' is the stage plan."
+    },
+    "assignFromMap": {
+        "where": "Bus assignments panel: small line under a person who has the wedge from the stage plan (no times known)",
+        "who": "the sound engineer and admins",
+        "maxLength": 24
+    },
+    "assignOverrideUntil": {
+        "where": "Bus assignments panel: small line under a person the engineer put on a wedge by hand for one service",
+        "who": "the sound engineer and admins",
+        "maxLength": 36,
+        "context": "{until} is a weekday and time."
+    },
+    "assignStanding": {
+        "where": "Bus assignments panel: small line under a person assigned to a wedge with no end",
+        "who": "the sound engineer and admins",
+        "maxLength": 16
+    },
+    "deskTitle": {
+        "where": "Engineer console: title of the card that says whether the stage plan is on the mixing desk",
+        "who": "the sound engineer and admins",
+        "maxLength": 24,
+        "context": "'Desk' is the mixing console."
+    },
+    "deskNoPlan": {
+        "where": "Engineer console and stage plan page: desk status when no plan has been sent to the desk",
+        "who": "the sound engineer and admins, members",
+        "maxLength": 40
+    },
+    "deskConfirmed": {
+        "where": "Engineer console and stage plan page: desk status when the plan is on the desk and was checked",
+        "who": "the sound engineer and admins, members",
+        "maxLength": 40,
+        "context": "{time} is a clock time."
+    },
+    "deskWaitingBridge": {
+        "where": "Engineer console and stage plan page: desk status when the studio computer is off",
+        "who": "the sound engineer and admins, members",
+        "maxLength": 100
+    },
+    "deskConsoleSilent": {
+        "where": "Engineer console and stage plan page: desk status when the computer is on but the mixing desk does not respond",
+        "who": "the sound engineer and admins, members",
+        "maxLength": 60
+    },
+    "deskWriting": {
+        "where": "Engineer console and stage plan page: desk status while the plan is being sent",
+        "who": "the sound engineer and admins, members",
+        "maxLength": 40
+    },
+    "deskInterrupted": {
+        "where": "Engineer console and stage plan page: desk status after an interrupted write",
+        "who": "the sound engineer and admins, members",
+        "maxLength": 80
+    },
+    "deskDifferences": {
+        "where": "Engineer console and stage plan page: desk status when the desk does not match the plan",
+        "who": "the sound engineer and admins, members",
+        "maxLength": 40
+    },
+    "deskFrozen": {
+        "where": "Engineer console and stage plan page: desk status during the service, when nothing is written to the desk",
+        "who": "the sound engineer and admins, members",
+        "maxLength": 60
+    },
+    "deskBehind": {
+        "where": "Engineer console and stage plan page: desk status when the plan was changed and the desk has not received it yet",
+        "who": "the sound engineer and admins, members",
+        "maxLength": 60
+    },
+    "deskError": {
+        "where": "Engineer console: error line when the studio computer could not accept the plan",
+        "who": "the sound engineer and admins",
+        "maxLength": 120,
+        "context": "{error} is a short technical reason in English."
+    },
+    "deskDiff": {
+        "where": "Engineer console: one difference between the mixing desk and the plan",
+        "who": "the sound engineer and admins",
+        "maxLength": 90,
+        "context": "{where} is a channel or bus such as 'ch 7'. {field} is 'name' or 'colour'."
+    },
+    "deskDiffUnread": {
+        "where": "Engineer console: one item the studio computer could not read from the desk",
+        "who": "the sound engineer and admins",
+        "maxLength": 90
+    },
+    "deskFieldName": {
+        "where": "Engineer console: the word for a channel's name on the desk, in a difference line",
+        "who": "the sound engineer and admins",
+        "maxLength": 12
+    },
+    "deskFieldColor": {
+        "where": "Engineer console: the word for a channel's colour on the desk, in a difference line",
+        "who": "the sound engineer and admins",
+        "maxLength": 12
+    },
+    "deskWhereCh": {
+        "where": "Engineer console: a mixing desk input channel, in a difference line",
+        "who": "the sound engineer and admins",
+        "maxLength": 10,
+        "context": "{n} is a number."
+    },
+    "deskWhereBus": {
+        "where": "Engineer console: a mixing desk output bus (a wedge mix), in a difference line",
+        "who": "the sound engineer and admins",
+        "maxLength": 10,
+        "context": "{n} is a number."
+    },
+    "deskLoadsTitle": {
+        "where": "Engineer console: small heading above what happened to each person's usual mix load",
+        "who": "the sound engineer and admins",
+        "maxLength": 24
+    },
+    "deskLoadUnknownBus": {
+        "where": "Engineer console: label for a usual-mix load whose wedge could not be told",
+        "who": "the sound engineer and admins",
+        "maxLength": 16
+    },
+    "deskLoadStarted": {
+        "where": "Engineer console: status of a usual-mix load that began",
+        "who": "the sound engineer and admins",
+        "maxLength": 20
+    },
+    "deskLoadApplied": {
+        "where": "Engineer console: status of a usual-mix load that finished",
+        "who": "the sound engineer and admins",
+        "maxLength": 20
+    },
+    "deskLoadTouched": {
+        "where": "Engineer console: status of a usual-mix load that was skipped because the wedge had already been adjusted",
+        "who": "the sound engineer and admins",
+        "maxLength": 50
+    },
+    "deskLoadLate": {
+        "where": "Engineer console: status of a usual-mix load that was skipped because its time had passed",
+        "who": "the sound engineer and admins",
+        "maxLength": 30
+    },
+    "deskLoadFailed": {
+        "where": "Engineer console: status of a usual-mix load that failed",
+        "who": "the sound engineer and admins",
+        "maxLength": 40
     }
 }

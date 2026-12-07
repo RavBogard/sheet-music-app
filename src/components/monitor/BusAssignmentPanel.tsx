@@ -9,6 +9,8 @@ import { Users, X, ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useMonitorStore } from "@/lib/monitor-store"
 import { useAuth } from "@/lib/auth-context"
+import { useT } from "@/i18n/client"
+import { useFormat } from "@/i18n/format-client"
 
 /** The fields of a person this panel shows and assigns. */
 interface RosterUser {
@@ -28,12 +30,32 @@ function getAssignments(raw: BusAssignment | BusAssignment[] | null | undefined)
     return Array.isArray(raw) ? raw : [raw]
 }
 
+/** How an entry got on its bus: the stage plan, a timed hand override, or a standing hand assignment. */
+export function assignmentKind(a: BusAssignment): "stage-map" | "override" | "standing" {
+    if (a.source === "stage-map") return "stage-map"
+    return typeof a.expiresAt === "number" ? "override" : "standing"
+}
+
 /**
  * Sound engineer panel for assigning musicians to monitor buses.
+ * Entries that came from the stage plan are shown read-only with their window;
+ * a hand override shows when it ends; an entry with no end is a standing one.
  * Supports multiple users per bus (e.g., shared wedge monitor).
  * Only active roles (admin, band_leader, musician) appear in the dropdown.
  */
 export function BusAssignmentPanel({ config }: BusAssignmentPanelProps) {
+    const t = useT()
+    const fmt = useFormat()
+    const when = (ms: number) => fmt.date(new Date(ms), { weekday: "short", hour: "numeric", minute: "2-digit" })
+    const caption = (a: BusAssignment): string => {
+        const kind = assignmentKind(a)
+        if (kind === "stage-map") {
+            return typeof a.startsAt === "number" && typeof a.expiresAt === "number"
+                ? t("monitor.assignFromMapWindow", { from: when(a.startsAt), until: when(a.expiresAt) })
+                : t("monitor.assignFromMap")
+        }
+        return kind === "override" ? t("monitor.assignOverrideUntil", { until: when(a.expiresAt as number) }) : t("monitor.assignStanding")
+    }
     const [users, setUsers] = useState<RosterUser[]>([])
     const [openDropdown, setOpenDropdown] = useState<number | null>(null)
 
@@ -141,23 +163,33 @@ export function BusAssignmentPanel({ config }: BusAssignmentPanelProps) {
 
                             {/* Assigned user chips */}
                             <div className="flex flex-wrap gap-1.5">
-                                {assignments.map(a => (
-                                    <span
-                                        key={a.userId}
-                                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand/15 border border-brand/25 text-sm text-foreground"
-                                    >
-                                        {a.userName}
-                                        <Button
-                                            variant="ghost"
-                                            size="icon-xs"
-                                            onClick={() => removeUser(busIdx, a.userId)}
-                                            className="ml-0.5 h-5 w-5 hover:bg-brand/20"
-                                            title={`Remove ${a.userName}`}
+                                {assignments.map(a => {
+                                    const kind = assignmentKind(a)
+                                    return (
+                                        <span
+                                            key={a.userId}
+                                            data-testid={`assignment-${busIdx}-${a.userId}`}
+                                            data-source={kind}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand/15 border border-brand/25 text-sm text-foreground"
                                         >
-                                            <X className="w-3 h-3" />
-                                        </Button>
-                                    </span>
-                                ))}
+                                            <span className="flex flex-col leading-tight">
+                                                <span>{a.userName}</span>
+                                                <span data-testid="assignment-caption" className="text-xs text-muted-foreground">{caption(a)}</span>
+                                            </span>
+                                            {kind !== "stage-map" && (
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon-xs"
+                                                    onClick={() => removeUser(busIdx, a.userId)}
+                                                    className="ml-0.5 h-5 w-5 hover:bg-brand/20"
+                                                    title={`Remove ${a.userName}`}
+                                                >
+                                                    <X className="w-3 h-3" />
+                                                </Button>
+                                            )}
+                                        </span>
+                                    )
+                                })}
 
                                 {/* Add user button / dropdown */}
                                 <div className="relative">

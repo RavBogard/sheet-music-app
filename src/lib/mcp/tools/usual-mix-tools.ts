@@ -3,6 +3,7 @@ import { richError, type RichErrorEnvelope } from "@/lib/mcp/error-envelopes"
 import { assertEditor } from "@/lib/mcp/server-tracks-write"
 import { BRIDGE_ORG, computeStateAgeSeconds, isPrivilegedMonitor, loadMonitorConfig, loadMonitorUser } from "@/lib/mcp/server-monitor"
 import { previewDigest } from "@/lib/mcp/confirm-token"
+import { BRIDGE_SEEN_S, WRITING_STALE_MS, deskSyncStatus, type DeskSyncStatus } from "@/lib/monitor/desk-sync-status"
 import { DESK_PLAN_PATH, DESK_SYNC_PATH } from "@/lib/monitor/wedge-grants-server"
 import { coerceUsualMix, undoUsualMix, usualMixPath, type UsualMix, type UsualMixVersion } from "@/lib/monitor/usual-mix"
 import type { OrgId } from "@/lib/org/types"
@@ -84,46 +85,7 @@ export async function getUsualMix(uid: string, args: { uid?: string }) {
 
 // ── get_desk_sync ───────────────────────────────────────────────────────────
 
-export type DeskSyncStatus =
-    | "no_plan"
-    | "confirmed"
-    | "waiting_for_bridge"
-    | "console_not_answering"
-    | "writing"
-    | "interrupted"
-    | "differences"
-    | "frozen"
-    | "behind"
-
-/** The bridge counts as seen within this long of its last heartbeat (as get_bridge_health). */
-export const BRIDGE_SEEN_S = 120
-/** A write pass stuck at `writing` longer than this was interrupted. */
-export const WRITING_STALE_MS = 2 * 60_000
-
-/**
- * One status from the desk plan, the bridge's desk sync, and its heartbeat
- * (DESIGN-MONITORS.md 3.5 "honest status"). Pure.
- */
-export function deskSyncStatus(
-    plan: { generation?: unknown } | null,
-    sync: { generation?: unknown; phase?: unknown; at?: unknown } | null,
-    bridge: { lastSeenAgeS: number | null; socketAlive: boolean | null },
-    now: number,
-): DeskSyncStatus {
-    if (!plan || typeof plan.generation !== "number") return "no_plan"
-    const seen = bridge.lastSeenAgeS != null && bridge.lastSeenAgeS <= BRIDGE_SEEN_S
-    const sameGen = !!sync && sync.generation === plan.generation
-    if (sync?.phase === "frozen") return "frozen"
-    if (sameGen && sync?.phase === "confirmed") return "confirmed"
-    if (sameGen && sync?.phase === "differences") return "differences"
-    if (!seen) return "waiting_for_bridge"
-    if (bridge.socketAlive === false) return "console_not_answering"
-    if (sync?.phase === "writing") {
-        const at = typeof sync.at === "number" ? sync.at : null
-        return at != null && now - at > WRITING_STALE_MS ? "interrupted" : "writing"
-    }
-    return "behind"
-}
+export { BRIDGE_SEEN_S, WRITING_STALE_MS, deskSyncStatus, type DeskSyncStatus }
 
 export async function getDeskSync(uid: string) {
     try {

@@ -7,7 +7,7 @@ import { sendBridgeHealthAlert } from "@/lib/email"
 import { sendPushToUsers } from "@/lib/push-send"
 import { captureException } from "@/lib/error-reporting"
 import { env } from "@/env.mjs"
-import { evaluateBridge, type BridgeHeartbeat } from "./evaluate"
+import { evaluateBridge, evaluateDeskPlan, type BridgeHeartbeat } from "./evaluate"
 import { bridgeAlertRecipients } from "./recipients"
 import { alertDecision, servicesInAlertWindow } from "./service-window"
 import { loadServiceSchedule } from "@/lib/monitor/load-service-schedule"
@@ -142,12 +142,46 @@ export async function GET(req: Request) {
         const bridge = (monitor?.bridge as BridgeHeartbeat | undefined) ?? undefined
         const lease = monitor?.bridgeLease as { expiresAt?: number } | undefined
 
-        const verdict = evaluateBridge({
+        const bridgeVerdict = evaluateBridge({
             bridge,
             stateUpdatedAt: stateDoc.exists ? stateDoc.data()?.updatedAt : null,
             leaseExpiresAt: typeof lease?.expiresAt === "number" ? lease.expiresAt : null,
             now,
         })
+
+        // The desk plan line (inside this same window only): a plan that is not
+        // confirmed on the desk is a problem the alert names; a confirmed one is
+        // a good-news line added to an alert that is being sent anyway.
+        let desk: ReturnType<typeof evaluateDeskPlan> = null
+        try {
+            const [deskPlanDoc, deskSyncDoc] = await Promise.all([
+                db.collection("monitor-live").doc("desk-plan").get(),
+                db.collection("monitor-live").doc("desk-sync").get(),
+            ])
+            desk = evaluateDeskPlan({
+                plan: deskPlanDoc.exists ? (deskPlanDoc.data() as Record<string, unknown>) : null,
+                sync: deskSyncDoc.exists ? (deskSyncDoc.data() as Record<string, unknown>) : null,
+                bridge,
+                serviceSetlistId: due.setlistId,
+                serviceStartMs: due.startMs,
+                now,
+            })
+        } catch (e) {
+            logger.warn("[Cron/BridgeWatch] could not read the desk plan — leaving its line out:", e)
+        }
+        const deskProblem = desk?.problem ? desk : null
+        const verdict = deskProblem
+            ? {
+                  ...bridgeVerdict,
+                  healthy: false,
+                  problems: [...bridgeVerdict.problems, deskProblem.line],
+                  remedy:
+                      bridgeVerdict.remedy ||
+                      "Check the studio PC is on and the X32 is switched on and answering; the plan goes onto the desk by itself once they are. (Claude/admins: get_desk_sync shows where it is.)",
+                  signature: [...bridgeVerdict.signature.split("+").filter(Boolean), deskProblem.signature].sort().join("+"),
+              }
+            : bridgeVerdict
+        const deskNote = desk && !desk.problem ? desk.line : ""
 
         // ── Silent when green ──────────────────────────────────────────────
         if (verdict.healthy) {
@@ -190,7 +224,7 @@ export async function GET(req: Request) {
 
         const headline = verdict.problems[0]
         const lead = `${serviceLabel} starts at ${startText}.`
-        const body = `${lead} ${headline} ${verdict.remedy}`.slice(0, 480)
+        const body = `${lead} ${headline} ${deskNote ? `${deskNote} ` : ""}${verdict.remedy}`.slice(0, 480)
 
         // Recipients: admins, sound-engineer flag holders, and the extra uids in
         // config/monitor.bridgeAlertRecipients (Michael). Band leaders are
@@ -241,7 +275,7 @@ export async function GET(req: Request) {
             subject: verdict.alive
                 ? `Monitor bridge degraded — check before ${serviceName || "the service"} (${startText})`
                 : `Monitor bridge is DOWN — check before ${serviceName || "the service"} (${startText})`,
-            problems: [lead, ...verdict.problems],
+            problems: [lead, ...verdict.problems, ...(deskNote ? [deskNote] : [])],
             remedy: verdict.remedy,
             detail: {
                 lastSeenAgeS: verdict.lastSeenAgeS,

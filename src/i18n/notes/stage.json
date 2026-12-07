@@ -433,5 +433,11 @@
         "where": "Public stage share page: title when the setlist has no name",
         "who": "anyone with the link (sound and facilities staff)",
         "maxLength": 24
+    },
+    "notSignedIn": {
+        "where": "Stage plan page, sound view: note beside a person at a wedge who has no app account, so they cannot control that wedge",
+        "who": "members",
+        "maxLength": 24,
+        "context": "The app is the band's website; 'signed in' means they have an account there. Said of one person; keep it gender-neutral in Hebrew."
     }
 }

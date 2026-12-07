@@ -29,6 +29,7 @@ import {
     type RecallPlan,
 } from "@/lib/monitor/saved-mixes"
 import type { BusInfo, ChannelInfo } from "@/types/monitor"
+import { usualRecallFor } from "@/lib/monitor/usual-mix-actions"
 
 /**
  * Server side of BET-4 (limits and saved mixes), shared by the MCP tools and
@@ -202,7 +203,14 @@ export async function saveMix(db: DB, uid: string, args: SaveMixArgs) {
 
 export interface RecallMixArgs {
     busIndex?: number
-    snapshotId: string
+    /** Required unless `source` is "usual". */
+    snapshotId?: string
+    /**
+     * "usual" loads the caller's own usual mix for their own wedge (needs an
+     * active grant on the bus; the levels come from the stage plan the grant
+     * came from, held to the ceilings). Absent or "snapshot": a saved mix.
+     */
+    source?: "snapshot" | "usual"
     /** Default true: return the plan only. */
     dryRun?: boolean
 }
@@ -235,19 +243,23 @@ export async function recallMix(
     if (isErr(access)) return access
     const bus = resolveBus(access, args.busIndex, uid)
     if (isErr(bus)) return bus
-    if (typeof args.snapshotId !== "string" || !args.snapshotId) {
-        return richError("invalid_argument", "Pass the snapshotId from list_saved_mixes.", { field: "snapshotId" })
-    }
-    const docSnap = await snapshotsCol(db, bus).doc(args.snapshotId).get()
-    const saved = docSnap.exists ? coerceSnapshot(docSnap.id, docSnap.data(), bus) : null
-    // A named mix that is someone else's reads exactly like a missing one.
-    if (!saved || saved.busIndex !== bus || (saved.kind === "named" && saved.ownerUid !== uid)) {
-        return richError(
-            "mix_not_found",
-            "No saved mix with that id on this bus.",
-            { busIndex: bus, snapshotId: args.snapshotId },
-            "Call list_saved_mixes for this bus.",
-        )
+    const usual = args.source === "usual"
+    let saved: MixSnapshot | null = null
+    if (!usual) {
+        if (typeof args.snapshotId !== "string" || !args.snapshotId) {
+            return richError("invalid_argument", "Pass the snapshotId from list_saved_mixes.", { field: "snapshotId" })
+        }
+        const docSnap = await snapshotsCol(db, bus).doc(args.snapshotId).get()
+        saved = docSnap.exists ? coerceSnapshot(docSnap.id, docSnap.data(), bus) : null
+        // A named mix that is someone else's reads exactly like a missing one.
+        if (!saved || saved.busIndex !== bus || (saved.kind === "named" && saved.ownerUid !== uid)) {
+            return richError(
+                "mix_not_found",
+                "No saved mix with that id on this bus.",
+                { busIndex: bus, snapshotId: args.snapshotId },
+                "Call list_saved_mixes for this bus.",
+            )
+        }
     }
     const { snapshot } = await loadMixerStateMeta(db)
     const live = (Array.isArray(snapshot?.buses) ? (snapshot!.buses as BusInfo[]) : []).find((b) => b?.index === bus)
@@ -264,11 +276,26 @@ export async function recallMix(
         name: typeof c.name === "string" ? c.name : "",
     }))
     const ceilings = (access.config as { ceilings?: unknown }).ceilings
-    const plan = planRecall(saved, { index: bus, fader: live.fader, sends: live.sends }, channels, ceilings)
+    let usualInfo: Record<string, unknown> | undefined
+    if (usual) {
+        // Always the caller's own usual mix on a wedge they hold: an engineer or
+        // admin passing someone else's bus is refused here, not served.
+        const u = await usualRecallFor(db, uid, bus, { busAssignments: access.config.busAssignments, ceilings }, channels, Date.now())
+        if (isErr(u)) return u
+        saved = u.saved
+        usualInfo = {
+            updatedAt: u.updatedAt ? new Date(u.updatedAt).toISOString() : null,
+            newSourcesOff: u.resolved.newSources,
+            wedgeUnsafeOff: u.resolved.wedgeUnsafe,
+            heldAtLimit: u.resolved.clamped,
+        }
+    }
+    const plan = planRecall(saved!, { index: bus, fader: live.fader, sends: live.sends }, channels, ceilings)
     const base = {
         ok: true as const,
         busIndex: bus,
-        snapshot: describeSnapshot(saved),
+        snapshot: describeSnapshot(saved!),
+        ...(usualInfo ? { usual: usualInfo } : {}),
         ...describePlan(plan),
     }
     if (args.dryRun !== false) return { ...base, dryRun: true, committed: false, commandCount: 0 }

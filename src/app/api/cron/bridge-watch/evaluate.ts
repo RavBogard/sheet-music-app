@@ -15,6 +15,9 @@
  * from; a `route.ts` cannot be that home.
  */
 
+import { deskDifferences, deskSyncStatus } from "@/lib/monitor/desk-sync-status"
+import { ALERT_WINDOW_FAR_MIN, ALERT_WINDOW_NEAR_MIN } from "./service-window"
+
 /** Two missed 60s heartbeats. Mirrors `BRIDGE_ALIVE_THRESHOLD_SECONDS`. */
 const ALIVE_THRESHOLD_S = 120
 
@@ -195,4 +198,66 @@ export function evaluateBridge(input: {
         mixerReachable,
         leaseExpired,
     }
+}
+
+// ─── Desk plan line ──────────────────────────────────────────────────────────
+
+export interface DeskPlanCheck {
+    /** One plain sentence for the alert. */
+    line: string
+    /** true: the plan is not confirmed on the desk, which the alert must say. false: only appended to an alert sent anyway. */
+    problem: boolean
+    /** A fragment for the alert's re-notify signature; empty when not a problem. */
+    signature: string
+}
+
+/**
+ * The desk-plan line of the pre-service check (DESIGN-MONITORS.md 3.5). Only
+ * inside the check window (20 to 40 minutes before the service starts) and only
+ * for the service the desk plan is for; outside it, or with no plan, there is no
+ * line, so it can never speak after the service has started. Pure.
+ *
+ *  - confirmed on the desk: a good-news line, not a problem;
+ *  - the bridge found differences: a problem (count given);
+ *  - the bridge is not running: the bridge verdict already says so, so this is
+ *    only a note;
+ *  - anything else (not caught up, console silent, write stalled): a problem,
+ *    "not confirmed".
+ */
+export function evaluateDeskPlan(input: {
+    plan: { generation?: unknown; setlistId?: unknown } | null
+    sync: { generation?: unknown; phase?: unknown; at?: unknown; items?: unknown } | null
+    bridge: BridgeHeartbeat | undefined
+    serviceSetlistId: string
+    serviceStartMs: number
+    now: number
+}): DeskPlanCheck | null {
+    const { plan, sync, bridge, serviceSetlistId, serviceStartMs, now } = input
+    const ahead = serviceStartMs - now
+    if (ahead < ALERT_WINDOW_NEAR_MIN * 60_000 || ahead > ALERT_WINDOW_FAR_MIN * 60_000) return null
+    if (!plan || plan.setlistId !== serviceSetlistId) return null
+    const lastSeenMs = toMillis(bridge?.lastSeen)
+    const status = deskSyncStatus(
+        plan,
+        sync,
+        {
+            lastSeenAgeS: lastSeenMs != null ? Math.max(0, Math.round((now - lastSeenMs) / 1000)) : null,
+            socketAlive: typeof bridge?.socketAlive === "boolean" ? bridge.socketAlive : null,
+        },
+        now,
+    )
+    if (status === "no_plan") return null
+    if (status === "confirmed") return { line: "Desk plan: published and confirmed on the desk.", problem: false, signature: "" }
+    if (status === "differences") {
+        const n = deskDifferences(sync?.items).length
+        return {
+            line: `Desk plan: published, but the desk shows ${n} ${n === 1 ? "difference" : "differences"} from the plan.`,
+            problem: true,
+            signature: "desk-differences",
+        }
+    }
+    if (status === "waiting_for_bridge") {
+        return { line: "Desk plan: published; it goes onto the desk when the bridge is running.", problem: false, signature: "" }
+    }
+    return { line: "Desk plan: published but not confirmed on the desk yet.", problem: true, signature: "desk-unconfirmed" }
 }

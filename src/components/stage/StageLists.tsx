@@ -16,7 +16,23 @@ const TABLE = "w-full text-[13px] tnum border-collapse"
 const TH = "text-start text-[11px] font-semibold uppercase tracking-[0.06em] text-muted-foreground py-1 pe-2 border-b border-border"
 const TD = "py-1.5 pe-2 border-b border-border align-top"
 
-export function StageLists({ view, which, t, showWarnings = true }: { view: StagePageView; which: StageView; t: T; showWarnings?: boolean }) {
+export function StageLists({
+    view,
+    which,
+    t,
+    showWarnings = true,
+    unsignedIds,
+    deskLine,
+}: {
+    view: StagePageView
+    which: StageView
+    t: T
+    showWarnings?: boolean
+    /** Plan page only: position ids whose person has no app account (cannot control the wedge). */
+    unsignedIds?: ReadonlySet<string>
+    /** Plan page only: the one-line desk-sync status for the sound view. */
+    deskLine?: string
+}) {
     const sound = which !== "facilities"
     const facilities = which !== "sound"
     const inputs = inputList(view.room, view.plan)
@@ -63,6 +79,11 @@ export function StageLists({ view, which, t, showWarnings = true }: { view: Stag
             {sound && (
                 <section data-testid="stage-monitor-list">
                     <h2 className={H2}>{t("stage.listMonitors")}</h2>
+                    {deskLine && (
+                        <p data-testid="stage-desk-status" className="mb-1 text-[12px] font-medium text-muted-foreground">
+                            {deskLine}
+                        </p>
+                    )}
                     {monitors.length ? (
                         <table className={TABLE}>
                             <thead>
@@ -77,7 +98,19 @@ export function StageLists({ view, which, t, showWarnings = true }: { view: Stag
                                     <tr key={m.wedgeItemId}>
                                         <td className={`${TD} w-10 font-semibold`}>{m.bus ?? ""}</td>
                                         <td className={TD}>{m.label}</td>
-                                        <td className={TD}>{m.positions.map((p) => p.person ?? p.label).join(", ")}</td>
+                                        <td className={TD}>
+                                            {m.positions.map((p, i) => (
+                                                <span key={p.itemId}>
+                                                    {i > 0 ? ", " : ""}
+                                                    {p.person ?? p.label}
+                                                    {unsignedIds?.has(p.itemId) && (
+                                                        <span data-testid={`stage-unsigned-${p.itemId}`} className="ms-1 text-[12px] text-muted-foreground">
+                                                            ({t("stage.notSignedIn")})
+                                                        </span>
+                                                    )}
+                                                </span>
+                                            ))}
+                                        </td>
                                     </tr>
                                 ))}
                             </tbody>

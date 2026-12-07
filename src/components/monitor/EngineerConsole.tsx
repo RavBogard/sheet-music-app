@@ -13,6 +13,7 @@ import { busFaderKey, sendLevelKey } from "@/lib/monitor/target-key"
 import { formatDb } from "@/lib/monitor/limits"
 import { FaderStrip } from "@/components/monitor/FaderStrip"
 import { SavedMixControls } from "@/components/monitor/SavedMixControls"
+import { DeskSyncPanel } from "@/components/monitor/DeskSyncPanel"
 import { ConnectionIndicator, DisconnectedOverlay, isMixerOffline } from "@/components/monitor/ConnectionIndicator"
 import type { BusAssignment, BusInfo, ChannelInfo } from "@/types/monitor"
 
@@ -246,6 +247,7 @@ export function EngineerConsole() {
             </div>
 
             <BridgeStatusCard bridge={config?.bridge as BridgeHeartbeat | undefined} />
+            <DeskSyncPanel bridge={config?.bridge} />
 
             {status === "connecting" || status === "disconnected" ? (
                 <div className="flex items-center justify-center gap-3 py-12 text-muted-foreground">
