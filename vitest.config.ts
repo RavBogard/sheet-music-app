@@ -44,6 +44,7 @@ export default defineConfig({
             'src/**/*.test.ts',
             'src/**/*.test.tsx',
             'bridge/src/**/*.test.ts',
+            'recorder/src/**/*.test.ts',
             'scripts/**/*.test.ts',
             // Cycle-5 C5B-META-001: cowork harness lives outside src/.
             // `.mjs` because the harness ships as Node ESM (Playwright-driven).

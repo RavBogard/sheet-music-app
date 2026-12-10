@@ -27,6 +27,8 @@ permissions:
 
 jobs:
   build-bridge:
+    # Recorder agent releases (recorder-v*) are built by build-recorder.yml, not here.
+    if: github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'recorder-v')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

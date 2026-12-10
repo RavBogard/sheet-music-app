@@ -1,0 +1,22 @@
+{
+  "serverUrl": "https://centralreform.live",
+  "siteName": "Synagogue booth",
+  "timeZone": "America/Chicago",
+  "sound": { "device": "DVS Receive 1-32", "channelCount": 32, "sampleRate": 48000, "bytesPerSample": 3 },
+  "channels": [
+    { "number": 1, "name": "Lectern", "kept": true, "expectSignal": true },
+    { "number": 2, "name": "Rabbi lav", "kept": true, "expectSignal": false }
+  ],
+  "trigger": "both",
+  "reaper": {
+    "oscSendPort": 8000,
+    "oscListenPort": 9000,
+    "captureDir": "%ProgramData%\\CentralReform\\Recorder\\capture",
+    "exePath": "%ProgramFiles%\\REAPER (x64)\\reaper.exe",
+    "projectPath": "%ProgramData%\\CentralReform\\Recorder\\service.rpp"
+  },
+  "dataDir": "%ProgramData%\\CentralReform\\Recorder\\data",
+  "stemUploadWindow": { "fromHour": 23, "toHour": 7 },
+  "stemsAnytime": false,
+  "autoUpdate": true
+}

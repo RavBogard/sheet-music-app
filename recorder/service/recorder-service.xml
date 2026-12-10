@@ -1,0 +1,30 @@
+<!--
+  WinSW service definition for the recorder agent (unverified until hardware).
+  Rename WinSW-x64.exe to CRRecorder.exe, put this file beside it as CRRecorder.xml,
+  then run "CRRecorder.exe install" from an elevated prompt.
+  %ProgramFiles% and %ProgramData% are expanded by WinSW.
+-->
+<service>
+  <id>CRRecorder</id>
+  <name>CentralReform Recorder</name>
+  <description>Records services with Reaper, uploads them and reports to the app. Outbound calls only.</description>
+  <executable>%ProgramFiles%\nodejs\node.exe</executable>
+  <arguments>"%ProgramFiles%\CentralReform\Recorder\recorder-launcher.cjs" run</arguments>
+  <env name="CR_RECORDER_CONFIG" value="%ProgramData%\CentralReform\Recorder\recorder.json"/>
+  <startmode>Automatic</startmode>
+  <delayedAutoStart>false</delayedAutoStart>
+  <!-- restart_agent, update_agent and crashes all end the process; WinSW starts it again. -->
+  <onfailure action="restart" delay="5 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>15 sec</stoptimeout>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+  <logpath>%ProgramData%\CentralReform\Recorder\service-logs</logpath>
+  <serviceaccount>
+    <username>.\svc-recorder</username>
+    <allowservicelogon>true</allowservicelogon>
+  </serviceaccount>
+</service>
