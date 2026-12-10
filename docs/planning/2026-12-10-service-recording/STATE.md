@@ -29,6 +29,16 @@
   to-do list and links; budget section 0 is the laptop version, about $135.
 - Links to getdante.com could not be checked by script (the site refuses automated requests).
 
+- GATE: started the build — proceeded because Daniel answered "great. approved" to the plan,
+  whose to-do step 7 is the go-ahead for the app's side. Purchases stay his.
+- Daniel: "the computer will come last." So the order is the app's side, then the recorder
+  software against a fake sound source, then pages on fixture data; the laptop, the booth
+  tests and tuning on real services come at the end. This reverses the plan's "record first".
+- Slice A is split by area: A1 (identity, data, rules, pairing, device endpoints, upload
+  sessions, bucket script; branch `service-recording/server-base`, Opus builder) and A2
+  (media redirect, watch cron, badge, status page, Record button, MCP fix tools, cue fetch)
+  after A1 merges, because both touch the rules.
+
 Open for Daniel
 
 - The laptop's make and model.

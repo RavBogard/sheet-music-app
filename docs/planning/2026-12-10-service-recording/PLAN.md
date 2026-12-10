@@ -6,6 +6,21 @@
 The order follows one fact: every week not recorded is lost. So the box records and stores
 before anything is published, and publishing is built on real recordings.
 
+## Order as approved (Daniel, 2026-12-10: "approved", then "the computer will come last")
+
+This replaces the running order further down. Everything that needs no hardware is built
+first; the laptop comes at the end.
+
+1. A1: identity, data, rules, pairing, device endpoints, upload sessions, bucket script.
+2. A2: media redirect, watch cron, badge, status page, Record button, MCP fix tools, cue fetch.
+3. B: the recorder software, tested against a fake sound source and a fake Reaper.
+4. D: the pages, built on fixture data and one hand-uploaded multitrack if Daniel has one.
+5. C: processing, written against the same fixture; tuning waits for real services.
+6. Last: the laptop, the booth checks, ten cold starts, the lock-down review, then tuning on
+   three or four real services, then the release rule and slice E.
+
+Step 0's booth checks 1 to 8 and David's five facts can still be done at any time.
+
 ## Step 0. Before any build (Daniel and the booth)
 
 - Booth checks 1 to 8 and 16 (`BOOTH-CHECKLIST.md`): what the booth has, the Dante licence,
