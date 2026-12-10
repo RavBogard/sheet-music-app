@@ -31,6 +31,25 @@ export function stemRef(db: Firestore, serviceRecordingId: string, stemId: strin
     return db.collection(SERVICE_RECORDINGS).doc(serviceRecordingId).collection(STEMS).doc(stemId)
 }
 
+/** Slice A2a subcollections of `recorders/{id}`, all server-only. */
+export const REQUESTS = "requests"
+export const ACTIONS = "actions"
+export const AUDIT = "audit"
+export const LOGS = "logs"
+
+export function recorderSub(db: Firestore, recorderId: string, sub: typeof REQUESTS | typeof ACTIONS | typeof AUDIT | typeof LOGS) {
+    return db.collection(RECORDERS).doc(recorderId).collection(sub)
+}
+
+/**
+ * Read and bumped inside every transaction that creates a request or an
+ * action, so two at once for one recorder are serialised and the "at most N
+ * open" counts hold.
+ */
+export function recorderOpsRef(db: Firestore, recorderId: string) {
+    return db.collection(RECORDERS).doc(recorderId).collection("private").doc("ops")
+}
+
 /** auto → public, members → members. */
 export function visibilityFor(orgId: string): ServiceRecordingVisibility {
     return recordingReleaseFor(orgId) === "auto" ? "public" : "members"

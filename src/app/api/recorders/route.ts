@@ -6,6 +6,8 @@ import { getFirestore, initAdmin } from "@/lib/firebase-admin"
 import { requireFeature } from "@/lib/org/features"
 import { checkRateLimit } from "@/lib/rate-limit"
 import { adminError, issuePairingCode, requireAdminOfAll } from "@/lib/service-recordings/admin"
+import { opError } from "@/lib/service-recordings/op-response"
+import { checkAccess, listRecordersFor } from "@/lib/service-recordings/ops"
 import { FEATURE } from "@/lib/service-recordings/device-auth"
 import { MAX_RECORDER_TENANTS, RECORDERS, nowIso } from "@/lib/service-recordings/store"
 import { newRecorderId } from "@/lib/service-recordings/tokens"
@@ -69,4 +71,27 @@ export const POST = createApiHandler<unknown, typeof Body>(
         )
     },
     { role: "admin", schema: Body },
+)
+
+/**
+ * GET /api/recorders
+ *
+ * The recorders that list the host tenant, for its band leaders, admins and
+ * sound engineers: name, site, status, agent version, last heartbeat and
+ * self-check, free disk, upload queue, recording, next recording, alert.
+ * Never the token hash, never another tenant's requests. Clients cannot list
+ * `recorders` through the rules; pages get them here.
+ */
+export const GET = createApiHandler(
+    async (ctx) => {
+        const limited = await checkRateLimit(ctx.req, "api")
+        if (limited) return limited
+        if (!initAdmin()) return adminError("server_not_ready", 503)
+        const db = getFirestore()
+        const denied = await checkAccess(db, ctx.auth.uid, ctx.auth.orgId, "staff")
+        if (denied) return opError(denied)
+        const recorders = await listRecordersFor(db, ctx.auth.orgId)
+        return NextResponse.json({ recorders }, { headers: { "cache-control": "no-store" } })
+    },
+    { role: "member" },
 )

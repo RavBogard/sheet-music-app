@@ -76,9 +76,11 @@ const P5_ADDED = ["create_collection", "set_collection_sharing"]
 const STAGE_ADDED = [...FEATURE_TOOLS.stageMaps]
 // Monitors from the map (2026-12-06): three mixer tools (crc only), registered last.
 const MONITOR_MAP_ADDED = ["get_usual_mix", "get_desk_sync", "undo_usual_mix"]
+// Service recording A2a (2026-12-10): the four recorder tools, on for both tenants, registered last.
+const RECORDERS_ADDED = [...FEATURE_TOOLS.serviceRecordings]
 const BEFORE = {
-    crc: [...P4_BEFORE.crc, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED],
-    brotherslazaroff: [...P4_BEFORE.brotherslazaroff, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED],
+    crc: [...P4_BEFORE.crc, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED, ...RECORDERS_ADDED],
+    brotherslazaroff: [...P4_BEFORE.brotherslazaroff, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED, ...RECORDERS_ADDED],
 }
 
 const GOLDEN_CRC = fs
@@ -182,7 +184,9 @@ describe("per-tenant MCP tool lists", () => {
         for (const t of FEATURE_TOOLS.driveInbox) expect(tools).toContain(t)
         // stageMaps is off by default (testshul's config leaves it unset).
         for (const t of FEATURE_TOOLS.stageMaps) expect(tools).not.toContain(t)
-        const removed = new Set([...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS.notifyBand, ...FEATURE_TOOLS.stageMaps])
+        // serviceRecordings too (unset, so off): the recorder tools are not listed.
+        for (const t of FEATURE_TOOLS.serviceRecordings) expect(tools).not.toContain(t)
+        const removed = new Set([...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS.notifyBand, ...FEATURE_TOOLS.stageMaps, ...FEATURE_TOOLS.serviceRecordings])
         expect(tools).toEqual(BEFORE.crc.filter((t) => !removed.has(t)))
     })
 

@@ -366,6 +366,14 @@ service cloud.firestore {
       allow get: if recorderStaff(resource.data);
       allow list, create, update, delete: if false;
       match /private/{docId} { allow read, write: if false; }
+      // Slice A2a: record requests, admin actions, their audit rows and the
+      // recorder's log lines. Server-only: people reach them through
+      // /api/recorders, /api/service-recordings and the MCP tools, which
+      // filter to the caller's tenant.
+      match /requests/{itemId} { allow read, write: if false; }
+      match /actions/{itemId}  { allow read, write: if false; }
+      match /audit/{auditId}   { allow read, write: if false; }
+      match /logs/{source}     { allow read, write: if false; }
     }
     // service_recordings/{id}: released + public → anyone; released → members
     // of the tenant; any state → the tenant's leaders and sound engineers.

@@ -1,6 +1,6 @@
 {
   "authoring:crc": {
-    "list": "face0fb81c1c4552622d6eb8cf27c955ff7d551e12625b29e60944aa00299ff4",
+    "list": "131efaa54909c7f67cd9698110276e6c6b1a97891d93938b8e97b87136ec2e83",
     "tools": {
       "list_setlists": "8eb354c1ca117a2ee53cb087d6eaf2562bdad31a351dcf9414f69a04ccbc242b",
       "get_setlist": "dcc8006f62ba75ff4fd0da9e609de1117817aac1dc082da45054b8874ae9dd3a",
@@ -139,11 +139,15 @@
       "generate_stage_sheet": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b",
       "get_usual_mix": "e76e3b3a109d213c0be44fed4285e431335bd8446e00ee626071f011233250ba",
       "get_desk_sync": "9ae21392359b3e8606633f7b178488921c653ec4f23923823897981adf45fccf",
-      "undo_usual_mix": "c3a909d0ccb7922ff4eb1c8ddc6e77200314c7e6095c50dec3373f7b4265a14f"
+      "undo_usual_mix": "c3a909d0ccb7922ff4eb1c8ddc6e77200314c7e6095c50dec3373f7b4265a14f",
+      "list_recorders": "e4e2f8d104dc78effd55acd703338b9c9aca4c0900c370d5cdf741a9b8e9deb2",
+      "get_recorder_status": "505f16d3ec98eee88748a4f1398c22ff950c9c3f998e4caa9ed830c47b7fc181",
+      "get_recorder_logs": "7e8b9cb24935d07a9c4053a9b5f5027590b66d9f4bf0381b33558cef64a00c25",
+      "run_recorder_action": "d4fe270f0438a07d2364ca128909886788a2057d9019f749016e8308e86e2fa9"
     }
   },
   "authoring:brotherslazaroff": {
-    "list": "1587894f506847d2136ea6067ed90e1a6e7c1b7e6e4c8c378ba5d5e214d16e18",
+    "list": "2afcfe2a6f0ea9c30633f80c0da7453c98782863bdaaaff62c612e87bcd7f16d",
     "tools": {
       "list_setlists": "84356b9fca2fcf8dc1c225aa5046b9912df6a731d29e57bf1b5879d6b611c797",
       "get_setlist": "34d7366605fec20c9dbad4330bff8453f1bd2f63281f86d0d739759db737c615",
@@ -261,7 +265,11 @@
       "finalize_stage_plan": "8e9b2dd2ec5a11ca96adc6e2be759baf1fadac8c0674ffab90fac15e24e58729",
       "set_stage_recipients": "f8855d9b3b3357f3f0db02eb4341e12136780bd3234288aa75a554a8285e5f52",
       "enable_stage_emails": "44874793b387c216b40672600a2e3e00cc8b042b15aba011a7ae3f4f6a1fff4e",
-      "generate_stage_sheet": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b"
+      "generate_stage_sheet": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b",
+      "list_recorders": "e4e2f8d104dc78effd55acd703338b9c9aca4c0900c370d5cdf741a9b8e9deb2",
+      "get_recorder_status": "505f16d3ec98eee88748a4f1398c22ff950c9c3f998e4caa9ed830c47b7fc181",
+      "get_recorder_logs": "7e8b9cb24935d07a9c4053a9b5f5027590b66d9f4bf0381b33558cef64a00c25",
+      "run_recorder_action": "d4fe270f0438a07d2364ca128909886788a2057d9019f749016e8308e86e2fa9"
     }
   },
   "ops": {
@@ -322,13 +330,13 @@
     }
   },
   "platform": {
-    "list": "ee1db4a83cdab95735fa3e44b590268dfea9ba9e1e9062528243aa0fee21932b",
+    "list": "cef4140829b6dacd6f503ee0736bf8593c24a9a4f5532da05628e3c9eba6450c",
     "tools": {
       "list_tenants": "68c2cf0a5e5fa38ae44e91d2f5ed4e7a1be6e5bfa20487f85ee12c5d58a17927",
       "get_tenant": "afbddff01b6a17817774be7d337e99137670c7df8ba9adb8910710462db039df",
-      "create_tenant": "f3d6c2a83e87f5bdb0686100d82f659502a2fc4f9b345d36a3c865d722c59d9a",
+      "create_tenant": "bd70c5c17c9e1cb2d2cfba63830bad77816df61730f64599f56b16f043e55cd3",
       "update_tenant": "4b768ddf4aca1f2d8a8efae43d99ee03c5e4e7fbd76932ef94feaa16577e24a5",
-      "set_tenant_features": "4a69e85a07d74f66eea2af49b1085a02248f760f4f237f4aa658dfb36baf6748",
+      "set_tenant_features": "3240b1617e0104830ad550c3def29022fa904cd8061e20fcf9e8a5de482331c5",
       "add_tenant_domain": "95296b260f5c844560c25c2558a82800413f3d0796e8f6b29e2ce20ed885045a",
       "check_tenant_domain": "ca0509a39424457359af8593621aeb7a5e93d81e4abc8595bfbec975915f397b",
       "remove_tenant_domain": "a30a64f133a1c2d4954be61cca04564e706adab44913a67816c8ceb1cd4656d3",

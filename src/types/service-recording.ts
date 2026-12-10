@@ -41,6 +41,12 @@ export interface Recorder {
     uploadQueue: { count: number; bytes: number } | null
     /** The agent's own state word ("idle", "recording", "uploading"…). */
     state: string | null
+    /** From the heartbeat (slice A2a): the agent says it is recording now. */
+    recording?: boolean | null
+    /** From the heartbeat: when the agent will next start recording (ISO). */
+    nextRecordingAt?: string | null
+    /** Set and cleared by the recorder-watch cron. */
+    alert?: RecorderAlert | null
     createdAt: string
     createdBy: string
     pairedAt?: string | null
@@ -173,20 +179,128 @@ export interface PendingServiceUpload {
     completedAt?: string
 }
 
-/** A request from the app's Record button (next slice; always empty here). */
+/**
+ * Slice A2a: what people can ask a recorder to do. A recorder only makes
+ * outbound calls, so a request or action is a server-only document under
+ * `recorders/{id}` that the recorder collects on its next config poll and
+ * acknowledges. Nothing free-form ever reaches it: every item is a word from
+ * a closed list plus ids the server checked.
+ */
+export const RECORD_REQUEST_KINDS = ["start", "stop"] as const
+export type RecordRequestKind = (typeof RECORD_REQUEST_KINDS)[number]
+
+export const RECORDER_ACTIONS = [
+    "self_check",
+    "restart_audio",
+    "restart_agent",
+    "reboot",
+    "retry_uploads",
+    "reprocess",
+    "update_agent",
+] as const
+export type RecorderActionName = (typeof RECORDER_ACTIONS)[number]
+
+/** Actions refused while the recorder records or is about to, unless `override`. */
+export const DISRUPTIVE_ACTIONS: ReadonlySet<RecorderActionName> = new Set(["restart_audio", "restart_agent", "reboot", "update_agent"])
+
+/** `open` until the recorder acks it; `expired` when nobody collected it in time (set by the watch cron). */
+export const RECORDER_ITEM_STATUSES = ["open", "started", "done", "failed", "refused", "expired"] as const
+export type RecorderItemStatus = (typeof RECORDER_ITEM_STATUSES)[number]
+
+/** What a recorder may report back on an item. */
+export const RECORDER_ACK_STATUSES = ["started", "done", "failed", "refused"] as const
+export type RecorderAckStatus = (typeof RECORDER_ACK_STATUSES)[number]
+
+/** `recorders/{id}/requests/{requestId}`: server-only. */
+export interface StoredRecordRequest {
+    id: string
+    orgId: string
+    recorderId: string
+    kind: RecordRequestKind
+    setlistId?: string
+    name?: string
+    requestedBy: string
+    via: "app" | "mcp"
+    createdAt: string
+    /** Epoch ms: an uncollected request never starts a recording after this. */
+    expiresAt: number
+    status: RecorderItemStatus
+    ackedAt?: string
+    message?: string
+}
+
+/** `recorders/{id}/actions/{actionId}`: server-only. */
+export interface StoredRecorderAction {
+    id: string
+    orgId: string
+    recorderId: string
+    action: RecorderActionName
+    serviceRecordingId?: string
+    override: boolean
+    requestedBy: string
+    via: "app" | "mcp"
+    createdAt: string
+    /** Epoch ms. */
+    expiresAt: number
+    status: RecorderItemStatus
+    ackedAt?: string
+    message?: string
+}
+
+/** `recorders/{id}/audit/{auditId}`: server-only. One row per thing asked, refused, acked or expired. */
+export interface RecorderAuditRecord {
+    id: string
+    orgId: string
+    recorderId: string
+    at: string
+    event: "requested" | "refused" | "acked" | "expired"
+    item: "request" | "action"
+    itemId?: string
+    /** start / stop, or the action name. */
+    what: string
+    /** A uid, or "recorder" for an ack, or "watch" for an expiry. */
+    by: string
+    status?: RecorderItemStatus
+    override?: boolean
+    reason?: string
+    message?: string
+}
+
+export const RECORDER_LOG_SOURCES = ["agent", "reaper", "upload"] as const
+export type RecorderLogSource = (typeof RECORDER_LOG_SOURCES)[number]
+
+/** `recorders/{id}/logs/{source}`: server-only. The newest lines, oldest first. */
+export interface RecorderLogDoc {
+    source: RecorderLogSource
+    lines: string[]
+    updatedAt: string
+}
+
+/** Set by the recorder-watch cron near a service. */
+export interface RecorderAlert {
+    kind: "stale_heartbeat" | "self_check_failed"
+    since: string
+}
+
+/** A start or stop request as the recorder receives it. */
 export interface RecorderRequest {
     id: string
     tenant: string
-    kind: "start" | "stop"
+    kind: RecordRequestKind
     setlistId?: string
+    name?: string
     at: string
+    expiresAt: number
 }
 
-/** An admin action for the agent (next slice; always empty here). */
+/** An admin action as the recorder receives it. */
 export interface RecorderAction {
     id: string
-    action: string
+    tenant: string
+    action: RecorderActionName
+    serviceRecordingId?: string
     at: string
+    expiresAt: number
 }
 
 export interface RecorderConfigResponse {

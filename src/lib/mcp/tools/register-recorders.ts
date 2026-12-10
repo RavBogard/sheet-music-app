@@ -1,0 +1,105 @@
+import { z } from "zod"
+
+import { orgFrom, type AuthExtra } from "@/lib/mcp/org-context"
+import { uidFrom } from "@/lib/mcp/request-auth"
+import type { McpServer } from "@/lib/mcp/sdk"
+import { serializeTimestamps } from "@/lib/mcp/serialize-timestamps"
+import { RECORDER_LOG_SOURCES } from "@/types/service-recording"
+
+import {
+    MCP_RECORDER_ACTIONS,
+    RECORDER_LOG_READ_MAX,
+    getRecorderLogsTool,
+    getRecorderStatusTool,
+    listRecordersTool,
+    runRecorderActionTool,
+} from "./recorders"
+import { isErrorEnvelope } from "./result-iserror"
+
+/**
+ * Service recording: the recorder tools (feature `serviceRecordings`,
+ * tenant-tools.ts). Logic lives in recorders.ts.
+ */
+
+function jsonResult(data: unknown) {
+    return {
+        content: [{ type: "text" as const, text: JSON.stringify(serializeTimestamps(data), null, 2) }],
+        ...(isErrorEnvelope(data) ? { isError: true as const } : {}),
+    }
+}
+
+const ctx = (extra: unknown) => ({ uid: uidFrom(extra as AuthExtra), org: orgFrom(extra as AuthExtra) })
+
+const recorderId = z.string().min(1).max(64).describe("The recorder's id (rcdr-…), from list_recorders.")
+
+export const RUN_RECORDER_ACTION_DESCRIPTION =
+    "Ask one of this organization's recorders to do something. This does NOT run commands: it leaves a request that the recorder collects on its next poll (it only ever calls out), and the recorder acknowledges it. " +
+    "Actions: start_recording, stop_recording (optional setlistId and name, for start only; an uncollected request expires after 2 minutes), " +
+    "self_check, restart_audio, restart_agent, reboot, retry_uploads, reprocess (needs serviceRecordingId, a recording this recorder made for this organization), update_agent (other actions expire after 10 minutes; at most 5 waiting). " +
+    "restart_audio, restart_agent, reboot and update_agent are REFUSED while the recorder is recording or within 30 minutes of its next recording, unless override: true; only pass override when the person has said to interrupt or risk that recording. " +
+    "Admins only. Dry run by default: it makes every check and sends nothing; to send, call again with dryRun:false, force:true. Check the result with get_recorder_status."
+
+export function registerRecorderTools(server: McpServer): void {
+    server.registerTool(
+        "list_recorders",
+        {
+            description:
+                "List this organization's service recorders (the computers that record services): name, site, status, agent version, last heartbeat and self-check, free disk, upload queue, whether it is recording, its next recording and any alert. For band leaders, admins and sound engineers.",
+            inputSchema: {},
+        },
+        async (_args, extra) => {
+            const { uid, org } = ctx(extra)
+            return jsonResult(await listRecordersTool(uid, org))
+        },
+    )
+
+    server.registerTool(
+        "get_recorder_status",
+        {
+            description:
+                "Get one recorder's status, the start/stop requests and admin actions this organization has waiting for it, and this organization's last 10 audit records for it (what was asked, refused, acknowledged or expired). For band leaders, admins and sound engineers.",
+            inputSchema: { recorderId },
+        },
+        async (args, extra) => {
+            const { uid, org } = ctx(extra)
+            return jsonResult(await getRecorderStatusTool(uid, args, org))
+        },
+    )
+
+    server.registerTool(
+        "get_recorder_logs",
+        {
+            description: `Read a recorder's recent log lines for one source (agent, reaper or upload), newest last, up to ${RECORDER_LOG_READ_MAX}. Secrets are removed before lines are stored. Admins only.`,
+            inputSchema: {
+                recorderId,
+                source: z.enum(RECORDER_LOG_SOURCES),
+                limit: z.number().int().min(1).max(RECORDER_LOG_READ_MAX).optional().describe(`Lines to return, newest last. Default 100, at most ${RECORDER_LOG_READ_MAX}.`),
+            },
+        },
+        async (args, extra) => {
+            const { uid, org } = ctx(extra)
+            return jsonResult(await getRecorderLogsTool(uid, args, org))
+        },
+    )
+
+    server.registerTool(
+        "run_recorder_action",
+        {
+            description: RUN_RECORDER_ACTION_DESCRIPTION,
+            inputSchema: {
+                recorderId,
+                action: z.enum(MCP_RECORDER_ACTIONS),
+                setlistId: z.string().min(1).max(128).optional().describe("start_recording only: the setlist being recorded."),
+                name: z.string().trim().min(1).max(80).optional().describe("start_recording only: a name for the recording."),
+                serviceRecordingId: z.string().min(1).max(64).optional().describe("reprocess only: the service recording to process again."),
+                override: z.boolean().optional().describe("Only when the person has said to go ahead during or close to a recording."),
+                dryRun: z.boolean().optional().describe("Default true: make every check and send nothing."),
+                force: z.boolean().optional().describe("Required (with dryRun:false) to send."),
+            },
+        },
+        async (args, extra) => {
+            const { uid, org } = ctx(extra)
+            return jsonResult(await runRecorderActionTool(uid, args, org))
+        },
+    )
+}

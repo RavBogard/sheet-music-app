@@ -36,6 +36,10 @@ beforeAll(async () => {
         for (const t of TENANTS) {
             await db.doc(`recorders/r-${t}`).set({ name: t, tenants: [t], status: "active" })
             await db.doc(`recorders/r-${t}/private/auth`).set({ tokenHash: "y".repeat(64), pairGeneration: 1 })
+            await db.doc(`recorders/r-${t}/requests/rq-1`).set({ orgId: t, kind: "start", status: "open" })
+            await db.doc(`recorders/r-${t}/actions/ra-1`).set({ orgId: t, action: "reboot", status: "open" })
+            await db.doc(`recorders/r-${t}/audit/au-1`).set({ orgId: t, event: "requested" })
+            await db.doc(`recorders/r-${t}/logs/agent`).set({ source: "agent", lines: ["x"] })
             const docs: Record<string, Record<string, unknown>> = {
                 pub: { state: "released", visibility: "public" },
                 mem: { state: "released", visibility: "members" },
@@ -153,6 +157,22 @@ describe.each(TENANTS)("tenant %s", (t) => {
             await assertFails(stems(as.leader(o)).where("orgId", "==", t).get())
             await assertFails(as.leader(t).doc(`service_recordings/${t}-pub/stems/ch02`).set({ orgId: t, channel: 2 }))
         })
+    })
+
+    it("requests, actions, audit and logs under a recorder are closed to everyone, its own leader and engineer included", async () => {
+        for (const sub of ["requests/rq-1", "actions/ra-1", "audit/au-1", "logs/agent"]) {
+            const path = `recorders/r-${t}/${sub}`
+            for (const db of [as.leader(t), as.engineer(t), as.member(t), as.signedOut(), as.leader(o)]) {
+                await assertFails(db.doc(path).get())
+            }
+            await assertFails(as.leader(t).doc(path).set({ orgId: t }))
+            await assertFails(as.leader(t).doc(path).delete())
+        }
+        for (const sub of ["requests", "actions", "audit", "logs"]) {
+            await assertFails(as.leader(t).collection(`recorders/r-${t}/${sub}`).where("orgId", "==", t).get())
+            await assertFails(as.leader(t).collection(`recorders/r-${t}/${sub}`).get())
+        }
+        await assertFails(as.leader(t).doc(`recorders/r-${t}/requests/rq-new`).set({ orgId: t, kind: "start", status: "open" }))
     })
 
     it("pairing codes and pending uploads are closed to everyone", async () => {

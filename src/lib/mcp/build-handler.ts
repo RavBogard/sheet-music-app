@@ -18,6 +18,7 @@ import {
     registerCollectionAdminTools,
     registerStageMapTools,
     registerMonitorMapTools,
+    registerRecorderTools,
 } from "@/lib/mcp/tools"
 import { withInputValidation } from "@/lib/mcp/input-validation"
 import { withScopedBearer } from "@/lib/mcp/scoped-bearer-gate"
@@ -147,6 +148,7 @@ function createSurfaceHandler(
             registerCollectionAdminTools(server)
             registerStageMapTools(server)
             registerMonitorMapTools(server)
+            registerRecorderTools(server)
         },
         {
             endpoint,

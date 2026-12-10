@@ -1,7 +1,7 @@
 /**
  * A path-keyed in-memory Firestore stand-in for the service-recording route
  * tests: nested collections, doc get / set (merge) / update / create / delete,
- * `where` (== and <) + `limit`, and transactions that buffer writes until the
+ * `where` (==, < and array-contains) + `orderBy` + `limit`, and transactions that buffer writes until the
  * callback returns (like the real one). Not a test file itself.
  */
 type Data = Record<string, unknown>
@@ -37,22 +37,35 @@ class FakeCollection {
         readonly path: string,
         private filters: Array<[string, string, unknown]> = [],
         private lim: number | null = null,
+        private order: [string, "asc" | "desc"] | null = null,
     ) {}
     doc(id: string) {
         return new FakeDoc(this.db, `${this.path}/${id}`)
     }
     where(field: string, op: string, value: unknown) {
-        if (op !== "==" && op !== "<") throw new Error(`fake: op ${op}`)
-        return new FakeCollection(this.db, this.path, [...this.filters, [field, op, value]], this.lim)
+        if (op !== "==" && op !== "<" && op !== "array-contains") throw new Error(`fake: op ${op}`)
+        return new FakeCollection(this.db, this.path, [...this.filters, [field, op, value]], this.lim, this.order)
     }
     limit(n: number) {
-        return new FakeCollection(this.db, this.path, this.filters, n)
+        return new FakeCollection(this.db, this.path, this.filters, n, this.order)
+    }
+    orderBy(field: string, dir: "asc" | "desc" = "asc") {
+        return new FakeCollection(this.db, this.path, this.filters, this.lim, [field, dir])
     }
     async get() {
         const depth = this.path.split("/").length + 1
         let hits = [...this.db.docs.entries()].filter(
-            ([p, d]) => p.startsWith(`${this.path}/`) && p.split("/").length === depth && this.filters.every(([f, op, v]) => (op === "==" ? d[f] === v : (d[f] as string) < (v as string))),
+            ([p, d]) =>
+                p.startsWith(`${this.path}/`) &&
+                p.split("/").length === depth &&
+                this.filters.every(([f, op, v]) =>
+                    op === "==" ? d[f] === v : op === "array-contains" ? Array.isArray(d[f]) && (d[f] as unknown[]).includes(v) : (d[f] as string) < (v as string),
+                ),
         )
+        if (this.order) {
+            const [f, dir] = this.order
+            hits.sort(([, a], [, b]) => (String(a[f]) < String(b[f]) ? -1 : String(a[f]) > String(b[f]) ? 1 : 0) * (dir === "desc" ? -1 : 1))
+        }
         if (this.lim !== null) hits = hits.slice(0, this.lim)
         const docs = hits.map(([p, d]) => ({ id: p.split("/").pop()!, exists: true, data: () => structuredClone(d), ref: new FakeDoc(this.db, p) }))
         return { docs, empty: docs.length === 0, size: docs.length }
