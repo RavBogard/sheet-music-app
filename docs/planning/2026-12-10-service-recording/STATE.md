@@ -78,3 +78,12 @@ Not confirmed by the research (carried into the plan as checks)
 - Created in `US-CENTRAL1`: `crcmusiccharts-service-media-private` (private) and `crcmusiccharts-service-media` (public read by object name, no listing). A second dry run reports both exist and match the plan.
 - Vercel production env: `SERVICE_MEDIA_PRIVATE_BUCKET` and `SERVICE_MEDIA_PUBLIC_BUCKET` set (they take effect at the next deploy). Not set for preview builds: the CLI would not take it without a prompt; previews answer 404 on the media routes, which no test depends on.
 - Still open: the $25/month billing alert (Daniel, in the Google Cloud console) and the Firestore TTL policy on `expireAt`.
+
+## 2026-12-10, PR #111 merged; #112 in review; D1 started
+
+- PR #111 (A2b: recorders page, nav badge, Record button, `/media` redirect) merged as `6fe0b5ab` after one review (no blocker) and one CI fix (one raw string; MCP goldens re-captured for the flag being off in code).
+- PR #112 (B: recorder agent against fakes): first review and the automated check gave 13 fixes (`b263ac96`); the delta re-review gave 7 more should-fixes, mostly about what the auto-logged-on `recorder` user could make the service do. Second and final fix round sent.
+- GATE: two tenants on one recorder — a running recording is never cut off by the other tenant's schedule; a button start is refused when the other tenant's service is within 30 minutes; a button recording that began earlier can run to the 4-hour cap (accepted, in the agent README's known limits). Proceeded because Daniel was told the default and it follows "one recording slot per recorder". He can overrule.
+- Still open on B before the box goes into service: update signing (checksums prove integrity, not origin); the server does not deliver `stopFor`, so an authorised cross-tenant stop is refused on the box.
+- Wording for the pages wave (Daniel, popup): the section is "Archive"; a recorded performance of a song is a "take"; spoken items are "teachings".
+- D1 (public read side: archive, service page, song takes, past-setlist takes, read MCP tools) started on fixtures. D2 (review screen, featured take, stems) follows.
