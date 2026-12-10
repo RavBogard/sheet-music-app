@@ -265,7 +265,7 @@ export type ItemActionInput = z.infer<typeof ItemActionBody>
 
 export type ItemActionOutcome =
     | { ok: true; item: ReviewItem; released?: boolean }
-    | { ok: false; code: "not_found" | "recut_pending" | "invalid_argument" | "not_on_setlist" | "no_recorder"; status: number }
+    | { ok: false; code: "not_found" | "recut_pending" | "not_ready" | "invalid_argument" | "not_on_setlist" | "no_recorder"; status: number }
 
 const NF = { ok: false as const, code: "not_found" as const, status: 404 }
 
@@ -322,18 +322,22 @@ export async function runItemAction(db: Firestore, who: Reviewer, serviceId: str
 
     if (input.action === "release") {
         const out = await db.runTransaction(async (tx) => {
-            const s = await tx.get(ref)
+            const [s, vs] = [await tx.get(ref), await tx.get(svcRef)]
             const r = s.exists ? (s.data() as Doc) : null
-            if (!mine(r)) return "nf" as const
+            const v = vs.exists ? (vs.data() as ServiceRecording) : null
+            if (!mine(r) || !v || v.orgId !== org) return "nf" as const
+            // Only a service whose processing finished has anything to release.
+            if (v.state !== "processed" && v.state !== "released") return "not_ready" as const
             if ((r.recut as RecordingRecut | undefined)?.status === "pending") return "recut" as const
             tx.set(ref, { ...r, status: "live", ...stamp })
             return { ...r, status: "live" }
         })
         if (out === "nf") return NF
         if (out === "recut") return { ok: false, code: "recut_pending", status: 409 }
-        // A person's release: the master switch is not consulted (release.ts `manual`). A members-only
-        // tenant gets visibility `members`; an auto tenant copies this service's live items and mix.
-        const rel = await releaseServiceRecording(db, svc.id, org, { manual: true })
+        if (out === "not_ready") return { ok: false, code: "not_ready", status: 409 }
+        // The item is approved. Publishing is the release rule's job and follows its switch: with the
+        // rule off nothing is copied or shown and `released` is false; with it on, this run adds the item.
+        const rel = await releaseServiceRecording(db, svc.id, org)
         if (!rel.ok) logger.warn("[service-recording] review: release did not finish", { code: `review_release_${rel.error}`, serviceRecordingId: svc.id })
         return { ok: true, item: reviewItemOf(recordingId, out), released: rel.ok && rel.released }
     }

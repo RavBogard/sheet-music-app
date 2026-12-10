@@ -132,17 +132,12 @@ async function deletePublic(db: Firestore, pub: string, serviceRecordingId: stri
     }
 }
 
-export interface ReleaseOptions {
-    /**
-     * Slice D2: a leader released an item by hand. A person's decision is not
-     * the automatic rule, so the master switch (`releaseRuleOnFor`) is not
-     * consulted; everything else (tenant, state, members-only, copy checks) is
-     * the same. Only the leaders' review route passes this.
-     */
-    manual?: boolean
+/** A clip whose boundaries a leader changed and the recorder has not cut again: the stored audio is the old cut, so it is never published. */
+function recutPending(r: Record<string, unknown>): boolean {
+    return (r.recut as { status?: unknown } | undefined)?.status === "pending"
 }
 
-export async function releaseServiceRecording(db: Firestore, serviceRecordingId: string, expectedOrg?: string, opts: ReleaseOptions = {}): Promise<ReleaseOutcome> {
+export async function releaseServiceRecording(db: Firestore, serviceRecordingId: string, expectedOrg?: string): Promise<ReleaseOutcome> {
     const ref = db.collection(SERVICE_RECORDINGS).doc(serviceRecordingId)
     const snap = await ref.get()
     if (!snap.exists) return { ok: false, error: "not_found" }
@@ -151,7 +146,7 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
     if (expectedOrg !== undefined && org !== expectedOrg) return { ok: false, error: "not_found" }
     await retryOrphans(db, serviceRecordingId, org)
     if (!RELEASABLE.has(svc.state)) return { ok: true, state: svc.state, released: false, reason: "not_ready" }
-    if (!opts.manual && !releaseRuleOnFor(org)) return { ok: true, state: svc.state, released: false, reason: "rule_off" }
+    if (!releaseRuleOnFor(org)) return { ok: true, state: svc.state, released: false, reason: "rule_off" }
     const seq = typeof svc.manifestSeq === "number" ? svc.manifestSeq : 0
     const at = nowIso()
 
@@ -182,7 +177,7 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
     const sources: Source[] = []
     for (const d of itemsSnap.docs) {
         const r = d.data() as Record<string, unknown>
-        if (r.orgId !== org || r.status !== "live") continue
+        if (r.orgId !== org || r.status !== "live" || recutPending(r)) continue
         const m = await recordingPrivateRef(db, d.id).get()
         const media = m.exists ? (m.data() as RecordingPrivateMedia) : null
         if (!media || media.orgId !== org || media.serviceRecordingId !== serviceRecordingId) continue
@@ -276,7 +271,7 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
             const dref = db.collection("recordings").doc(s.id) as unknown as DocumentReference
             const d = await tx.get(dref)
             const r = d.exists ? (d.data() as Record<string, unknown>) : null
-            if (!r || r.orgId !== org || r.serviceRecordingId !== serviceRecordingId || r.status !== "live") continue
+            if (!r || r.orgId !== org || r.serviceRecordingId !== serviceRecordingId || r.status !== "live" || recutPending(r)) continue
             if (typeof r.publicMedia === "string") oldLinks.push(r.publicMedia)
             if (badItems.has(s.id)) toHold.push({ ref: dref, r })
             else linked.push(s)

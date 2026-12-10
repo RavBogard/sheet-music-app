@@ -95,6 +95,8 @@ function chaptersOf(raw: unknown, withheld: ReadonlySet<string>): ArchiveChapter
         const title = str(o?.title)
         if (!title || typeof o.atSec !== "number" || !Number.isFinite(o.atSec) || o.atSec < 0) continue
         if (typeof o.trackId === "string" && withheld.has(o.trackId)) continue
+        // A mark with no row (a teaching) is withheld by its time: within 2 s of a held or hidden item's start.
+        if (typeof o.trackId !== "string" && [-2, -1, 0, 1, 2].some((k) => withheld.has(`at:${Math.round(o.atSec as number) + k}`))) continue
         out.push({ atSec: o.atSec, title, kind: o.kind === "teaching" || o.kind === "other" ? o.kind : "song" })
     }
     return out.sort((a, b) => a.atSec - b.atSec)
@@ -193,6 +195,10 @@ async function itemsOfService(
         const trackId = str(data.trackId)
         if (item) out.push({ item, trackId })
         else if (trackId) withheld?.add(trackId)
+        else {
+            const at = (data.source as { startSec?: unknown } | undefined)?.startSec
+            if (typeof at === "number" && Number.isFinite(at)) withheld?.add(`at:${Math.round(at)}`)
+        }
     }
     // A row with at least one shown item keeps its mark.
     for (const x of out) if (x.trackId) withheld?.delete(x.trackId)

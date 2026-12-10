@@ -21,6 +21,7 @@ const who = vi.hoisted(() => ({
     signed: [] as Array<{ object: string; ttlMs: number; downloadName?: string }>,
     peaks: new Map<string, string>(),
     copies: [] as Array<{ object: string; name: string }>,
+    ruleOn: new Set<string>(),
 }))
 
 vi.mock("@/lib/firebase-admin", () => ({
@@ -37,6 +38,10 @@ vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => null, checkUser
 vi.mock("@/lib/org/org-exists", () => ({ primeTenantConfig: async () => {}, orgExists: async () => true }))
 vi.mock("@/lib/org/request-org", () => ({ requestOrg: async () => ({ orgId: who.host, config: null }) }))
 vi.mock("@/lib/server-auth", () => ({ getServerUser: async () => who.user }))
+vi.mock("@/lib/org/config-code", async (importOriginal) => {
+    const real = await importOriginal<typeof import("@/lib/org/config-code")>()
+    return { ...real, releaseRuleOnFor: (org: string) => who.ruleOn.has(org) }
+})
 vi.mock("@/lib/org/get-org-config", async () => {
     const { codeOrgConfig } = await import("@/lib/org/config-code")
     return {
@@ -130,6 +135,7 @@ beforeEach(() => {
     who.off = new Set()
     who.signed = []
     who.copies = []
+    who.ruleOn = new Set()
     who.peaks = new Map()
     for (const org of ORGS) {
         seed(org)
@@ -271,7 +277,30 @@ describe("stems", () => {
 })
 
 describe("item actions", () => {
-    it("release on the members tenant: visible to members, never public, even with the rule off", async () => {
+    it.each(ORGS)("with the release rule off, release on %s approves the item and publishes nothing", async (org) => {
+        const before = db.read(`service_recordings/${SID[org]}`)!
+        const r = await act(org, `tok-lead-${org}`, SID[org], song(org), { action: "release" })
+        expect(r.status).toBe(200)
+        expect(r.json).toMatchObject({ item: { status: "live" }, released: false })
+        const svc = db.read(`service_recordings/${SID[org]}`)!
+        expect(svc.state).toBe(before.state)
+        expect(svc.visibility).toBe(before.visibility)
+        expect(svc.publicMix).toBeUndefined()
+        expect(db.read(`recordings/${song(org)}`)!.publicMedia).toBeUndefined()
+        expect(who.copies).toEqual([])
+    })
+
+    it("release is refused on a service that is not processed", async () => {
+        const path = `service_recordings/${SID[CRC]}`
+        await db.collection("service_recordings").doc(SID[CRC]).update({ state: "failed" })
+        const r = await act(CRC, "tok-lead-crc", SID[CRC], song(CRC), { action: "release" })
+        expect(r.status).toBe(409)
+        expect(db.read(path)!.state).toBe("failed")
+        expect(db.read(`recordings/${song(CRC)}`)!.status).not.toBe("live")
+    })
+
+    it("release on the members tenant with the rule on: visible to members, never public", async () => {
+        who.ruleOn.add(BL)
         const r = await act(BL, "tok-lead-brotherslazaroff", SID[BL], song(BL), { action: "release" })
         expect(r.status).toBe(200)
         expect(r.json).toMatchObject({ item: { status: "live" }, released: true })
@@ -283,7 +312,8 @@ describe("item actions", () => {
         expect(who.copies).toEqual([])
     })
 
-    it("release on the auto tenant copies the live items and links them; hide takes the copy away", async () => {
+    it("release on the auto tenant with the rule on copies the live items and links them; hide takes the copy away", async () => {
+        who.ruleOn.add(CRC)
         const r = await act(CRC, "tok-lead-crc", SID[CRC], song(CRC), { action: "release" })
         expect(r.json).toMatchObject({ item: { status: "live" }, released: true })
         expect(db.read(`service_recordings/${SID[CRC]}`)).toMatchObject({ state: "released", visibility: "public" })
@@ -311,6 +341,7 @@ describe("item actions", () => {
 
     it.each(ORGS)("a boundary change on %s saves, holds, moves the chapter and queues one re-cut", async (org) => {
         const tok = `tok-lead-${org}`
+        who.ruleOn.add(org)
         await act(org, tok, SID[org], song(org), { action: "release" })
         const r = await act(org, tok, SID[org], song(org), { action: "bounds", startSec: 610, endSec: 905 })
         expect(r.status).toBe(200)

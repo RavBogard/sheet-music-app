@@ -67,7 +67,7 @@ export const S = {
     toReviewHeading: "To review",
     releaseAuto: "Released takes and teachings are public.",
     releaseMembers: "Released takes and teachings are for signed-in members only.",
-    ruleOff: "Automatic release is off. Nothing is released until a leader releases it.",
+    ruleOff: "Release is switched off: a released item is approved, and appears once release is switched on.",
     waveform: "Whole service waveform",
     waveformLoading: "Loading the waveform",
     waveformMissing: "No waveform for this service.",
@@ -98,6 +98,7 @@ export const S = {
     undoBounds: "Undo",
     recutPending: "Waiting for the recorder to cut this again. It can be released after that.",
     releasedNotPublic: "Released, but the public copy is not ready yet. Try Release again in a moment.",
+    approvedRuleOff: "Approved. It appears once release is switched on.",
     actionFailed: "That did not work. Try again.",
 
     // Slice D2: stems on the service page (band leaders, admins and sound engineers).

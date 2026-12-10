@@ -56,6 +56,11 @@ describe("archive readers: what shows", () => {
         const { db, crc } = await world()
         const page = (await getServicePage(db, "crc", "public", crc.service))!
         expect(JSON.stringify(page)).not.toContain("Withheld Song")
+        // A teaching has no row: once hidden, a mark at its start (its title may be a leader's own words) is withheld by time.
+        await db.collection("recordings").doc("crc-teach").update({ status: "hidden", source: { startSec: 1800, endSec: 2400 } })
+        const marks = [...((await db.collection("service_recordings").doc(crc.service).get()).data()!.chapters as unknown[]), { atSec: 1801, title: "Private Sermon Title", kind: "teaching" }]
+        await db.collection("service_recordings").doc(crc.service).update({ chapters: marks })
+        expect(JSON.stringify(await getServicePage(db, "crc", "public", crc.service))).not.toContain("Private Sermon Title")
         await db.collection("service_recordings").doc(crc.service).update({ publicMix: "../bad" })
         const bare = (await getServicePage(db, "crc", "public", crc.service))!
         expect(bare.service.mediaUrl).toBeNull()

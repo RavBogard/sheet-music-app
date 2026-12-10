@@ -447,7 +447,10 @@ export function ReviewView({ page }: { page: ReviewPage }) {
             const out = (await res.json()) as { item: ReviewItem; released?: boolean }
             setItems((list) => list.map((i) => (i.id === id ? out.item : i)))
             if (body.action === "bounds") setDrafts((d) => Object.fromEntries(Object.entries(d).filter(([k]) => k !== id)))
-            if (body.action === "release" && out.released === false && page.release === "auto") setNotes((n) => ({ ...n, [id]: S.releasedNotPublic }))
+            if (body.action === "release" && out.released === false) {
+                if (!page.ruleOn) setNotes((n) => ({ ...n, [id]: S.approvedRuleOff }))
+                else if (page.release === "auto") setNotes((n) => ({ ...n, [id]: S.releasedNotPublic }))
+            }
         } catch {
             setNotes((n) => ({ ...n, [id]: S.actionFailed }))
         } finally {
