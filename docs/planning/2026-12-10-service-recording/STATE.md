@@ -107,3 +107,11 @@ Not confirmed by the research (carried into the plan as checks)
 - PR #115 (C2: brief, manifest, release rule, members' audio route) reviewed. One blocker: hiding or holding a released clip left its public copy in the public bucket with a one-year cache. Fix round sent (unpublish on hide/hold, one-hour cache, box-written titles never published, removed items held not deleted, web feature choice protected, release race, no recopy).
 - GATE: `releaseRuleOn` is a per-tenant switch in code, off for both tenants; with it off a manifest is stored, every item is held and nothing is copied to the public bucket — proceeded because the plan says the rule is tuned on real services before it is switched on, and switching it on is the launch of public service audio.
 - The Rehearse featured lookup now offers a service clip only when it has a public copy and its service is released and public (it would otherwise have shown titles of members-only clips once such clips existed).
+
+## C2 merged; D2 started (2026-12-10)
+
+- C2 (brief, manifest, release rule, members' audio) merged as `30289e82` (PR #115). Second review found one blocker (a clip hidden while a release run was copying could be put back at its old public address); fixed by the lead in `1c56d5ec` with a test that fails without the fix. No third review of that commit.
+- Both flags stay off for both tenants (`serviceRecordings`, `releaseRuleOn`). Nothing publishes.
+- D2 (leaders' review screen, change featured take, stems list and downloads) started on branch `service-recording/review`. Boundary edits are saved on the server and queue a re-cut for the recorder; the recorder-side re-cut handler is a later piece.
+- GATE: D2 builder runs on the strongest model — proceeded because the slice is mostly gated routes and signed links (auth and data access).
+- Left open from C2 review (nits): skip-copy reuse is keyed on the hash the box claims; no timeout for slowly sent request bodies.
