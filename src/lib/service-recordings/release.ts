@@ -87,25 +87,45 @@ function without<T extends Record<string, unknown>>(d: T, key: string): T {
     return out
 }
 
-/** Deletes public copies; a failed delete is put back in the plan's orphans for the next run. Never throws. */
+/** The names a plan links or means to link (items and mix): never the orphans, which are only waiting to be deleted. */
+function liveNames(p: ServiceRecordingReleasePlan | null): Set<string> {
+    if (!p) return new Set()
+    return new Set([...Object.values(p.items ?? {}).map((v) => v.name), ...(p.mix ? [p.mix.name] : [])])
+}
+
+/**
+ * Deletes public copies. A name leaves the plan's orphans only once its delete
+ * succeeded; a failed delete is kept (or put) there for the next try. A name a
+ * newer run has planned again in the meantime is left alone. Never throws.
+ */
 async function deletePublic(db: Firestore, pub: string, serviceRecordingId: string, org: string, names: Iterable<string>, code: string): Promise<void> {
     const failed: string[] = []
-    for (const name of names) {
-        if (!parsePublicMediaName(name)) continue
+    const deleted: string[] = []
+    const planRef = releasePlanRef(db, serviceRecordingId)
+    let live = new Set<string>()
+    try {
+        live = liveNames(readPlan(await planRef.get(), org))
+    } catch {
+        /* no plan read: delete as asked */
+    }
+    for (const name of new Set(names)) {
+        if (!parsePublicMediaName(name) || live.has(name)) continue
         try {
             await deleteObject(pub, name, null)
+            deleted.push(name)
         } catch {
             failed.push(name)
         }
     }
-    if (!failed.length) return
-    logger.warn("[service-recording] public copy not deleted; retried on the next release run", { code, serviceRecordingId, count: failed.length })
-    const planRef = releasePlanRef(db, serviceRecordingId)
+    if (failed.length) logger.warn("[service-recording] public copy not deleted; it will be tried again", { code, serviceRecordingId, count: failed.length })
+    if (!failed.length && !deleted.length) return
     try {
         await db.runTransaction(async (tx) => {
             const p = readPlan(await tx.get(planRef), org)
             if (!p) return
-            tx.set(planRef, { ...p, orphans: [...new Set([...(p.orphans ?? []), ...failed])], updatedAt: nowIso() })
+            const orphans = new Set([...(p.orphans ?? []), ...failed])
+            for (const n of deleted) orphans.delete(n)
+            tx.set(planRef, { ...p, orphans: [...orphans], updatedAt: nowIso() })
         })
     } catch {
         logger.warn("[service-recording] orphan not recorded", { code: "orphan_record_failed", serviceRecordingId })
@@ -119,6 +139,7 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
     const svc = { ...(snap.data() as ServiceRecording), id: serviceRecordingId }
     const org = svc.orgId
     if (expectedOrg !== undefined && org !== expectedOrg) return { ok: false, error: "not_found" }
+    await retryOrphans(db, serviceRecordingId, org)
     if (!RELEASABLE.has(svc.state)) return { ok: true, state: svc.state, released: false, reason: "not_ready" }
     if (!releaseRuleOnFor(org)) return { ok: true, state: svc.state, released: false, reason: "rule_off" }
     const seq = typeof svc.manifestSeq === "number" ? svc.manifestSeq : 0
@@ -240,11 +261,13 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
         // Each item again: a person may have held or hidden it since.
         const linked: Source[] = []
         const toHold: Array<{ ref: DocumentReference; r: Record<string, unknown> }> = []
+        const oldLinks: string[] = []
         for (const s of sources) {
             const dref = db.collection("recordings").doc(s.id) as unknown as DocumentReference
             const d = await tx.get(dref)
             const r = d.exists ? (d.data() as Record<string, unknown>) : null
             if (!r || r.orgId !== org || r.serviceRecordingId !== serviceRecordingId || r.status !== "live") continue
+            if (typeof r.publicMedia === "string") oldLinks.push(r.publicMedia)
             if (badItems.has(s.id)) toHold.push({ ref: dref, r })
             else linked.push(s)
         }
@@ -272,6 +295,10 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
         for (const s of linked) {
             tx.update(db.collection("recordings").doc(s.id), { publicMedia: plan.items[s.id].name, ...(featured.has(s.id) ? { featured: true } : {}) })
         }
+        // A link this run replaces (a re-cut clip, a new mix) is queued for deletion, never just overwritten.
+        const live = liveNames(plan)
+        const replaced = [...oldLinks, ...(typeof fresh.publicMix === "string" ? [fresh.publicMix] : [])].filter((n) => !live.has(n))
+        if (replaced.length) tx.set(planRef, { ...p, orphans: [...new Set([...(p.orphans ?? []), ...replaced])], updatedAt: at })
         for (const h of toHold) {
             const rest = without(h.r, "publicMedia")
             tx.set(h.ref, humanEdited(h.r) ? rest : { ...rest, status: "held", featured: false, updatedAt: at })
@@ -281,8 +308,7 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
     if (out === "not_ready") return { ok: true, state: svc.state, released: false, reason: "not_ready" }
     if (out === "superseded") {
         // Delete what this run copied that no plan names any more (names still planned belong to the run that superseded this one).
-        const current = planNames(readPlan(await planRef.get(), org))
-        await deletePublic(db, pub, serviceRecordingId, org, copiedNow.filter((n) => !current.has(n)), "superseded_copy_not_deleted")
+        await deletePublic(db, pub, serviceRecordingId, org, copiedNow, "superseded_copy_not_deleted")
         return { ok: false, error: "superseded" }
     }
     if (typeof out === "string") return { ok: false, error: out }
@@ -290,16 +316,30 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
     // 5. Prune: names no doc links any more (held, removed, re-cut, unpublished) leave the plan, then are deleted.
     const stale = await db.runTransaction(async (tx) => {
         const p = readPlan(await tx.get(planRef), org)
-        if (!p || p.runId !== runId) return [] as string[] // a newer run prunes
+        if (!p || p.runId !== runId) return copiedNow // a newer run prunes the plan; this run still answers for its own copies
         const items: Record<string, PlanName> = {}
         for (const id of out.linked) if (p.items[id]) items[id] = p.items[id]
         const mixKept = mixOk && p.mix ? p.mix : undefined
         const keep = new Set([...Object.values(items).map((v) => v.name), ...(mixKept ? [mixKept.name] : [])])
-        tx.set(planRef, { orgId: org, items, ...(mixKept ? { mix: mixKept } : {}), orphans: [], runId, updatedAt: nowIso() })
-        return [...planNames(p)].filter((n) => !keep.has(n))
+        // Everything else the plan held, and everything this run copied, waits in orphans until its delete succeeds.
+        const stale = [...new Set([...planNames(p), ...copiedNow])].filter((n) => !keep.has(n))
+        tx.set(planRef, { orgId: org, items, ...(mixKept ? { mix: mixKept } : {}), orphans: stale, runId, updatedAt: nowIso() })
+        return stale
     })
     await deletePublic(db, pub, serviceRecordingId, org, stale, "stale_copy_not_deleted")
     return { ok: true, state: "released", released: true }
+}
+
+/** Tries again to delete the public copies a service's plan still lists as orphans. Never throws. */
+export async function retryOrphans(db: Firestore, serviceRecordingId: string, org: string): Promise<void> {
+    const pub = publicMediaBucket()
+    if (!pub) return
+    try {
+        const p = readPlan(await releasePlanRef(db, serviceRecordingId).get(), org)
+        if (p?.orphans?.length) await deletePublic(db, pub, serviceRecordingId, org, p.orphans, "orphan_not_deleted")
+    } catch {
+        logger.warn("[service-recording] orphan retry failed", { code: "orphan_retry_failed", serviceRecordingId })
+    }
 }
 
 export type UnpublishOutcome = { unpublished: boolean }
@@ -332,9 +372,10 @@ export async function unpublishItem(db: Firestore, org: string, recordingId: str
         if (plan) {
             const items = { ...plan.items }
             delete items[recordingId]
-            tx.set(planRef, { ...plan, items, orphans: [...new Set([...(plan.orphans ?? []), ...names])], updatedAt: at })
+            // A new run id: a release run already in progress for this service links nothing and cleans up after itself.
+            tx.set(planRef, { ...plan, items, orphans: [...new Set([...(plan.orphans ?? []), ...names])], runId: randomBytes(8).toString("hex"), updatedAt: at })
         }
-        return { sid, names: [...names], hasPlan: !!plan }
+        return { sid, names: [...new Set([...names, ...(plan?.orphans ?? [])])] }
     })
     if (!out) return { unpublished: false }
     const pub = publicMediaBucket()
@@ -342,28 +383,7 @@ export async function unpublishItem(db: Firestore, org: string, recordingId: str
         logger.warn("[service-recording] unpublish: public bucket not configured", { code: "unpublish_no_bucket", recordingId })
         return { unpublished: true }
     }
-    const deleted: string[] = []
-    for (const name of out.names) {
-        if (!parsePublicMediaName(name)) continue
-        try {
-            await deleteObject(pub, name, null)
-            deleted.push(name)
-        } catch {
-            logger.warn("[service-recording] unpublish: public copy not deleted; retried on the next release run", { code: "unpublish_delete_failed", recordingId })
-        }
-    }
-    if (deleted.length && out.hasPlan) {
-        const planRef = releasePlanRef(db, out.sid)
-        try {
-            await db.runTransaction(async (tx) => {
-                const p = readPlan(await tx.get(planRef), org)
-                if (!p) return
-                tx.set(planRef, { ...p, orphans: (p.orphans ?? []).filter((n) => !deleted.includes(n)), updatedAt: nowIso() })
-            })
-        } catch {
-            logger.warn("[service-recording] unpublish: orphan list not cleared", { code: "unpublish_orphan_clear_failed", recordingId })
-        }
-    }
+    await deletePublic(db, pub, out.sid, org, out.names, "unpublish_delete_failed")
     return { unpublished: true }
 }
 

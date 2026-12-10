@@ -339,7 +339,10 @@ export async function updateRecordingTool(
         // Service recording C2: a service clip moved off live loses its public copy; one moved back to live
         // is released again (auto tenant, switch on; nothing is copied on a members tenant).
         const serviceClip = typeof data.serviceRecordingId === "string" && data.orgId === org
-        if (serviceClip && after.status !== "live") await unpublishItem(db, org, recordingId)
+        if (serviceClip && after.status !== "live") {
+            // Tried twice; if it still fails the call fails, and calling again finishes the job (the step is safe to repeat).
+            await unpublishItem(db, org, recordingId).catch(() => unpublishItem(db, org, recordingId))
+        }
         if (serviceClip && after.status === "live" && before.status !== "live") await releaseAfterRelive(db, org, data.serviceRecordingId)
         let unset: string[] | undefined
         if (args.featured === true) unset = (await setFeaturedRecording(db, org, recordingId, uid)).unset

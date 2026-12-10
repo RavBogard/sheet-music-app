@@ -630,6 +630,23 @@ describe("C2 fix round", () => {
         expect(store.deleted).toEqual([name])
     })
 
+    it("race: a clip hidden while a release run is copying is not put back at its old public address", async () => {
+        const { sid, id, name } = await releasedCrc()
+        const { releaseServiceRecording } = await import("@/lib/service-recordings/release")
+        store.published.clear() // the run copies again under the planned names
+        store.calls = 0
+        store.onCopy = async (n) => {
+            if (n === 0) await setStatus("lead", CRC, id, "hidden") // after the mix, before the clip
+        }
+        const out = await releaseServiceRecording(db as never, sid)
+        store.onCopy = null
+        expect(out).toEqual({ ok: false, error: "superseded" })
+        expect(db.read(`recordings/${id}`)!.publicMedia).toBeUndefined()
+        expect(store.published.has(name)).toBe(false)
+        expect(plan(sid)!.items[id]).toBeUndefined()
+        expect(plan(sid)!.orphans ?? []).not.toContain(name)
+    })
+
     it("a failed delete on hide is logged by code and retried by the next release run; the link is already gone", async () => {
         const { logger } = await import("@/lib/logger")
         const { sid, id, name } = await releasedCrc()

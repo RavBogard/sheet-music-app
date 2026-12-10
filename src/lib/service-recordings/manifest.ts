@@ -7,6 +7,7 @@ import { S as ARCHIVE_WORDS } from "@/lib/archive/ui-strings"
 import { releaseRuleOnFor } from "@/lib/org/config-code"
 import { cleanTitle, loadServiceSetlist, type ServiceSetlist } from "@/lib/service-recordings/brief"
 import { MAX_CHANNEL, SERVICE_RECORDING_ID_RE } from "@/lib/service-recordings/media"
+import { logger } from "@/lib/logger"
 import { unpublishItem } from "@/lib/service-recordings/release"
 import { SERVICE_RECORDINGS, STEMS, humanEdited, nowIso, recordingPrivateRef } from "@/lib/service-recordings/store"
 import { CRC32C_RE, SHA256_RE } from "@/lib/service-recordings/upload"
@@ -378,6 +379,13 @@ export async function acceptManifest(db: Firestore, recorder: Recorder, m: Parse
         return { outcome: { ok: true as const, serviceRecordingId: svc.id, seq, written, keptEdited, removed }, unpublish }
     })
     // Every item this manifest took off `live`: its public copy goes (publicMedia, plan, object).
-    for (const id of outcome.unpublish) await unpublishItem(db, svc.orgId, id)
+    // One failure must not leave the rest public.
+    for (const id of outcome.unpublish) {
+        try {
+            await unpublishItem(db, svc.orgId, id)
+        } catch {
+            logger.warn("[service-recording] manifest: a held item was not unpublished; tried again on the next manifest", { code: "manifest_unpublish_failed", serviceRecordingId: svc.id })
+        }
+    }
     return outcome.outcome
 }
