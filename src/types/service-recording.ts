@@ -45,6 +45,10 @@ export interface Recorder {
     recording?: boolean | null
     /** From the heartbeat: when the agent will next start recording (ISO). */
     nextRecordingAt?: string | null
+    /** From the heartbeat: the tenant the recording in progress is for (one of `tenants`). */
+    recordingOrgId?: string | null
+    /** From the heartbeat: the tenant the next scheduled recording is for (one of `tenants`). */
+    nextRecordingOrgId?: string | null
     /** Set and cleared by the recorder-watch cron. */
     alert?: RecorderAlert | null
     createdAt: string

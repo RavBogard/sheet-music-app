@@ -4636,10 +4636,10 @@
    "annotations/readOnlyHint": true,
    "annotations/openWorldHint": false
   },
-  "d4fe270f0438a07d2364ca128909886788a2057d9019f749016e8308e86e2fa9": {
+  "eba77724f0845dba7f6a1be5f86c589709d1e34c1db5e3eccfc986b7e929b956": {
    "name": "run_recorder_action",
    "title": "Ask a recorder to do something",
-   "description": "sha256:231e60330b5d65da",
+   "description": "sha256:92b9d0dc78e2312f",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/recorderId/type": "string",
@@ -7293,7 +7293,7 @@
    },
    {
     "name": "run_recorder_action",
-    "sha": "d4fe270f0438a07d2364ca128909886788a2057d9019f749016e8308e86e2fa9"
+    "sha": "eba77724f0845dba7f6a1be5f86c589709d1e34c1db5e3eccfc986b7e929b956"
    }
   ],
   "authoring:brotherslazaroff": [
@@ -7779,7 +7779,7 @@
    },
    {
     "name": "run_recorder_action",
-    "sha": "d4fe270f0438a07d2364ca128909886788a2057d9019f749016e8308e86e2fa9"
+    "sha": "eba77724f0845dba7f6a1be5f86c589709d1e34c1db5e3eccfc986b7e929b956"
    }
   ],
   "ops": [

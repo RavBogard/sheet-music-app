@@ -192,15 +192,15 @@ describe("POST /api/service-recordings/record-requests", () => {
         expect((await record({ recorderId: revoked.id, action: "start" }, { token: crcLeader })).json.error).toBe("recorder_not_active")
     })
 
-    it("allows one open start request per recorder; another after the first expired", async () => {
+    it("allows one open start request per tenant per recorder; another after the first expired", async () => {
         const { id } = recorder([CRC, BL])
         expect((await record({ recorderId: id, action: "start" }, { token: crcLeader })).status).toBe(201)
-        const dup = await record({ recorderId: id, action: "start" }, { token: blLeader, org: BL })
+        const dup = await record({ recorderId: id, action: "start" }, { token: crcLeader })
         expect(dup.status).toBe(409)
         expect(dup.json.error).toBe("request_open")
         expect((await record({ recorderId: id, action: "stop" }, { token: crcLeader })).status).toBe(201)
         for (const [p, d] of db.docs) if (p.startsWith(`recorders/${id}/requests/`)) db.docs.set(p, { ...d, expiresAt: Date.now() - 1 })
-        expect((await record({ recorderId: id, action: "start" }, { token: blLeader, org: BL })).status).toBe(201)
+        expect((await record({ recorderId: id, action: "start" }, { token: crcLeader })).status).toBe(201)
     })
 
     it("a start request that expired before collection is not in the config", async () => {
@@ -404,7 +404,22 @@ describe("GET /api/recorders and the heartbeat additions", () => {
             const list = r.json.recorders as Array<Record<string, unknown>>
             expect(list.map((x) => x.id)).toEqual([mine.id])
             expect(Object.keys(list[0]).sort()).toEqual(
-                ["agentVersion", "alert", "freeDiskBytes", "id", "lastHeartbeatAt", "lastSelfCheck", "name", "nextRecordingAt", "recording", "site", "status", "uploadQueue"].sort(),
+                [
+                    "agentVersion",
+                    "alert",
+                    "freeDiskBytes",
+                    "id",
+                    "lastHeartbeatAt",
+                    "lastSelfCheck",
+                    "name",
+                    "nextRecordingAt",
+                    "nextRecordingIsYours",
+                    "recording",
+                    "recordingIsYours",
+                    "site",
+                    "status",
+                    "uploadQueue",
+                ].sort(),
             )
         }
         expect((await call(recordersRoute(), "GET", "/api/recorders", undefined, { token: crcMember })).status).toBe(403)
@@ -517,7 +532,7 @@ describe("recorder MCP tools", () => {
     })
 
     it("run_recorder_action: admins only, dry run by default, same refusals, start/stop make requests", async () => {
-        const { id } = recorder([CRC], { recording: true })
+        const { id } = recorder([CRC], { recording: true, recordingOrgId: CRC })
         expect(((await runRecorderActionTool("crc-leader", { recorderId: id, action: "self_check" }, CRC)) as { ok: boolean }).ok).toBe(false)
         const dry = await runRecorderActionTool("crc-admin", { recorderId: id, action: "start_recording", setlistId: "sl-crc" }, CRC)
         expect(dry).toMatchObject({ ok: true, dryRun: true, queued: false })
@@ -538,5 +553,99 @@ describe("recorder MCP tools", () => {
         flags.off.add(CRC)
         const off = (await runRecorderActionTool("crc-admin", { recorderId: id, action: "self_check" }, CRC)) as { error: { machine_code: string } }
         expect(off.error.machine_code).toBe("feature_off")
+    })
+})
+
+describe("a recorder shared by two tenants", () => {
+    let bothAdmin: string
+    beforeEach(() => {
+        bothAdmin = person("both-admin", { [CRC]: "admin", [BL]: "admin" })
+    })
+
+    /** Every response body, joined, must name nothing of the other tenant's. */
+    const leaks = (bodies: unknown[], secrets: string[]) => secrets.filter((s) => JSON.stringify(bodies).includes(s))
+
+    it("the heartbeat stores which tenant records, and refuses a tenant the recorder does not list", async () => {
+        const { id, token } = recorder([CRC, BL])
+        const hb = (body: unknown) => call(heartbeatRoute(), "POST", "/api/recorder/heartbeat", body, { bearer: token })
+        expect((await hb({ recording: true, recordingOrgId: BL, nextRecordingOrgId: CRC })).status).toBe(200)
+        expect(db.read(`recorders/${id}`)).toMatchObject({ recordingOrgId: BL, nextRecordingOrgId: CRC })
+        const only = recorder([CRC])
+        expect((await call(heartbeatRoute(), "POST", "/api/recorder/heartbeat", { recordingOrgId: BL }, { bearer: only.token })).status).toBe(400)
+    })
+
+    it("the other tenant's admin cannot override a restart during a recording; the owner's admin can", async () => {
+        const { id } = recorder([CRC, BL], { recording: true, recordingOrgId: BL })
+        const other = await act(id, { action: "reboot", override: true }, { token: crcAdmin })
+        expect(other.status).toBe(409)
+        expect(other.json).toMatchObject({ error: "recorder_busy", reason: "recording" })
+        expect(docsUnder(`recorders/${id}/actions/`)).toHaveLength(0)
+        expect((await act(id, { action: "reboot", override: true }, { token: blAdmin, org: BL })).status).toBe(201)
+    })
+
+    it("the same for an imminent recording, and an unknown owner needs an admin of every tenant", async () => {
+        const soon = new Date(Date.now() + 10 * 60_000).toISOString()
+        const next = recorder([CRC, BL], { nextRecordingAt: soon, nextRecordingOrgId: BL })
+        expect((await act(next.id, { action: "restart_audio", override: true }, { token: crcAdmin })).status).toBe(409)
+        const unknown = recorder([CRC, BL], { recording: true })
+        expect((await act(unknown.id, { action: "restart_agent", override: true }, { token: crcAdmin })).status).toBe(409)
+        expect((await act(unknown.id, { action: "restart_agent", override: true }, { token: bothAdmin })).status).toBe(201)
+    })
+
+    it("a live service recording names the owner when the heartbeat does not", async () => {
+        const { id } = recorder([CRC, BL])
+        db.seed(`service_recordings/srec-${"3".repeat(20)}`, { orgId: BL, recorderId: id, state: "recording", startedAt: new Date().toISOString(), name: "BL secret gig" })
+        expect((await act(id, { action: "reboot", override: true }, { token: crcAdmin })).status).toBe(409)
+        const stop = await record({ recorderId: id, action: "stop" }, { token: crcLeader })
+        expect(stop.status).toBe(409)
+        expect(stop.json.error).toBe("not_your_recording")
+        expect((await record({ recorderId: id, action: "stop" }, { token: blLeader, org: BL })).status).toBe(201)
+    })
+
+    it("the other tenant's leader cannot stop a recording; a start while the other tenant records is refused", async () => {
+        const { id } = recorder([CRC, BL], { recording: true, recordingOrgId: BL })
+        const stop = await record({ recorderId: id, action: "stop" }, { token: crcLeader })
+        expect(stop.status).toBe(409)
+        expect(stop.json.error).toBe("not_your_recording")
+        const start = await record({ recorderId: id, action: "start", setlistId: "sl-crc" }, { token: crcLeader })
+        expect(start.status).toBe(409)
+        expect(start.json.error).toBe("recorder_busy_other_tenant")
+        expect(docsUnder(`recorders/${id}/requests/`)).toHaveLength(0)
+        const mcpStop = (await runRecorderActionTool("crc-admin", { recorderId: id, action: "stop_recording" }, CRC)) as { error: { machine_code: string } }
+        expect(mcpStop.error.machine_code).toBe("not_your_recording")
+    })
+
+    it("open-start caps are per tenant, and no response names the other tenant's requests or recordings", async () => {
+        const { id, token } = recorder([CRC, BL])
+        const bl = await record({ recorderId: id, action: "start", setlistId: "sl-bl", name: "BL secret gig" }, { token: blLeader, org: BL })
+        expect(bl.status).toBe(201)
+        const blId = (bl.json.request as { id: string }).id
+        const blAct = await act(id, { action: "self_check" }, { token: blAdmin, org: BL })
+        const blActId = (blAct.json.action as { id: string }).id
+        const secrets = [blId, blActId, "sl-bl", "BL secret gig", "bl-leader", "bl-admin"]
+
+        const bodies: unknown[] = []
+        const crcStart = await record({ recorderId: id, action: "start", setlistId: "sl-crc" }, { token: crcLeader })
+        expect(crcStart.status).toBe(201)
+        const dup = await record({ recorderId: id, action: "start" }, { token: crcLeader })
+        expect(dup.status).toBe(409)
+        bodies.push(crcStart.json, dup.json)
+        bodies.push((await call(recordersRoute(), "GET", "/api/recorders", undefined, { token: crcLeader })).json)
+        bodies.push(await listRecordersTool("crc-leader", CRC))
+        bodies.push(await getRecorderStatusTool("crc-leader", { recorderId: id }, CRC))
+        bodies.push(await runRecorderActionTool("crc-admin", { recorderId: id, action: "start_recording" }, CRC))
+        expect(leaks(bodies, secrets)).toEqual([])
+
+        // The recorder itself sees both tenants' requests.
+        const c = await config(token)
+        expect((c.json.requests as Array<{ tenant: string }>).map((r) => r.tenant).sort()).toEqual([BL, CRC])
+    })
+
+    it("the list says whether the recording is the caller's, without naming the other tenant", async () => {
+        const at = new Date(Date.now() + 3 * 3600_000).toISOString()
+        const { id } = recorder([CRC, BL], { recording: true, recordingOrgId: BL, nextRecordingAt: at, nextRecordingOrgId: CRC })
+        const crc = (await call(recordersRoute(), "GET", "/api/recorders", undefined, { token: crcLeader })).json.recorders as Array<Record<string, unknown>>
+        expect(crc[0]).toMatchObject({ id, recording: true, recordingIsYours: false, nextRecordingAt: at, nextRecordingIsYours: true })
+        expect(JSON.stringify(crc)).not.toContain(BL)
     })
 })

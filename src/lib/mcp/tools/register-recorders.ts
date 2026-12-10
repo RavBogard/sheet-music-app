@@ -37,6 +37,7 @@ export const RUN_RECORDER_ACTION_DESCRIPTION =
     "Actions: start_recording, stop_recording (optional setlistId and name, for start only; an uncollected request expires after 2 minutes), " +
     "self_check, restart_audio, restart_agent, reboot, retry_uploads, reprocess (needs serviceRecordingId, a recording this recorder made for this organization), update_agent (other actions expire after 10 minutes; at most 5 waiting). " +
     "restart_audio, restart_agent, reboot and update_agent are REFUSED while the recorder is recording or within 30 minutes of its next recording, unless override: true; only pass override when the person has said to interrupt or risk that recording. " +
+    "On a recorder shared by two organizations, override counts only from an admin of the organization whose recording it is, stop_recording only from that organization, and start_recording is refused while the other organization records. " +
     "Admins only. Dry run by default: it makes every check and sends nothing; to send, call again with dryRun:false, force:true. Check the result with get_recorder_status."
 
 export function registerRecorderTools(server: McpServer): void {

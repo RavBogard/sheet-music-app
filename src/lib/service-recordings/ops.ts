@@ -135,9 +135,19 @@ export interface RecorderSummary {
     recording: boolean | null
     nextRecordingAt: string | null
     alert: Recorder["alert"] | null
+    /**
+     * Whether the recording now / the next one is for the caller's tenant
+     * (null when unknown or none). The other tenant's activity shows only as
+     * busy and when; never its ids, names or requests.
+     */
+    recordingIsYours: boolean | null
+    nextRecordingIsYours: boolean | null
 }
 
-export function summarize(r: Recorder): RecorderSummary {
+export function summarize(r: Recorder, org: string): RecorderSummary {
+    const recording = isRecording(r)
+    const owner = validOwner(r, r.recordingOrgId)
+    const nextOwner = validOwner(r, r.nextRecordingOrgId)
     return {
         id: r.id,
         name: r.name,
@@ -151,7 +161,68 @@ export function summarize(r: Recorder): RecorderSummary {
         recording: typeof r.recording === "boolean" ? r.recording : null,
         nextRecordingAt: r.nextRecordingAt ?? null,
         alert: r.alert ?? null,
+        recordingIsYours: recording && owner ? owner === org : null,
+        nextRecordingIsYours: r.nextRecordingAt && nextOwner ? nextOwner === org : null,
     }
+}
+
+/** The recorder says it is recording now (last heartbeat). */
+export function isRecording(r: Recorder): boolean {
+    return r.recording === true || r.state === "recording"
+}
+
+/** A tenant id from the heartbeat, only when the recorder lists it. */
+function validOwner(r: Recorder, t: unknown): string | null {
+    return typeof t === "string" && Array.isArray(r.tenants) && r.tenants.includes(t) ? t : null
+}
+
+/** A service_recordings doc in state `recording` this old or more is not taken as a live recording. */
+const LIVE_SESSION_MAX_MS = 6 * 60 * 60 * 1000
+
+/** Tenants with a service recording from this recorder in state `recording`, started in the last 6 hours. */
+async function liveSessionOwners(db: Firestore, r: Recorder, now: number): Promise<Set<string>> {
+    const snap = await db.collection(SERVICE_RECORDINGS).where("recorderId", "==", r.id).where("state", "==", "recording").get()
+    const out = new Set<string>()
+    for (const d of snap.docs) {
+        const s = d.data() as ServiceRecording
+        const started = Date.parse(s.startedAt ?? "")
+        if (Number.isFinite(started) && now - started > LIVE_SESSION_MAX_MS) continue
+        const o = validOwner(r, s.orgId)
+        if (o) out.add(o)
+    }
+    return out
+}
+
+export interface ActiveRecording {
+    /** Recording now, by the heartbeat or a live service recording. */
+    active: boolean
+    /** Who it is for; empty when nobody can tell. */
+    owners: Set<string>
+}
+
+/** Who owns the recording in progress: the heartbeat's recordingOrgId, plus any live service_recordings doc. */
+export async function activeRecording(db: Firestore, r: Recorder, now: number): Promise<ActiveRecording> {
+    const owners = await liveSessionOwners(db, r, now)
+    const hb = isRecording(r)
+    const o = hb ? validOwner(r, r.recordingOrgId) : null
+    if (o) owners.add(o)
+    return { active: hb || owners.size > 0, owners }
+}
+
+/** The tenants (of `tenants`) where `uid` is at least `min`. */
+async function tenantsWhere(db: Firestore, uid: string, tenants: string[], min: "admin" | "band_leader"): Promise<Set<string>> {
+    const out = new Set<string>()
+    for (const t of tenants) {
+        if (!isValidOrgId(t)) continue
+        if (hasTenantRole(await getTenantAccess(uid, t, { db }), min)) out.add(t)
+    }
+    return out
+}
+
+/** Every owner is in `mine`; when no owner is known, `mine` must hold every tenant the recorder lists. */
+function ownsAll(owners: Set<string>, mine: Set<string>, tenants: string[]): boolean {
+    if (owners.size === 0) return tenants.every((t) => mine.has(t))
+    return [...owners].every((o) => mine.has(o))
 }
 
 /** The recorder, when it exists and lists `org`; otherwise not_found (no hint that it exists elsewhere). */
@@ -168,7 +239,7 @@ export async function recorderForTenant(db: Firestore, recorderId: unknown, org:
 export async function listRecordersFor(db: Firestore, org: string): Promise<RecorderSummary[]> {
     const snap = await db.collection(RECORDERS).where("tenants", "array-contains", org).get()
     return snap.docs
-        .map((d) => summarize({ ...(d.data() as Recorder), id: d.id }))
+        .map((d) => summarize({ ...(d.data() as Recorder), id: d.id }, org))
         .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 }
 
@@ -254,7 +325,7 @@ export async function recorderStatusFor(db: Firestore, org: string, recorderId: 
     return {
         ok: true,
         status: {
-            recorder: summarize(found.recorder),
+            recorder: summarize(found.recorder, org),
             openRequests: reqs.filter((r) => r.orgId === org).map(toWireRequest),
             openActions: acts.filter((a) => a.orgId === org).map(toWireAction),
             audit,
@@ -268,7 +339,7 @@ export type BusyReason = { reason: "recording" } | { reason: "recording_soon"; n
 
 /** Recording now (by its last heartbeat), or its next recording is within 30 minutes either side of now. */
 export function busyReason(r: Recorder, now: number): BusyReason | null {
-    if (r.recording === true || r.state === "recording") return { reason: "recording" }
+    if (isRecording(r)) return { reason: "recording" }
     const next = r.nextRecordingAt ? Date.parse(r.nextRecordingAt) : NaN
     if (Number.isFinite(next) && Math.abs(next - now) <= BUSY_WINDOW_MS) return { reason: "recording_soon", nextRecordingAt: r.nextRecordingAt! }
     return null
@@ -310,6 +381,17 @@ export async function createRecordRequest(db: Firestore, input: RecordRequestInp
     if (input.kind === "stop" && (input.setlistId !== undefined || input.name !== undefined)) {
         return fail("invalid_argument", 400, "setlistId and name go with a start request only.")
     }
+    // A shared recorder: one tenant may not stop, or start over, another's recording.
+    const live = await activeRecording(db, recorder, input.now)
+    if (input.kind === "stop" && live.active) {
+        const mine = await tenantsWhere(db, input.uid, recorder.tenants, "band_leader")
+        if (!ownsAll(live.owners, mine, recorder.tenants)) {
+            return fail("not_your_recording", 409, "The recorder is recording for another organization. Only that organization's band leaders can stop it.")
+        }
+    }
+    if (input.kind === "start" && live.active && (live.owners.size === 0 || [...live.owners].some((o) => o !== input.org))) {
+        return fail("recorder_busy_other_tenant", 409, "The recorder is already recording for another organization. Try again when that recording has ended.")
+    }
     if (input.setlistId !== undefined) {
         if (!SETLIST_ID_RE.test(input.setlistId)) return fail("setlist_not_found", 404, "No such setlist in this organization.")
         const s = await db.collection("setlists").doc(input.setlistId).get()
@@ -334,7 +416,7 @@ export async function createRecordRequest(db: Firestore, input: RecordRequestInp
 
     if (input.dryRun) {
         const open = await openOf<StoredRecordRequest>(db, recorder.id, REQUESTS, input.now)
-        const dup = open.find((r) => r.kind === input.kind)
+        const dup = open.find((r) => r.kind === input.kind && r.orgId === input.org)
         if (dup) return fail("request_open", 409, `A ${input.kind} request is already waiting for the recorder.`, { requestId: dup.id })
         return { ok: true, request: toWireRequest(stored), dryRun: true }
     }
@@ -343,7 +425,7 @@ export async function createRecordRequest(db: Firestore, input: RecordRequestInp
         const opsRef = recorderOpsRef(db, recorder.id)
         const opsSnap = await tx.get(opsRef)
         const openSnap = await tx.get(recorderSub(db, recorder.id, REQUESTS).where("status", "==", "open"))
-        const dup = openSnap.docs.map((d) => d.data() as StoredRecordRequest).find((r) => isOpen(r, input.now) && r.kind === input.kind)
+        const dup = openSnap.docs.map((d) => d.data() as StoredRecordRequest).find((r) => isOpen(r, input.now) && r.kind === input.kind && r.orgId === input.org)
         if (dup) return { dup: dup.id }
         const seq = ((opsSnap.exists ? (opsSnap.data() as { seq?: number }).seq : 0) ?? 0) + 1
         tx.set(opsRef, { seq, updatedAt: createdAt }, { merge: true })
@@ -412,10 +494,29 @@ export async function createAdminAction(db: Firestore, input: AdminActionInput):
         status: "open",
     }
     const refusal = (b: BusyReason) => fail("recorder_busy", 409, BUSY_TEXT[b.reason], { ...b })
+    // Override counts only from an admin of the tenant whose recording it is
+    // (or, when nobody can tell whose, an admin of every listed tenant).
+    const adminOf = override && DISRUPTIVE_ACTIONS.has(input.action) ? await tenantsWhere(db, input.uid, found.recorder.tenants, "admin") : new Set<string>()
+    const sessionOwners = override && DISRUPTIVE_ACTIONS.has(input.action) ? await liveSessionOwners(db, found.recorder, input.now) : new Set<string>()
+    const busyFor = (r: Recorder): BusyReason | null => {
+        if (!DISRUPTIVE_ACTIONS.has(input.action)) return null
+        const b = busyReason(r, input.now) ?? (sessionOwners.size ? ({ reason: "recording" } as BusyReason) : null)
+        if (!b || !override) return b
+        const owners = new Set<string>()
+        if (b.reason === "recording") {
+            for (const o of sessionOwners) owners.add(o)
+            const o = validOwner(r, r.recordingOrgId)
+            if (o && isRecording(r)) owners.add(o)
+        } else {
+            const o = validOwner(r, r.nextRecordingOrgId)
+            if (o) owners.add(o)
+        }
+        return ownsAll(owners, adminOf, r.tenants) ? null : b
+    }
     const full = () => fail("too_many_open_actions", 409, `The recorder already has ${MAX_OPEN_ACTIONS} actions waiting. Wait for it to collect them.`)
 
     if (input.dryRun) {
-        const busy = DISRUPTIVE_ACTIONS.has(input.action) && !override ? busyReason(found.recorder, input.now) : null
+        const busy = busyFor(found.recorder)
         if (busy) return refusal(busy)
         if ((await openOf<StoredRecorderAction>(db, recorderId, ACTIONS, input.now)).length >= MAX_OPEN_ACTIONS) return full()
         return { ok: true, action: toWireAction(stored), dryRun: true }
@@ -430,7 +531,7 @@ export async function createAdminAction(db: Firestore, input: AdminActionInput):
             tx.get(recorderSub(db, recorderId, ACTIONS).where("status", "==", "open")),
         ])
         const fresh = recSnap.exists ? ({ ...(recSnap.data() as Recorder), id: recorderId }) : found.recorder
-        const busy = DISRUPTIVE_ACTIONS.has(input.action) && !override ? busyReason(fresh, input.now) : null
+        const busy = busyFor(fresh)
         if (busy) {
             const a = auditRow(recorderId, input.now, { orgId: input.org, event: "refused", item: "action", what: input.action, by: input.uid, reason: busy.reason })
             tx.set(recorderSub(db, recorderId, AUDIT).doc(a.id), a)
