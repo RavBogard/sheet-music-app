@@ -296,7 +296,7 @@ describe('setlist grid i18n (pseudo-locale)', () => {
         fireEvent.contextMenu(screen.getByTestId('mobile-card-row-b'))
         fireEvent.click(await screen.findByTestId('mobile-card-context-menu-bind-chart'))
         await screen.findByTestId('chart-bind-dialog')
-        await screen.findByText('Test Song A')
+        await screen.findAllByText('Test Song A')
         // The picker's rows (and their thumbnails) load after the dialog opens; "Test Song A"
         // can match the grid row first, so wait for the thumbnail itself.
         await waitFor(() => expect(document.querySelector('[data-chart-thumb="song-a"]')).not.toBeNull(), { timeout: 5000 })
