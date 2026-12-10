@@ -1,6 +1,6 @@
 {
   "authoring:crc": {
-    "list": "88e9622e25a9645808952783c03dd0ec71518342885d484ea6a606d9d8ac8d6c",
+    "list": "735d18aaab5c70c5745c467d8aefcd082aeaf3f78dda0e450ace14b788939f3a",
     "tools": {
       "list_setlists": "8eb354c1ca117a2ee53cb087d6eaf2562bdad31a351dcf9414f69a04ccbc242b",
       "get_setlist": "dcc8006f62ba75ff4fd0da9e609de1117817aac1dc082da45054b8874ae9dd3a",
@@ -142,12 +142,12 @@
       "undo_usual_mix": "c3a909d0ccb7922ff4eb1c8ddc6e77200314c7e6095c50dec3373f7b4265a14f",
       "list_recorders": "e4e2f8d104dc78effd55acd703338b9c9aca4c0900c370d5cdf741a9b8e9deb2",
       "get_recorder_status": "505f16d3ec98eee88748a4f1398c22ff950c9c3f998e4caa9ed830c47b7fc181",
-      "get_recorder_logs": "7e8b9cb24935d07a9c4053a9b5f5027590b66d9f4bf0381b33558cef64a00c25",
-      "run_recorder_action": "eba77724f0845dba7f6a1be5f86c589709d1e34c1db5e3eccfc986b7e929b956"
+      "get_recorder_logs": "9e728a6bd153c2fe0f244b517c828de82061296c40a909eeee8d73f3dd7dcd02",
+      "run_recorder_action": "ca6c115d876bbb49274b23962904b41c4ba65c10cb98b7b8b4520ae6fe642a3e"
     }
   },
   "authoring:brotherslazaroff": {
-    "list": "c4a41e506e2c55097b7372e97c7eba13bd38581ac2fcf737045d3b92de51d6f3",
+    "list": "8a1a7949875efd82e5442c0b384237ee8cda8190e354dc2dbd1fb756d91ad574",
     "tools": {
       "list_setlists": "84356b9fca2fcf8dc1c225aa5046b9912df6a731d29e57bf1b5879d6b611c797",
       "get_setlist": "34d7366605fec20c9dbad4330bff8453f1bd2f63281f86d0d739759db737c615",
@@ -268,8 +268,8 @@
       "generate_stage_sheet": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b",
       "list_recorders": "e4e2f8d104dc78effd55acd703338b9c9aca4c0900c370d5cdf741a9b8e9deb2",
       "get_recorder_status": "505f16d3ec98eee88748a4f1398c22ff950c9c3f998e4caa9ed830c47b7fc181",
-      "get_recorder_logs": "7e8b9cb24935d07a9c4053a9b5f5027590b66d9f4bf0381b33558cef64a00c25",
-      "run_recorder_action": "eba77724f0845dba7f6a1be5f86c589709d1e34c1db5e3eccfc986b7e929b956"
+      "get_recorder_logs": "9e728a6bd153c2fe0f244b517c828de82061296c40a909eeee8d73f3dd7dcd02",
+      "run_recorder_action": "ca6c115d876bbb49274b23962904b41c4ba65c10cb98b7b8b4520ae6fe642a3e"
     }
   },
   "ops": {

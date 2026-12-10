@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto"
 
 import type { Firestore } from "firebase-admin/firestore"
 
-import { ACTIONS, AUDIT, RECORDERS, REQUESTS, recorderSub } from "@/lib/service-recordings/store"
+import { ACTIONS, AUDIT, RECORDERS, REQUESTS, RETENTION_MS, recorderSub } from "@/lib/service-recordings/store"
 import type { SweepReport } from "@/lib/service-recordings/sweep"
 import type { Recorder, RecorderAlert, RecorderAuditRecord, StoredRecordRequest, StoredRecorderAction } from "@/types/service-recording"
 
@@ -25,6 +25,13 @@ import type { Recorder, RecorderAlert, RecorderAuditRecord, StoredRecordRequest,
 
 export const STALE_HEARTBEAT_MS = 10 * 60 * 1000
 export const ALERT_LOOKAHEAD_MS = 90 * 60 * 1000
+/** A delivered, unacked item keeps this long past its expiry, so a late "started" ack can still land. */
+export const DELIVERED_GRACE_MS = 30 * 60 * 1000
+
+function expiredBy(d: { expiresAt: number; deliveredAt?: string }, now: number): boolean {
+    if (typeof d.expiresAt !== "number") return true
+    return now >= d.expiresAt + (d.deliveredAt ? DELIVERED_GRACE_MS : 0)
+}
 const WATCH_DOC = "recorderWatch"
 
 export interface WatchDeps {
@@ -59,11 +66,11 @@ async function expireOpen(db: Firestore, recorderId: string, now: number): Promi
         const snap = await recorderSub(db, recorderId, sub).where("status", "==", "open").get()
         for (const doc of snap.docs) {
             const d = doc.data() as StoredRecordRequest | StoredRecorderAction
-            if (typeof d.expiresAt === "number" && d.expiresAt > now) continue
+            if (!expiredBy(d, now)) continue
             const did = await db.runTransaction(async (tx) => {
                 const fresh = await tx.get(doc.ref)
                 const f = fresh.exists ? (fresh.data() as StoredRecordRequest | StoredRecorderAction) : null
-                if (!f || f.status !== "open" || (typeof f.expiresAt === "number" && f.expiresAt > now)) return false
+                if (!f || f.status !== "open" || !expiredBy(f, now)) return false
                 tx.update(doc.ref, { status: "expired" })
                 const id = `au-${String(now).padStart(15, "0")}-${randomBytes(4).toString("hex")}`
                 const row: RecorderAuditRecord = {
@@ -77,6 +84,7 @@ async function expireOpen(db: Firestore, recorderId: string, now: number): Promi
                     what: "kind" in f ? f.kind : f.action,
                     by: "watch",
                     status: "expired",
+                    expireAt: new Date(now + RETENTION_MS),
                 }
                 tx.set(recorderSub(db, recorderId, AUDIT).doc(id), row)
                 return true

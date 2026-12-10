@@ -42,13 +42,21 @@ export function recorderSub(db: Firestore, recorderId: string, sub: typeof REQUE
 }
 
 /**
- * Read and bumped inside every transaction that creates a request or an
- * action, so two at once for one recorder are serialised and the "at most N
- * open" counts hold.
+ * `recorders/{id}/private/control` (RecorderControl): read and bumped inside
+ * every transaction that creates a start, stop or action, and inside every
+ * delivery, so control of one recorder is serialised. The heartbeat writes
+ * the recording owners here.
  */
-export function recorderOpsRef(db: Firestore, recorderId: string) {
-    return db.collection(RECORDERS).doc(recorderId).collection("private").doc("ops")
+export function recorderControlRef(db: Firestore, recorderId: string) {
+    return db.collection(RECORDERS).doc(recorderId).collection("private").doc("control")
 }
+
+/**
+ * 180 days: requests, actions and audit rows carry `expireAt` = written + this.
+ * A Firestore TTL policy on `expireAt` (collection groups requests, actions,
+ * audit) is to be enabled by the lead; until then the field is inert.
+ */
+export const RETENTION_MS = 180 * 24 * 60 * 60 * 1000
 
 /** auto → public, members → members. */
 export function visibilityFor(orgId: string): ServiceRecordingVisibility {

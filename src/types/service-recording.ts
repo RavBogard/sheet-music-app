@@ -45,10 +45,6 @@ export interface Recorder {
     recording?: boolean | null
     /** From the heartbeat: when the agent will next start recording (ISO). */
     nextRecordingAt?: string | null
-    /** From the heartbeat: the tenant the recording in progress is for (one of `tenants`). */
-    recordingOrgId?: string | null
-    /** From the heartbeat: the tenant the next scheduled recording is for (one of `tenants`). */
-    nextRecordingOrgId?: string | null
     /** Set and cleared by the recorder-watch cron. */
     alert?: RecorderAlert | null
     createdAt: string
@@ -65,6 +61,21 @@ export interface RecorderAuth {
     tokenIssuedAt: string | null
     /** Bumped on every new pairing code and on revoke: only the newest code redeems. */
     pairGeneration: number
+}
+
+/**
+ * `recorders/{id}/private/control`: server-only. Read and written by every
+ * transaction that creates a start, stop or action, so control of a recorder
+ * is serialised. Also holds which tenant the heartbeat says a recording is
+ * for (never on the client-readable recorder doc).
+ */
+export interface RecorderControl {
+    seq?: number
+    updatedAt?: string
+    /** From the heartbeat: the tenant the recording in progress is for (one of `tenants`). */
+    recordingOrgId?: string | null
+    /** From the heartbeat: the tenant the next scheduled recording is for (one of `tenants`). */
+    nextRecordingOrgId?: string | null
 }
 
 /** `recorders/{id}/private/limits`: server-only. ISO times of session starts in the last 24 hours. */
@@ -231,6 +242,14 @@ export interface StoredRecordRequest {
     status: RecorderItemStatus
     ackedAt?: string
     message?: string
+    /** Tenants whose recording a cross-tenant stop was authorised against at creation. */
+    stopFor?: string[]
+    /** First and last delivery to the recorder (ISO), and how many times. */
+    deliveredAt?: string
+    lastDeliveredAt?: string
+    deliveries?: number
+    /** Firestore TTL field (180 days); the lead enables the TTL policy. */
+    expireAt?: Date
 }
 
 /** `recorders/{id}/actions/{actionId}`: server-only. */
@@ -240,7 +259,10 @@ export interface StoredRecorderAction {
     recorderId: string
     action: RecorderActionName
     serviceRecordingId?: string
+    /** True only when an override was needed and accepted at creation. */
     override: boolean
+    /** The tenants the accepted override covered; delivery re-checks against them. */
+    overrideFor?: string[]
     requestedBy: string
     via: "app" | "mcp"
     createdAt: string
@@ -249,6 +271,11 @@ export interface StoredRecorderAction {
     status: RecorderItemStatus
     ackedAt?: string
     message?: string
+    deliveredAt?: string
+    lastDeliveredAt?: string
+    deliveries?: number
+    /** Firestore TTL field (180 days); the lead enables the TTL policy. */
+    expireAt?: Date
 }
 
 /** `recorders/{id}/audit/{auditId}`: server-only. One row per thing asked, refused, acked or expired. */
@@ -268,15 +295,25 @@ export interface RecorderAuditRecord {
     override?: boolean
     reason?: string
     message?: string
+    /** On a row written under the tenant whose recording another tenant's member stopped or overrode: that member's host tenant. */
+    actingFrom?: string
+    /** Firestore TTL field (180 days); the lead enables the TTL policy. */
+    expireAt?: Date
 }
 
 export const RECORDER_LOG_SOURCES = ["agent", "reaper", "upload"] as const
 export type RecorderLogSource = (typeof RECORDER_LOG_SOURCES)[number]
 
-/** `recorders/{id}/logs/{source}`: server-only. The newest lines, oldest first. */
+/** One stored log line; `tenant` when the recorder tagged it as about that tenant's session. */
+export interface RecorderLogLine {
+    text: string
+    tenant?: string
+}
+
+/** `recorders/{id}/logs/{source}`: server-only. The newest lines, oldest first. `lines` is not indexed. */
 export interface RecorderLogDoc {
     source: RecorderLogSource
-    lines: string[]
+    lines: RecorderLogLine[]
     updatedAt: string
 }
 

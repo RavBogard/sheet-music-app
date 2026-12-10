@@ -5,7 +5,7 @@ import { createApiHandler } from "@/lib/api-wrapper"
 import { getFirestore, initAdmin } from "@/lib/firebase-admin"
 import { checkRateLimit } from "@/lib/rate-limit"
 import { adminError } from "@/lib/service-recordings/admin"
-import { checkAccess, createRecordRequest } from "@/lib/service-recordings/ops"
+import { RecordingNameSchema, checkAccess, createRecordRequest } from "@/lib/service-recordings/ops"
 import { opError } from "@/lib/service-recordings/op-response"
 import { RECORD_REQUEST_KINDS } from "@/types/service-recording"
 
@@ -16,7 +16,7 @@ const Body = z
         recorderId: z.string().max(64),
         action: z.enum(RECORD_REQUEST_KINDS),
         setlistId: z.string().max(128).optional(),
-        name: z.string().trim().min(1).max(80).optional(),
+        name: RecordingNameSchema.optional(),
     })
     .strict()
 

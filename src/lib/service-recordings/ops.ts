@@ -2,22 +2,24 @@ import "server-only"
 
 import { randomBytes } from "node:crypto"
 
-import type { Firestore } from "firebase-admin/firestore"
+import type { DocumentReference, Firestore, Query, Transaction } from "firebase-admin/firestore"
+import { z } from "zod"
 
 import { getTenantAccess, hasTenantRole } from "@/lib/org/access"
 import { hasFeature } from "@/lib/org/features"
 import { isValidOrgId } from "@/lib/org/org-id"
 import { FEATURE } from "@/lib/service-recordings/device-auth"
 import { SERVICE_RECORDING_ID_RE } from "@/lib/service-recordings/media"
-import { redactAndCap, redactSecrets } from "@/lib/service-recordings/redact"
+import { redactAndCap, redactLines } from "@/lib/service-recordings/redact"
 import {
     ACTIONS,
     AUDIT,
     LOGS,
     RECORDERS,
     REQUESTS,
+    RETENTION_MS,
     SERVICE_RECORDINGS,
-    recorderOpsRef,
+    recorderControlRef,
     recorderSub,
 } from "@/lib/service-recordings/store"
 import { RECORDER_ID_RE } from "@/lib/service-recordings/tokens"
@@ -28,7 +30,9 @@ import {
     type RecorderAction,
     type RecorderActionName,
     type RecorderAuditRecord,
+    type RecorderControl,
     type RecorderLogDoc,
+    type RecorderLogLine,
     type RecorderLogSource,
     type RecorderRequest,
     type RecordRequestKind,
@@ -39,15 +43,25 @@ import {
 
 /**
  * Service recording slice A2a: recorder operations. People leave requests
- * (start/stop) and admin actions; the recorder collects the open ones on its
- * next config poll and acks them. Shared by the app routes and the MCP tools,
- * so both apply exactly the same checks. Every function returns a result,
- * never throws for a refusal: `{ok:false, code, status, message}`.
+ * (start/stop) and admin actions; the recorder collects them on its next
+ * config poll and acks them. Shared by the app routes and the MCP tools.
+ * Every function returns a result, never throws for a refusal.
+ *
+ * A recorder may be shared by two tenants, so control of it is SERIALISED:
+ * every create of a start, stop or action, and every delivery, runs in one
+ * transaction that reads the recorder, its server-only control doc, its live
+ * service recordings and its open items, decides, and writes the item and the
+ * control doc. No decision is made outside a transaction (a dry run reads the
+ * same state without one and writes nothing).
+ *
+ * The HOLDER of a recorder is every tenant with an open or started start
+ * request, a live service recording, or (when the heartbeat says it is
+ * recording) the heartbeat's recordingOrgId. While another tenant holds it, a
+ * start is refused, a stop is refused, and a disruptive action is refused
+ * unless overridden by an admin of every affected tenant.
  *
  * Tenancy: every item and audit row carries the `orgId` of the tenant that
- * asked. A recorder spans tenants, so every read for a person filters to the
- * host tenant; the recorder itself sees all its items (for tenants with the
- * feature on).
+ * asked. Reads for a person filter to the host tenant.
  */
 
 export interface OpFail {
@@ -69,6 +83,13 @@ export const ACTION_TTL_MS = 10 * 60 * 1000
 export const MAX_OPEN_ACTIONS = 5
 /** Disruptive actions are refused this close (either side) to `nextRecordingAt`. */
 export const BUSY_WINDOW_MS = 30 * 60 * 1000
+/** A heartbeat this fresh that says "not recording" outranks a session stuck in `recording`. */
+export const FRESH_HEARTBEAT_MS = 2 * 60 * 1000
+/** Items other than reboot/restart_agent/update_agent are re-delivered at most this many times, this far apart. */
+export const MAX_REDELIVERIES = 3
+export const REDELIVER_AFTER_MS = 30 * 1000
+/** Delivered once only: a repeat could reboot twice. */
+export const DELIVER_ONCE: ReadonlySet<RecorderActionName> = new Set(["reboot", "restart_agent", "update_agent"])
 export const ACK_MESSAGE_MAX = 500
 export const LOG_LINES_PER_CALL = 200
 export const LOG_BYTES_PER_CALL = 64 * 1024
@@ -79,23 +100,31 @@ export const LOG_LINE_MAX = 400
 export const LOG_DOC_MAX_BYTES = 600 * 1024
 export const LOG_READ_MAX = 300
 export const AUDIT_SHOWN = 10
-/** Audit rows scanned (newest first) to find the host tenant's last few. */
-const AUDIT_SCAN = 200
 
 export const ITEM_ID_RE = /^(rq|ra)-[a-f0-9]{16}$/
+
+/**
+ * A recording's name: letters (any script), digits, spaces and - _ . , ' ( ) &,
+ * trimmed, at most 80, no "..". No control characters or slashes can pass.
+ */
+export const RecordingNameSchema = z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[\p{L}\p{M}\p{N} _.,'()&-]+$/u, "letters, digits, spaces and - _ . , ' ( ) & only")
+    .refine((s) => !s.includes(".."), "no ..")
 
 function newId(prefix: "rq" | "ra"): string {
     return `${prefix}-${randomBytes(8).toString("hex")}`
 }
 
-/** Sortable by time: `au-<epoch ms, 15 digits>-<random>`. */
-function auditId(nowMs: number): string {
-    return `au-${String(nowMs).padStart(15, "0")}-${randomBytes(4).toString("hex")}`
-}
+const retention = (now: number) => new Date(now + RETENTION_MS)
 
-function auditRow(recorderId: string, nowMs: number, row: Omit<RecorderAuditRecord, "id" | "recorderId" | "at">): RecorderAuditRecord {
-    const id = auditId(nowMs)
-    return { id, recorderId, at: new Date(nowMs).toISOString(), ...row }
+function auditRow(recorderId: string, now: number, row: Omit<RecorderAuditRecord, "id" | "recorderId" | "at" | "expireAt">): RecorderAuditRecord {
+    // Sortable by time: au-<epoch ms, 15 digits>-<random>.
+    const id = `au-${String(now).padStart(15, "0")}-${randomBytes(4).toString("hex")}`
+    return { id, recorderId, at: new Date(now).toISOString(), expireAt: retention(now), ...row }
 }
 
 // ── who may ───────────────────────────────────────────────────────────────
@@ -119,9 +148,125 @@ export async function checkAccess(db: Firestore, uid: string, org: string, need:
     return ok ? null : fail("forbidden_role", 403, NEED_TEXT[need], { callerRole: a.effectiveRole ?? null })
 }
 
+/** The tenants (of `tenants`) where `uid` is at least `min`. */
+async function tenantsWhere(db: Firestore, uid: string, tenants: string[], min: "admin" | "band_leader"): Promise<Set<string>> {
+    const out = new Set<string>()
+    for (const t of tenants) {
+        if (!isValidOrgId(t)) continue
+        if (hasTenantRole(await getTenantAccess(uid, t, { db }), min)) out.add(t)
+    }
+    return out
+}
+
+// ── the recorder's state, read in one go ──────────────────────────────────
+
+/** The recorder says it is recording now (last heartbeat). */
+export function isRecording(r: Recorder): boolean {
+    return r.recording === true || r.state === "recording"
+}
+
+/** A tenant id, only when the recorder lists it. */
+function listed(r: Recorder, t: unknown): string | null {
+    return typeof t === "string" && Array.isArray(r.tenants) && r.tenants.includes(t) ? t : null
+}
+
+type Reader = <T extends DocumentReference | Query>(x: T) => Promise<T extends Query ? FirebaseFirestore.QuerySnapshot : FirebaseFirestore.DocumentSnapshot>
+
+function readerFor(tx: Transaction | null): Reader {
+    return ((x: DocumentReference | Query) => (tx ? tx.get(x as DocumentReference) : x.get())) as Reader
+}
+
+export interface RecorderState {
+    recorder: Recorder
+    control: RecorderControl
+    /** Open, unexpired requests (any tenant). */
+    openRequests: StoredRecordRequest[]
+    /** Open, unexpired actions (any tenant). */
+    openActions: StoredRecorderAction[]
+    /** Start requests that hold the recorder: open and unexpired, or started and not yet superseded by an idle heartbeat. */
+    holdingStarts: StoredRecordRequest[]
+    /** Tenants holding the recorder. */
+    holders: Set<string>
+    /** Recording now: heartbeat, a live session or a started start. */
+    recordingActive: boolean
+    /** Recording by the heartbeat, but nobody can tell for whom. */
+    unknownRecording: boolean
+    /** nextRecordingAt within 30 minutes either side of now. */
+    nextSoon: boolean
+    /** The tenant of that next recording, or null when unknown. */
+    nextOwner: string | null
+}
+
+/** Read everything a control decision needs, through `tx` when given (then every read is part of it). */
+export async function readRecorderState(db: Firestore, tx: Transaction | null, recorderId: string, now: number): Promise<RecorderState | null> {
+    const read = readerFor(tx)
+    const reqs = recorderSub(db, recorderId, REQUESTS)
+    const [recSnap, ctlSnap, sessSnap, openReqSnap, startedReqSnap, openActSnap] = await Promise.all([
+        read(db.collection(RECORDERS).doc(recorderId)),
+        read(recorderControlRef(db, recorderId)),
+        read(db.collection(SERVICE_RECORDINGS).where("recorderId", "==", recorderId).where("state", "==", "recording")),
+        read(reqs.where("status", "==", "open")),
+        read(reqs.where("status", "==", "started")),
+        read(recorderSub(db, recorderId, ACTIONS).where("status", "==", "open")),
+    ])
+    if (!recSnap.exists) return null
+    const recorder = { ...(recSnap.data() as Recorder), id: recorderId }
+    const control = (ctlSnap.exists ? ctlSnap.data() : {}) as RecorderControl
+
+    // A fresh heartbeat that says "not recording" outranks stale state.
+    const hb = recorder.lastHeartbeatAt ? Date.parse(recorder.lastHeartbeatAt) : NaN
+    const hbNow = isRecording(recorder)
+    const idleSince = (t: string | undefined) => {
+        const ms = t ? Date.parse(t) : NaN
+        return Number.isFinite(hb) && !hbNow && now - hb < FRESH_HEARTBEAT_MS && Number.isFinite(ms) && hb > ms
+    }
+
+    // Live sessions, by the server's own creation time, never the device's startedAt.
+    const sessions = sessSnap.docs.map((d) => d.data() as ServiceRecording).filter((s) => !idleSince(s.createdAt))
+    const openRequests = openReqSnap.docs.map((d) => d.data() as StoredRecordRequest).filter((r) => r.expiresAt > now)
+    const started = startedReqSnap.docs.map((d) => d.data() as StoredRecordRequest).filter((r) => r.kind === "start" && !idleSince(r.ackedAt))
+    const holdingStarts = [...openRequests.filter((r) => r.kind === "start"), ...started]
+    const openActions = openActSnap.docs.map((d) => d.data() as StoredRecorderAction).filter((a) => a.expiresAt > now)
+
+    const holders = new Set<string>()
+    for (const s of sessions) {
+        const o = listed(recorder, s.orgId)
+        if (o) holders.add(o)
+    }
+    for (const r of holdingStarts) {
+        const o = listed(recorder, r.orgId)
+        if (o) holders.add(o)
+    }
+    const hbOwner = hbNow ? listed(recorder, control.recordingOrgId) : null
+    if (hbOwner) holders.add(hbOwner)
+
+    const recordingActive = hbNow || sessions.length > 0 || started.length > 0
+    const unknownRecording = hbNow && !hbOwner && sessions.length === 0 && started.length === 0
+    const next = recorder.nextRecordingAt ? Date.parse(recorder.nextRecordingAt) : NaN
+    const nextSoon = Number.isFinite(next) && Math.abs(next - now) <= BUSY_WINDOW_MS
+    return {
+        recorder,
+        control,
+        openRequests,
+        openActions,
+        holdingStarts,
+        holders,
+        recordingActive,
+        unknownRecording,
+        nextSoon,
+        nextOwner: nextSoon ? listed(recorder, control.nextRecordingOrgId) : null,
+    }
+}
+
+function bumpControl(tx: Transaction, db: Firestore, recorderId: string, control: RecorderControl, now: number) {
+    tx.set(recorderControlRef(db, recorderId), { seq: (control.seq ?? 0) + 1, updatedAt: new Date(now).toISOString() }, { merge: true })
+}
+
+const subset = (a: Iterable<string>, b: Set<string>) => [...a].every((x) => b.has(x))
+
 // ── reading recorders ─────────────────────────────────────────────────────
 
-/** What a person of a tenant sees of a recorder. Never the token hash, never other tenants. */
+/** What a person of a tenant sees of a recorder. Never the token hash, never another tenant's ids, names or requests. */
 export interface RecorderSummary {
     id: string
     name: string
@@ -135,19 +280,14 @@ export interface RecorderSummary {
     recording: boolean | null
     nextRecordingAt: string | null
     alert: Recorder["alert"] | null
-    /**
-     * Whether the recording now / the next one is for the caller's tenant
-     * (null when unknown or none). The other tenant's activity shows only as
-     * busy and when; never its ids, names or requests.
-     */
+    /** Whether the recording now / the next one is the caller's tenant's (null when unknown or none). */
     recordingIsYours: boolean | null
     nextRecordingIsYours: boolean | null
 }
 
-export function summarize(r: Recorder, org: string): RecorderSummary {
-    const recording = isRecording(r)
-    const owner = validOwner(r, r.recordingOrgId)
-    const nextOwner = validOwner(r, r.nextRecordingOrgId)
+export function summarize(r: Recorder, control: RecorderControl, org: string): RecorderSummary {
+    const owner = isRecording(r) ? listed(r, control.recordingOrgId) : null
+    const nextOwner = r.nextRecordingAt ? listed(r, control.nextRecordingOrgId) : null
     return {
         id: r.id,
         name: r.name,
@@ -161,68 +301,14 @@ export function summarize(r: Recorder, org: string): RecorderSummary {
         recording: typeof r.recording === "boolean" ? r.recording : null,
         nextRecordingAt: r.nextRecordingAt ?? null,
         alert: r.alert ?? null,
-        recordingIsYours: recording && owner ? owner === org : null,
-        nextRecordingIsYours: r.nextRecordingAt && nextOwner ? nextOwner === org : null,
+        recordingIsYours: owner ? owner === org : null,
+        nextRecordingIsYours: nextOwner ? nextOwner === org : null,
     }
 }
 
-/** The recorder says it is recording now (last heartbeat). */
-export function isRecording(r: Recorder): boolean {
-    return r.recording === true || r.state === "recording"
-}
-
-/** A tenant id from the heartbeat, only when the recorder lists it. */
-function validOwner(r: Recorder, t: unknown): string | null {
-    return typeof t === "string" && Array.isArray(r.tenants) && r.tenants.includes(t) ? t : null
-}
-
-/** A service_recordings doc in state `recording` this old or more is not taken as a live recording. */
-const LIVE_SESSION_MAX_MS = 6 * 60 * 60 * 1000
-
-/** Tenants with a service recording from this recorder in state `recording`, started in the last 6 hours. */
-async function liveSessionOwners(db: Firestore, r: Recorder, now: number): Promise<Set<string>> {
-    const snap = await db.collection(SERVICE_RECORDINGS).where("recorderId", "==", r.id).where("state", "==", "recording").get()
-    const out = new Set<string>()
-    for (const d of snap.docs) {
-        const s = d.data() as ServiceRecording
-        const started = Date.parse(s.startedAt ?? "")
-        if (Number.isFinite(started) && now - started > LIVE_SESSION_MAX_MS) continue
-        const o = validOwner(r, s.orgId)
-        if (o) out.add(o)
-    }
-    return out
-}
-
-export interface ActiveRecording {
-    /** Recording now, by the heartbeat or a live service recording. */
-    active: boolean
-    /** Who it is for; empty when nobody can tell. */
-    owners: Set<string>
-}
-
-/** Who owns the recording in progress: the heartbeat's recordingOrgId, plus any live service_recordings doc. */
-export async function activeRecording(db: Firestore, r: Recorder, now: number): Promise<ActiveRecording> {
-    const owners = await liveSessionOwners(db, r, now)
-    const hb = isRecording(r)
-    const o = hb ? validOwner(r, r.recordingOrgId) : null
-    if (o) owners.add(o)
-    return { active: hb || owners.size > 0, owners }
-}
-
-/** The tenants (of `tenants`) where `uid` is at least `min`. */
-async function tenantsWhere(db: Firestore, uid: string, tenants: string[], min: "admin" | "band_leader"): Promise<Set<string>> {
-    const out = new Set<string>()
-    for (const t of tenants) {
-        if (!isValidOrgId(t)) continue
-        if (hasTenantRole(await getTenantAccess(uid, t, { db }), min)) out.add(t)
-    }
-    return out
-}
-
-/** Every owner is in `mine`; when no owner is known, `mine` must hold every tenant the recorder lists. */
-function ownsAll(owners: Set<string>, mine: Set<string>, tenants: string[]): boolean {
-    if (owners.size === 0) return tenants.every((t) => mine.has(t))
-    return [...owners].every((o) => mine.has(o))
+async function controlOf(db: Firestore, recorderId: string): Promise<RecorderControl> {
+    const s = await recorderControlRef(db, recorderId).get()
+    return (s.exists ? s.data() : {}) as RecorderControl
 }
 
 /** The recorder, when it exists and lists `org`; otherwise not_found (no hint that it exists elsewhere). */
@@ -238,13 +324,8 @@ export async function recorderForTenant(db: Firestore, recorderId: unknown, org:
 
 export async function listRecordersFor(db: Firestore, org: string): Promise<RecorderSummary[]> {
     const snap = await db.collection(RECORDERS).where("tenants", "array-contains", org).get()
-    return snap.docs
-        .map((d) => summarize({ ...(d.data() as Recorder), id: d.id }, org))
-        .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-}
-
-function isOpen(d: { status: string; expiresAt: number }, now: number): boolean {
-    return d.status === "open" && typeof d.expiresAt === "number" && d.expiresAt > now
+    const out = await Promise.all(snap.docs.map(async (d) => summarize({ ...(d.data() as Recorder), id: d.id }, await controlOf(db, d.id), org)))
+    return out.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
 }
 
 export function toWireRequest(d: StoredRecordRequest): RecorderRequest {
@@ -270,37 +351,6 @@ export function toWireAction(d: StoredRecorderAction): RecorderAction {
     }
 }
 
-async function openOf<T extends { status: string; expiresAt: number; createdAt: string }>(
-    db: Firestore,
-    recorderId: string,
-    sub: typeof REQUESTS | typeof ACTIONS,
-    now: number,
-): Promise<T[]> {
-    const snap = await recorderSub(db, recorderId, sub).where("status", "==", "open").get()
-    return snap.docs
-        .map((d) => d.data() as T)
-        .filter((d) => isOpen(d, now))
-        .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-}
-
-/** For the recorder's config poll: its open, unexpired items for the tenants given (feature on). */
-export async function openItemsForRecorder(
-    db: Firestore,
-    recorderId: string,
-    tenants: string[],
-    now: number,
-): Promise<{ requests: RecorderRequest[]; actions: RecorderAction[] }> {
-    const allowed = new Set(tenants)
-    const [reqs, acts] = await Promise.all([
-        openOf<StoredRecordRequest>(db, recorderId, REQUESTS, now),
-        openOf<StoredRecorderAction>(db, recorderId, ACTIONS, now),
-    ])
-    return {
-        requests: reqs.filter((r) => allowed.has(r.orgId)).map(toWireRequest),
-        actions: acts.filter((a) => allowed.has(a.orgId)).map(toWireAction),
-    }
-}
-
 export interface RecorderStatus {
     recorder: RecorderSummary
     openRequests: RecorderRequest[]
@@ -313,42 +363,23 @@ export async function recorderStatusFor(db: Firestore, org: string, recorderId: 
     const found = await recorderForTenant(db, recorderId, org)
     if (!found.ok) return found
     const id = found.recorder.id
-    const [reqs, acts, auditSnap] = await Promise.all([
-        openOf<StoredRecordRequest>(db, id, REQUESTS, now),
-        openOf<StoredRecorderAction>(db, id, ACTIONS, now),
-        recorderSub(db, id, AUDIT).orderBy("at", "desc").limit(AUDIT_SCAN).get(),
+    const [state, auditSnap] = await Promise.all([
+        readRecorderState(db, null, id, now),
+        recorderSub(db, id, AUDIT).where("orgId", "==", org).orderBy("at", "desc").limit(AUDIT_SHOWN).get(),
     ])
-    const audit = auditSnap.docs
-        .map((d) => d.data() as RecorderAuditRecord)
-        .filter((a) => a.orgId === org)
-        .slice(0, AUDIT_SHOWN)
+    const audit = auditSnap.docs.map((d) => {
+        const { expireAt: _drop, ...row } = d.data() as RecorderAuditRecord
+        return row as RecorderAuditRecord
+    })
     return {
         ok: true,
         status: {
-            recorder: summarize(found.recorder, org),
-            openRequests: reqs.filter((r) => r.orgId === org).map(toWireRequest),
-            openActions: acts.filter((a) => a.orgId === org).map(toWireAction),
+            recorder: summarize(found.recorder, state?.control ?? {}, org),
+            openRequests: (state?.openRequests ?? []).filter((r) => r.orgId === org).map(toWireRequest),
+            openActions: (state?.openActions ?? []).filter((a) => a.orgId === org).map(toWireAction),
             audit,
         },
     }
-}
-
-// ── busy ──────────────────────────────────────────────────────────────────
-
-export type BusyReason = { reason: "recording" } | { reason: "recording_soon"; nextRecordingAt: string }
-
-/** Recording now (by its last heartbeat), or its next recording is within 30 minutes either side of now. */
-export function busyReason(r: Recorder, now: number): BusyReason | null {
-    if (isRecording(r)) return { reason: "recording" }
-    const next = r.nextRecordingAt ? Date.parse(r.nextRecordingAt) : NaN
-    if (Number.isFinite(next) && Math.abs(next - now) <= BUSY_WINDOW_MS) return { reason: "recording_soon", nextRecordingAt: r.nextRecordingAt! }
-    return null
-}
-
-const BUSY_TEXT: Record<BusyReason["reason"], string> = {
-    recording: "Refused: the recorder says it is recording. Pass override: true only if you mean to interrupt the recording.",
-    recording_soon:
-        "Refused: the recorder's next recording starts within 30 minutes. Pass override: true only if you mean to risk that recording.",
 }
 
 // ── record requests (the Record button) ───────────────────────────────────
@@ -367,30 +398,44 @@ export interface RecordRequestInput {
 
 export const SETLIST_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 
+type Decision<T> = { refuse: OpFail; audit?: never } | ({ refuse?: never } & T)
+
+function decideRequest(st: RecorderState, input: RecordRequestInput, leaderOf: Set<string>): Decision<{ stopFor: string[] }> {
+    const others = [...st.holders].filter((t) => t !== input.org)
+    if (input.kind === "start") {
+        if (others.length || st.unknownRecording) {
+            return { refuse: fail("recorder_busy_other_tenant", 409, "The recorder is in use by another organization. Try again when that recording has ended.") }
+        }
+        const own = st.holdingStarts.find((r) => r.orgId === input.org)
+        if (own) return { refuse: fail("request_open", 409, "A start for this organization is already waiting or running.", { requestId: own.id }) }
+        return { stopFor: [] }
+    }
+    // stop
+    const need = st.unknownRecording ? st.recorder.tenants : others
+    if (!subset(need, leaderOf)) {
+        return { refuse: fail("not_your_recording", 409, "The recorder is recording for another organization. Only that organization's band leaders can stop it.") }
+    }
+    const dup = st.openRequests.find((r) => r.kind === "stop" && r.orgId === input.org)
+    if (dup) return { refuse: fail("request_open", 409, "A stop for this organization is already waiting for the recorder.", { requestId: dup.id }) }
+    return { stopFor: need.filter((t) => t !== input.org) }
+}
+
 /**
  * Leaves a start or stop request for the recorder. The caller has already
  * passed `checkAccess(..., "leader")` (or "admin" from MCP). The recorder must
- * be active and list `org`; a setlist must be `org`'s and not deleted. At most
- * one open request of each kind per recorder. Expires in 2 minutes.
+ * be active and list `org`; a setlist must be `org`'s and not deleted. One
+ * open-or-started start per recorder across tenants; a start or stop against
+ * another tenant's hold is refused. Expires in 2 minutes.
  */
 export async function createRecordRequest(db: Firestore, input: RecordRequestInput): Promise<Op<{ request: RecorderRequest; dryRun: boolean }>> {
     const found = await recorderForTenant(db, input.recorderId, input.org)
     if (!found.ok) return found
-    const recorder = found.recorder
-    if (recorder.status !== "active") return fail("recorder_not_active", 409, "The recorder is not paired and active.", { recorderStatus: recorder.status })
+    const recorderId = found.recorder.id
     if (input.kind === "stop" && (input.setlistId !== undefined || input.name !== undefined)) {
         return fail("invalid_argument", 400, "setlistId and name go with a start request only.")
     }
-    // A shared recorder: one tenant may not stop, or start over, another's recording.
-    const live = await activeRecording(db, recorder, input.now)
-    if (input.kind === "stop" && live.active) {
-        const mine = await tenantsWhere(db, input.uid, recorder.tenants, "band_leader")
-        if (!ownsAll(live.owners, mine, recorder.tenants)) {
-            return fail("not_your_recording", 409, "The recorder is recording for another organization. Only that organization's band leaders can stop it.")
-        }
-    }
-    if (input.kind === "start" && live.active && (live.owners.size === 0 || [...live.owners].some((o) => o !== input.org))) {
-        return fail("recorder_busy_other_tenant", 409, "The recorder is already recording for another organization. Try again when that recording has ended.")
+    if (input.name !== undefined && !RecordingNameSchema.safeParse(input.name).success) {
+        return fail("invalid_argument", 400, "A name may use letters, digits, spaces and - _ . , ' ( ) & only, at most 80.")
     }
     if (input.setlistId !== undefined) {
         if (!SETLIST_ID_RE.test(input.setlistId)) return fail("setlist_not_found", 404, "No such setlist in this organization.")
@@ -398,44 +443,48 @@ export async function createRecordRequest(db: Firestore, input: RecordRequestInp
         const d = s.exists ? (s.data() as Record<string, unknown>) : null
         if (!d || d.orgId !== input.org || d.deletedAt) return fail("setlist_not_found", 404, "No such setlist in this organization.")
     }
+    // Rights in the recorder's other tenants matter only for a cross-tenant stop.
+    const leaderOf = input.kind === "stop" ? await tenantsWhere(db, input.uid, found.recorder.tenants, "band_leader") : new Set([input.org])
 
     const createdAt = new Date(input.now).toISOString()
     const stored: StoredRecordRequest = {
         id: newId("rq"),
         orgId: input.org,
-        recorderId: recorder.id,
+        recorderId,
         kind: input.kind,
         ...(input.setlistId ? { setlistId: input.setlistId } : {}),
-        ...(input.name ? { name: input.name } : {}),
+        ...(input.name ? { name: RecordingNameSchema.parse(input.name) } : {}),
         requestedBy: input.uid,
         via: input.via,
         createdAt,
         expiresAt: input.now + REQUEST_TTL_MS,
         status: "open",
+        expireAt: retention(input.now),
     }
 
-    if (input.dryRun) {
-        const open = await openOf<StoredRecordRequest>(db, recorder.id, REQUESTS, input.now)
-        const dup = open.find((r) => r.kind === input.kind && r.orgId === input.org)
-        if (dup) return fail("request_open", 409, `A ${input.kind} request is already waiting for the recorder.`, { requestId: dup.id })
-        return { ok: true, request: toWireRequest(stored), dryRun: true }
+    const run = async (tx: Transaction | null): Promise<OpFail | null> => {
+        const st = await readRecorderState(db, tx, recorderId, input.now)
+        if (!st) return fail("not_found", 404, "No recorder with that id records for this organization.")
+        if (st.recorder.status !== "active") return fail("recorder_not_active", 409, "The recorder is not paired and active.", { recorderStatus: st.recorder.status })
+        const d = decideRequest(st, input, leaderOf)
+        if (d.refuse) return d.refuse
+        if (!tx) return null
+        if (d.stopFor.length) stored.stopFor = d.stopFor
+        bumpControl(tx, db, recorderId, st.control, input.now)
+        tx.create(recorderSub(db, recorderId, REQUESTS).doc(stored.id), stored)
+        const row = { event: "requested" as const, item: "request" as const, itemId: stored.id, what: input.kind, by: input.uid }
+        const a = auditRow(recorderId, input.now, { orgId: input.org, ...row })
+        tx.set(recorderSub(db, recorderId, AUDIT).doc(a.id), a)
+        // A stop against another tenant's recording is on that tenant's record too.
+        for (const owner of d.stopFor) {
+            const b = auditRow(recorderId, input.now, { orgId: owner, ...row, actingFrom: input.org })
+            tx.set(recorderSub(db, recorderId, AUDIT).doc(b.id), b)
+        }
+        return null
     }
-
-    const outcome = await db.runTransaction(async (tx) => {
-        const opsRef = recorderOpsRef(db, recorder.id)
-        const opsSnap = await tx.get(opsRef)
-        const openSnap = await tx.get(recorderSub(db, recorder.id, REQUESTS).where("status", "==", "open"))
-        const dup = openSnap.docs.map((d) => d.data() as StoredRecordRequest).find((r) => isOpen(r, input.now) && r.kind === input.kind && r.orgId === input.org)
-        if (dup) return { dup: dup.id }
-        const seq = ((opsSnap.exists ? (opsSnap.data() as { seq?: number }).seq : 0) ?? 0) + 1
-        tx.set(opsRef, { seq, updatedAt: createdAt }, { merge: true })
-        tx.create(recorderSub(db, recorder.id, REQUESTS).doc(stored.id), stored)
-        const a = auditRow(recorder.id, input.now, { orgId: input.org, event: "requested", item: "request", itemId: stored.id, what: input.kind, by: input.uid })
-        tx.set(recorderSub(db, recorder.id, AUDIT).doc(a.id), a)
-        return { dup: null }
-    })
-    if (outcome.dup) return fail("request_open", 409, `A ${input.kind} request is already waiting for the recorder.`, { requestId: outcome.dup })
-    return { ok: true, request: toWireRequest(stored), dryRun: false }
+    const refused = input.dryRun ? await run(null) : await db.runTransaction((tx) => run(tx))
+    if (refused) return refused
+    return { ok: true, request: toWireRequest(stored), dryRun: !!input.dryRun }
 }
 
 // ── admin actions ─────────────────────────────────────────────────────────
@@ -452,19 +501,44 @@ export interface AdminActionInput {
     dryRun?: boolean
 }
 
+export type BusyReason = "recording" | "start_pending" | "recording_soon"
+
+const BUSY_TEXT: Record<BusyReason, string> = {
+    recording: "Refused: the recorder is recording. Pass override: true only if you mean to interrupt the recording; it counts only from an admin of every organization affected.",
+    start_pending: "Refused: a recording is about to start on this recorder. Pass override: true only if you mean to risk it; it counts only from an admin of every organization affected.",
+    recording_soon:
+        "Refused: the recorder's next recording starts within 30 minutes. Pass override: true only if you mean to risk it; it counts only from an admin of every organization affected.",
+}
+
+/**
+ * Whether a disruptive action may go now: busy when anyone holds the recorder,
+ * it records for nobody-knows-whom, or its next recording is within 30
+ * minutes. Then only an override by an admin of EVERY affected tenant (all
+ * holders, plus the next owner when that is soon; every listed tenant when
+ * an owner is unknown) lets it through.
+ */
+function decideDisruptive(st: RecorderState, override: boolean, adminOf: Set<string>): { busy: BusyReason | null; overrideFor: string[] } {
+    const affected = new Set(st.holders)
+    if (st.unknownRecording || (st.nextSoon && !st.nextOwner)) for (const t of st.recorder.tenants) affected.add(t)
+    if (st.nextOwner) affected.add(st.nextOwner)
+    const busy: BusyReason | null =
+        st.recordingActive || st.unknownRecording ? "recording" : st.holders.size ? "start_pending" : st.nextSoon ? "recording_soon" : null
+    if (!busy) return { busy: null, overrideFor: [] }
+    if (override && subset(affected, adminOf)) return { busy: null, overrideFor: [...affected] }
+    return { busy, overrideFor: [] }
+}
+
 /**
  * Leaves an admin action for the recorder. The caller has already passed
  * `checkAccess(..., "admin")`. `reprocess` needs a service recording of this
  * recorder and this tenant; no other action takes one. Restarts, reboot and
- * update are refused (409 recorder_busy, and an audit row) while the recorder
- * records or within 30 minutes of its next recording, unless `override`. At
- * most 5 open per recorder; each expires in 10 minutes.
+ * update are refused (409 recorder_busy, and an audit row) while busy, unless
+ * overridden as above. At most 5 open per recorder; each expires in 10 minutes.
  */
 export async function createAdminAction(db: Firestore, input: AdminActionInput): Promise<Op<{ action: RecorderAction; dryRun: boolean }>> {
     const found = await recorderForTenant(db, input.recorderId, input.org)
     if (!found.ok) return found
     const recorderId = found.recorder.id
-    if (found.recorder.status !== "active") return fail("recorder_not_active", 409, "The recorder is not paired and active.", { recorderStatus: found.recorder.status })
 
     if (input.action === "reprocess") {
         const id = input.serviceRecordingId
@@ -478,7 +552,9 @@ export async function createAdminAction(db: Firestore, input: AdminActionInput):
         return fail("invalid_argument", 400, "Only reprocess takes serviceRecordingId.")
     }
 
-    const override = input.override === true
+    const disruptive = DISRUPTIVE_ACTIONS.has(input.action)
+    const wantsOverride = disruptive && input.override === true
+    const adminOf = wantsOverride ? await tenantsWhere(db, input.uid, found.recorder.tenants, "admin") : new Set<string>()
     const createdAt = new Date(input.now).toISOString()
     const stored: StoredRecorderAction = {
         id: newId("ra"),
@@ -486,80 +562,119 @@ export async function createAdminAction(db: Firestore, input: AdminActionInput):
         recorderId,
         action: input.action,
         ...(input.serviceRecordingId ? { serviceRecordingId: input.serviceRecordingId } : {}),
-        override,
+        override: false,
         requestedBy: input.uid,
         via: input.via,
         createdAt,
         expiresAt: input.now + ACTION_TTL_MS,
         status: "open",
-    }
-    const refusal = (b: BusyReason) => fail("recorder_busy", 409, BUSY_TEXT[b.reason], { ...b })
-    // Override counts only from an admin of the tenant whose recording it is
-    // (or, when nobody can tell whose, an admin of every listed tenant).
-    const adminOf = override && DISRUPTIVE_ACTIONS.has(input.action) ? await tenantsWhere(db, input.uid, found.recorder.tenants, "admin") : new Set<string>()
-    const sessionOwners = override && DISRUPTIVE_ACTIONS.has(input.action) ? await liveSessionOwners(db, found.recorder, input.now) : new Set<string>()
-    const busyFor = (r: Recorder): BusyReason | null => {
-        if (!DISRUPTIVE_ACTIONS.has(input.action)) return null
-        const b = busyReason(r, input.now) ?? (sessionOwners.size ? ({ reason: "recording" } as BusyReason) : null)
-        if (!b || !override) return b
-        const owners = new Set<string>()
-        if (b.reason === "recording") {
-            for (const o of sessionOwners) owners.add(o)
-            const o = validOwner(r, r.recordingOrgId)
-            if (o && isRecording(r)) owners.add(o)
-        } else {
-            const o = validOwner(r, r.nextRecordingOrgId)
-            if (o) owners.add(o)
-        }
-        return ownsAll(owners, adminOf, r.tenants) ? null : b
-    }
-    const full = () => fail("too_many_open_actions", 409, `The recorder already has ${MAX_OPEN_ACTIONS} actions waiting. Wait for it to collect them.`)
-
-    if (input.dryRun) {
-        const busy = busyFor(found.recorder)
-        if (busy) return refusal(busy)
-        if ((await openOf<StoredRecorderAction>(db, recorderId, ACTIONS, input.now)).length >= MAX_OPEN_ACTIONS) return full()
-        return { ok: true, action: toWireAction(stored), dryRun: true }
+        expireAt: retention(input.now),
     }
 
-    const outcome = await db.runTransaction(async (tx) => {
-        const opsRef = recorderOpsRef(db, recorderId)
-        const recRef = db.collection(RECORDERS).doc(recorderId)
-        const [opsSnap, recSnap, openSnap] = await Promise.all([
-            tx.get(opsRef),
-            tx.get(recRef),
-            tx.get(recorderSub(db, recorderId, ACTIONS).where("status", "==", "open")),
-        ])
-        const fresh = recSnap.exists ? ({ ...(recSnap.data() as Recorder), id: recorderId }) : found.recorder
-        const busy = busyFor(fresh)
-        if (busy) {
-            const a = auditRow(recorderId, input.now, { orgId: input.org, event: "refused", item: "action", what: input.action, by: input.uid, reason: busy.reason })
-            tx.set(recorderSub(db, recorderId, AUDIT).doc(a.id), a)
-            return { busy, full: false }
+    const run = async (tx: Transaction | null): Promise<OpFail | null> => {
+        const st = await readRecorderState(db, tx, recorderId, input.now)
+        if (!st) return fail("not_found", 404, "No recorder with that id records for this organization.")
+        if (st.recorder.status !== "active") return fail("recorder_not_active", 409, "The recorder is not paired and active.", { recorderStatus: st.recorder.status })
+        const d = disruptive ? decideDisruptive(st, wantsOverride, adminOf) : { busy: null, overrideFor: [] as string[] }
+        if (d.busy) {
+            const refusal = fail("recorder_busy", 409, BUSY_TEXT[d.busy], {
+                reason: d.busy,
+                ...(d.busy === "recording_soon" ? { nextRecordingAt: st.recorder.nextRecordingAt } : {}),
+            })
+            if (tx && !wantsOverride) {
+                // A plain busy refusal is kept (it passed authorization and validation);
+                // an override the caller had no right to is an authorization failure: no row.
+                const a = auditRow(recorderId, input.now, { orgId: input.org, event: "refused", item: "action", what: input.action, by: input.uid, reason: d.busy })
+                tx.set(recorderSub(db, recorderId, AUDIT).doc(a.id), a)
+                bumpControl(tx, db, recorderId, st.control, input.now)
+            }
+            return refusal
         }
-        const openCount = openSnap.docs.filter((d) => isOpen(d.data() as StoredRecorderAction, input.now)).length
-        if (openCount >= MAX_OPEN_ACTIONS) return { busy: null, full: true }
-        const seq = ((opsSnap.exists ? (opsSnap.data() as { seq?: number }).seq : 0) ?? 0) + 1
-        tx.set(opsRef, { seq, updatedAt: createdAt }, { merge: true })
+        if (st.openActions.length >= MAX_OPEN_ACTIONS) {
+            return fail("too_many_open_actions", 409, `The recorder already has ${MAX_OPEN_ACTIONS} actions waiting. Wait for it to collect them.`)
+        }
+        if (!tx) return null
+        if (d.overrideFor.length) {
+            stored.override = true
+            stored.overrideFor = d.overrideFor
+        }
+        bumpControl(tx, db, recorderId, st.control, input.now)
         tx.create(recorderSub(db, recorderId, ACTIONS).doc(stored.id), stored)
-        const a = auditRow(recorderId, input.now, {
-            orgId: input.org,
-            event: "requested",
-            item: "action",
-            itemId: stored.id,
-            what: input.action,
-            by: input.uid,
-            override,
-        })
+        const row = { event: "requested" as const, item: "action" as const, itemId: stored.id, what: input.action, by: input.uid, override: stored.override }
+        const a = auditRow(recorderId, input.now, { orgId: input.org, ...row })
         tx.set(recorderSub(db, recorderId, AUDIT).doc(a.id), a)
-        return { busy: null, full: false }
-    })
-    if (outcome.busy) return refusal(outcome.busy)
-    if (outcome.full) return full()
-    return { ok: true, action: toWireAction(stored), dryRun: false }
+        // An override of another tenant's recording is on that tenant's record too.
+        for (const owner of d.overrideFor.filter((t) => t !== input.org)) {
+            const b = auditRow(recorderId, input.now, { orgId: owner, ...row, actingFrom: input.org })
+            tx.set(recorderSub(db, recorderId, AUDIT).doc(b.id), b)
+        }
+        return null
+    }
+    // A refused real run still writes its audit row, so the transaction commits and the refusal is returned after.
+    const refused = input.dryRun ? await run(null) : await db.runTransaction((tx) => run(tx))
+    if (refused) return refused
+    return { ok: true, action: toWireAction(stored), dryRun: !!input.dryRun }
 }
 
 // ── device side ───────────────────────────────────────────────────────────
+
+/** Whether an open item may be handed to the recorder now (the delivery re-check). */
+function deliverable(st: RecorderState, item: StoredRecordRequest | StoredRecorderAction, now: number): boolean {
+    // Re-delivery limits.
+    const deliveries = item.deliveries ?? 0
+    if (deliveries > 0) {
+        if ("action" in item && DELIVER_ONCE.has(item.action)) return false
+        if (deliveries > MAX_REDELIVERIES) return false
+        const last = item.lastDeliveredAt ? Date.parse(item.lastDeliveredAt) : 0
+        if (now - last < REDELIVER_AFTER_MS) return false
+    }
+    const othersHolding = [...st.holders].filter((t) => t !== item.orgId)
+    if ("kind" in item) {
+        if (item.kind === "start") return othersHolding.length === 0 && !st.unknownRecording
+        // A stop goes only when every other holder was authorised at creation.
+        return subset(othersHolding, new Set(item.stopFor ?? []))
+    }
+    if (!DISRUPTIVE_ACTIONS.has(item.action)) return true
+    const otherStart = st.holdingStarts.some((r) => r.orgId !== item.orgId)
+    if (!(st.recordingActive || st.unknownRecording || otherStart)) return true
+    // Held unless an override accepted at creation covers everyone holding it now.
+    if (!item.override || !item.overrideFor?.length) return false
+    const cover = new Set(item.overrideFor)
+    return !st.unknownRecording ? subset(st.holders, cover) : subset(st.recorder.tenants, cover)
+}
+
+/**
+ * For the recorder's config poll: its open, unexpired items for the tenants
+ * given (feature on) that pass the delivery re-check. Each delivery is marked
+ * (`deliveredAt`, `lastDeliveredAt`, `deliveries`) in the same transaction.
+ * A held item is not delivered and not expired early; it expires on time.
+ */
+export async function openItemsForRecorder(
+    db: Firestore,
+    recorderId: string,
+    tenants: string[],
+    now: number,
+): Promise<{ requests: RecorderRequest[]; actions: RecorderAction[] }> {
+    const allowed = new Set(tenants)
+    const at = new Date(now).toISOString()
+    return db.runTransaction(async (tx) => {
+        const st = await readRecorderState(db, tx, recorderId, now)
+        if (!st) return { requests: [], actions: [] }
+        const byTime = <T extends { createdAt: string }>(a: T, b: T) => a.createdAt.localeCompare(b.createdAt)
+        const reqs = st.openRequests.filter((r) => allowed.has(r.orgId) && deliverable(st, r, now)).sort(byTime)
+        const acts = st.openActions.filter((a) => allowed.has(a.orgId) && deliverable(st, a, now)).sort(byTime)
+        const mark = (sub: typeof REQUESTS | typeof ACTIONS, d: StoredRecordRequest | StoredRecorderAction) =>
+            tx.update(recorderSub(db, recorderId, sub).doc(d.id), {
+                ...(d.deliveredAt ? {} : { deliveredAt: at }),
+                lastDeliveredAt: at,
+                deliveries: (d.deliveries ?? 0) + 1,
+            })
+        for (const r of reqs) mark(REQUESTS, r)
+        for (const a of acts) mark(ACTIONS, a)
+        if (reqs.length || acts.length) bumpControl(tx, db, recorderId, st.control, now)
+        return { requests: reqs.map(toWireRequest), actions: acts.map(toWireAction) }
+    })
+}
 
 export interface AckInput {
     kind: "request" | "action"
@@ -570,9 +685,10 @@ export interface AckInput {
 
 /**
  * The recorder reports on one of ITS items: the item is looked up under its
- * own `recorders/{id}`, so another recorder's item is simply not found. An
- * open item takes any status until it expires; a `started` one may then be
- * finished (`done`/`failed`) once. Anything else is 409.
+ * own `recorders/{id}`, so another recorder's item is simply not found. Only
+ * a delivered item can be acked. An open item takes any status if it was
+ * delivered before it expired; a `started` one may then be finished
+ * (`done`/`failed`) once. Anything else is 409.
  */
 export async function ackItem(db: Firestore, recorderId: string, input: AckInput, now: number): Promise<Op<{ status: string }>> {
     if (!ITEM_ID_RE.test(input.id)) return fail("not_found", 404, "No such item for this recorder.")
@@ -585,7 +701,14 @@ export async function ackItem(db: Firestore, recorderId: string, input: AckInput
         const d = snap.data() as StoredRecordRequest | StoredRecorderAction
         if (d.recorderId !== recorderId) return fail("not_found", 404, "No such item for this recorder.")
         if (d.status === "open") {
-            if (!(d.expiresAt > now)) return fail("expired", 409, "The item expired before it was collected.")
+            const delivered = d.deliveredAt ? Date.parse(d.deliveredAt) : NaN
+            if (!(delivered < d.expiresAt)) {
+                return now >= d.expiresAt || Number.isFinite(delivered)
+                    ? fail("expired", 409, "The item expired before it was collected.")
+                    : fail("not_delivered", 409, "The item was never delivered to this recorder.")
+            }
+        } else if (d.status === "expired") {
+            return fail("expired", 409, "The item expired before it was collected.")
         } else if (!(d.status === "started" && (input.status === "done" || input.status === "failed"))) {
             return fail("already_acked", 409, "The item was already acknowledged.", { status: d.status })
         }
@@ -612,20 +735,30 @@ function utf8Bytes(s: string): number {
 
 /**
  * Appends redacted lines to the recorder's rolling log for one source: each
- * line redacted then cut to 400 characters, the newest 1,000 kept, and the
- * oldest dropped further if the document would pass 600 KB.
+ * line redacted (with the line before it, for a token split across two) then
+ * cut to 400 characters, tagged with `tenant` when given, the newest 1,000
+ * kept, and the oldest dropped further if the document would pass 600 KB.
  */
-export async function appendLogs(db: Firestore, recorderId: string, source: RecorderLogSource, lines: string[], now: number): Promise<{ stored: number; kept: number }> {
-    const clean = lines.map((l) => redactAndCap(l, LOG_LINE_MAX))
+export async function appendLogs(
+    db: Firestore,
+    recorderId: string,
+    source: RecorderLogSource,
+    lines: string[],
+    tenant: string | undefined,
+    now: number,
+): Promise<{ stored: number; kept: number }> {
+    const clean: RecorderLogLine[] = redactLines(lines).map((l) => ({ text: l.length > LOG_LINE_MAX ? l.slice(0, LOG_LINE_MAX) : l, ...(tenant ? { tenant } : {}) }))
     const ref = recorderSub(db, recorderId, LOGS).doc(source)
     const updatedAt = new Date(now).toISOString()
     return db.runTransaction(async (tx) => {
         const snap = await tx.get(ref)
-        const prev = snap.exists ? ((snap.data() as RecorderLogDoc).lines ?? []) : []
+        const prevRaw = snap.exists ? ((snap.data() as { lines?: unknown[] }).lines ?? []) : []
+        const prev = prevRaw.map((l) => (typeof l === "string" ? { text: l } : (l as RecorderLogLine)))
         let next = [...prev, ...clean].slice(-LOG_KEEP_LINES)
-        let bytes = next.reduce((n, l) => n + utf8Bytes(l) + 8, 0)
+        const size = (l: RecorderLogLine) => utf8Bytes(l.text) + (l.tenant?.length ?? 0) + 24
+        let bytes = next.reduce((n, l) => n + size(l), 0)
         let drop = 0
-        while (bytes > LOG_DOC_MAX_BYTES && drop < next.length) bytes -= utf8Bytes(next[drop++]) + 8
+        while (bytes > LOG_DOC_MAX_BYTES && drop < next.length) bytes -= size(next[drop++])
         if (drop) next = next.slice(drop)
         const doc: RecorderLogDoc = { source, lines: next, updatedAt }
         tx.set(ref, doc)
@@ -633,12 +766,22 @@ export async function appendLogs(db: Firestore, recorderId: string, source: Reco
     })
 }
 
-/** The stored lines for one source, newest last, at most `limit` (≤ 300). */
-export async function readRecorderLogs(db: Firestore, recorderId: string, source: RecorderLogSource, limit: number): Promise<{ lines: string[]; updatedAt: string | null }> {
+/** The stored lines for one source that are untagged or tagged with `org`, newest last, at most `limit` (≤ 300). */
+export async function readRecorderLogs(
+    db: Firestore,
+    recorderId: string,
+    source: RecorderLogSource,
+    org: string,
+    limit: number,
+): Promise<{ lines: string[]; updatedAt: string | null }> {
     const snap = await recorderSub(db, recorderId, LOGS).doc(source).get()
     if (!snap.exists) return { lines: [], updatedAt: null }
     const d = snap.data() as RecorderLogDoc
     const n = Math.max(1, Math.min(LOG_READ_MAX, Math.floor(limit)))
+    const mine = ((d.lines ?? []) as Array<RecorderLogLine | string>)
+        .map((l): RecorderLogLine => (typeof l === "string" ? { text: l } : l))
+        .filter((l) => !l.tenant || l.tenant === org)
+        .map((l) => l.text)
     // Lines were redacted on the way in; redact again on the way out in case a pattern was added since.
-    return { lines: (d.lines ?? []).slice(-n).map(redactSecrets), updatedAt: d.updatedAt ?? null }
+    return { lines: redactLines(mine.slice(-n)), updatedAt: d.updatedAt ?? null }
 }

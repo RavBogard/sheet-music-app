@@ -5,7 +5,7 @@ import { getFirestore } from "@/lib/firebase-admin"
 import { checkUserRateLimit } from "@/lib/rate-limit"
 import { authenticateRecorder, deviceError, deviceJson, readCappedJson } from "@/lib/service-recordings/device-auth"
 import { anyTenantOn } from "@/lib/service-recordings/device-routes"
-import { RECORDERS, nowIso } from "@/lib/service-recordings/store"
+import { RECORDERS, nowIso, recorderControlRef } from "@/lib/service-recordings/store"
 import type { RecorderSelfCheck } from "@/types/service-recording"
 
 export const dynamic = "force-dynamic"
@@ -76,8 +76,6 @@ export async function POST(req: NextRequest) {
     if (b.agentVersion !== undefined) patch.agentVersion = b.agentVersion
     if (b.state !== undefined) patch.state = b.state
     if (b.recording !== undefined) patch.recording = b.recording
-    if (b.recordingOrgId !== undefined) patch.recordingOrgId = b.recordingOrgId
-    if (b.nextRecordingOrgId !== undefined) patch.nextRecordingOrgId = b.nextRecordingOrgId
     if (b.nextRecordingAt !== undefined) patch.nextRecordingAt = b.nextRecordingAt === null ? null : new Date(b.nextRecordingAt).toISOString()
     if (b.freeDiskBytes !== undefined) patch.freeDiskBytes = b.freeDiskBytes
     if (b.uploadQueue !== undefined) patch.uploadQueue = b.uploadQueue
@@ -85,6 +83,12 @@ export async function POST(req: NextRequest) {
         const selfCheck: RecorderSelfCheck = { ok: b.selfCheck.ok, items: b.selfCheck.items, at }
         patch.lastSelfCheck = selfCheck
     }
-    await getFirestore().collection(RECORDERS).doc(recorder.id).update(patch)
+    const db = getFirestore()
+    // Which tenant a recording is for is server-only (private/control), never on the readable doc.
+    const owners: Record<string, unknown> = {}
+    if (b.recordingOrgId !== undefined) owners.recordingOrgId = b.recordingOrgId
+    if (b.nextRecordingOrgId !== undefined) owners.nextRecordingOrgId = b.nextRecordingOrgId
+    if (Object.keys(owners).length) await recorderControlRef(db, recorder.id).set(owners, { merge: true })
+    await db.collection(RECORDERS).doc(recorder.id).update(patch)
     return deviceJson({ ok: true, at })
 }

@@ -4612,10 +4612,10 @@
    "annotations/readOnlyHint": true,
    "annotations/openWorldHint": false
   },
-  "7e8b9cb24935d07a9c4053a9b5f5027590b66d9f4bf0381b33558cef64a00c25": {
+  "9e728a6bd153c2fe0f244b517c828de82061296c40a909eeee8d73f3dd7dcd02": {
    "name": "get_recorder_logs",
    "title": "Read a recorder's logs",
-   "description": "sha256:3e16060fe8e11369",
+   "description": "sha256:ecc0ee6b523979e8",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/recorderId/type": "string",
@@ -4636,7 +4636,7 @@
    "annotations/readOnlyHint": true,
    "annotations/openWorldHint": false
   },
-  "eba77724f0845dba7f6a1be5f86c589709d1e34c1db5e3eccfc986b7e929b956": {
+  "ca6c115d876bbb49274b23962904b41c4ba65c10cb98b7b8b4520ae6fe642a3e": {
    "name": "run_recorder_action",
    "title": "Ask a recorder to do something",
    "description": "sha256:92b9d0dc78e2312f",
@@ -4660,10 +4660,11 @@
    "inputSchema/properties/setlistId/type": "string",
    "inputSchema/properties/setlistId/minLength": 1,
    "inputSchema/properties/setlistId/maxLength": 128,
-   "inputSchema/properties/name/description": "start_recording only: a name for the recording.",
+   "inputSchema/properties/name/description": "sha256:69dba12e24e9c53d",
    "inputSchema/properties/name/type": "string",
    "inputSchema/properties/name/minLength": 1,
    "inputSchema/properties/name/maxLength": 80,
+   "inputSchema/properties/name/pattern": "^[\\p{L}\\p{M}\\p{N} _.,'()&-]+$",
    "inputSchema/properties/serviceRecordingId/description": "reprocess only: the service recording to process again.",
    "inputSchema/properties/serviceRecordingId/type": "string",
    "inputSchema/properties/serviceRecordingId/minLength": 1,
@@ -7289,11 +7290,11 @@
    },
    {
     "name": "get_recorder_logs",
-    "sha": "7e8b9cb24935d07a9c4053a9b5f5027590b66d9f4bf0381b33558cef64a00c25"
+    "sha": "9e728a6bd153c2fe0f244b517c828de82061296c40a909eeee8d73f3dd7dcd02"
    },
    {
     "name": "run_recorder_action",
-    "sha": "eba77724f0845dba7f6a1be5f86c589709d1e34c1db5e3eccfc986b7e929b956"
+    "sha": "ca6c115d876bbb49274b23962904b41c4ba65c10cb98b7b8b4520ae6fe642a3e"
    }
   ],
   "authoring:brotherslazaroff": [
@@ -7775,11 +7776,11 @@
    },
    {
     "name": "get_recorder_logs",
-    "sha": "7e8b9cb24935d07a9c4053a9b5f5027590b66d9f4bf0381b33558cef64a00c25"
+    "sha": "9e728a6bd153c2fe0f244b517c828de82061296c40a909eeee8d73f3dd7dcd02"
    },
    {
     "name": "run_recorder_action",
-    "sha": "eba77724f0845dba7f6a1be5f86c589709d1e34c1db5e3eccfc986b7e929b956"
+    "sha": "ca6c115d876bbb49274b23962904b41c4ba65c10cb98b7b8b4520ae6fe642a3e"
    }
   ],
   "ops": [

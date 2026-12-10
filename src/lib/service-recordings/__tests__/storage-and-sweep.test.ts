@@ -122,6 +122,21 @@ describe("sweepAbandonedUploads", () => {
         expect(db.read("service_recordings/srec-1")!.uploadRecords).toBe(2)
     })
 
+    it("never deletes an object whose size and crc32c match its record: reports it complete_unacknowledged", async () => {
+        pending("old-complete", daysAgo(9), { size: 10, crc32c: "ok==" })
+        gcs.objects.set("crc/service/srec-1/stem/old-complete.wav", { size: 10, crc32c: "ok==", generation: 9 })
+        // Same size, different crc32c: still abandoned.
+        pending("old-mismatch", daysAgo(9), { size: 10, crc32c: "other==" })
+        gcs.objects.set("crc/service/srec-1/stem/old-mismatch.wav", { size: 10, crc32c: "ok==", generation: 3 })
+        const r = await sweepAbandonedUploads({ db: db as never, now: NOW, dryRun: false })
+        expect(r.completeUnacknowledged).toEqual([expect.objectContaining({ id: "old-complete", state: "complete_unacknowledged", objectPresent: true })])
+        expect(r.abandoned.map((a) => a.id)).not.toContain("old-complete")
+        expect(r.abandoned.map((a) => a.id)).toContain("old-mismatch")
+        expect(gcs.objects.has("crc/service/srec-1/stem/old-complete.wav")).toBe(true)
+        expect(gcs.deletes.map((d) => d.object)).not.toContain("crc/service/srec-1/stem/old-complete.wav")
+        expect(db.read("service_recording_uploads/old-complete")).toBeTruthy()
+    })
+
     it("honours olderThanDays", async () => {
         const r = await sweepAbandonedUploads({ db: db as never, now: NOW, olderThanDays: 1 })
         expect(r.abandoned.map((a) => a.id).sort()).toEqual(["old-empty", "old-with-bytes", "recent"])
