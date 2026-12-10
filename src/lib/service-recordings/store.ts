@@ -36,8 +36,10 @@ export const REQUESTS = "requests"
 export const ACTIONS = "actions"
 export const AUDIT = "audit"
 export const LOGS = "logs"
+/** Slice D2: re-cut requests from the leaders' review screen (server-only). */
+export const RECUTS = "recuts"
 
-export function recorderSub(db: Firestore, recorderId: string, sub: typeof REQUESTS | typeof ACTIONS | typeof AUDIT | typeof LOGS) {
+export function recorderSub(db: Firestore, recorderId: string, sub: typeof REQUESTS | typeof ACTIONS | typeof AUDIT | typeof LOGS | typeof RECUTS) {
     return db.collection(RECORDERS).doc(recorderId).collection(sub)
 }
 

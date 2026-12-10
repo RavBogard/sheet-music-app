@@ -117,12 +117,26 @@ export async function readObjectHead(bucket: string, object: string, bytes: numb
     return new Uint8Array(buf)
 }
 
-/** A V4 signed read URL for a private object, valid `ttlMs`. GCS serves byte ranges on it. */
-export async function signedReadUrl(bucket: string, object: string, ttlMs: number): Promise<string> {
+/** A whole small object (slice D2: a service's peaks file), or null when it is missing or larger than `maxBytes`. */
+export async function readSmallObject(bucket: string, object: string, maxBytes: number): Promise<Uint8Array | null> {
     if (!initAdmin()) throw new Error("firebase admin not initialised")
+    const file = getStorage().bucket(bucket).file(object)
+    const [exists] = await file.exists()
+    if (!exists) return null
+    const [meta] = await file.getMetadata()
+    if (!(Number(meta.size ?? Infinity) <= maxBytes)) return null
+    const [buf] = await file.download()
+    return buf.length <= maxBytes ? new Uint8Array(buf) : null
+}
+
+/** A V4 signed read URL for a private object, valid `ttlMs`. GCS serves byte ranges on it. */
+export async function signedReadUrl(bucket: string, object: string, ttlMs: number, opts: { downloadName?: string } = {}): Promise<string> {
+    if (!initAdmin()) throw new Error("firebase admin not initialised")
+    // A download name (slice D2 stems) is a fixed `ch07.flac`-style word, never a path.
+    const name = opts.downloadName && /^[a-z0-9-]{1,40}\.[a-z0-9]{1,8}$/.test(opts.downloadName) ? opts.downloadName : null
     const [url] = await getStorage()
         .bucket(bucket)
         .file(object)
-        .getSignedUrl({ version: "v4", action: "read", expires: Date.now() + ttlMs })
+        .getSignedUrl({ version: "v4", action: "read", expires: Date.now() + ttlMs, ...(name ? { responseDisposition: `attachment; filename="${name}"` } : {}) })
     return url
 }

@@ -132,7 +132,17 @@ async function deletePublic(db: Firestore, pub: string, serviceRecordingId: stri
     }
 }
 
-export async function releaseServiceRecording(db: Firestore, serviceRecordingId: string, expectedOrg?: string): Promise<ReleaseOutcome> {
+export interface ReleaseOptions {
+    /**
+     * Slice D2: a leader released an item by hand. A person's decision is not
+     * the automatic rule, so the master switch (`releaseRuleOnFor`) is not
+     * consulted; everything else (tenant, state, members-only, copy checks) is
+     * the same. Only the leaders' review route passes this.
+     */
+    manual?: boolean
+}
+
+export async function releaseServiceRecording(db: Firestore, serviceRecordingId: string, expectedOrg?: string, opts: ReleaseOptions = {}): Promise<ReleaseOutcome> {
     const ref = db.collection(SERVICE_RECORDINGS).doc(serviceRecordingId)
     const snap = await ref.get()
     if (!snap.exists) return { ok: false, error: "not_found" }
@@ -141,7 +151,7 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
     if (expectedOrg !== undefined && org !== expectedOrg) return { ok: false, error: "not_found" }
     await retryOrphans(db, serviceRecordingId, org)
     if (!RELEASABLE.has(svc.state)) return { ok: true, state: svc.state, released: false, reason: "not_ready" }
-    if (!releaseRuleOnFor(org)) return { ok: true, state: svc.state, released: false, reason: "rule_off" }
+    if (!opts.manual && !releaseRuleOnFor(org)) return { ok: true, state: svc.state, released: false, reason: "rule_off" }
     const seq = typeof svc.manifestSeq === "number" ? svc.manifestSeq : 0
     const at = nowIso()
 
