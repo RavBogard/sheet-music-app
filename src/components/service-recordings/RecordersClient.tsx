@@ -18,7 +18,7 @@ type Note = { id: string; text: string; bad?: boolean }
 async function refusal(res: Response, fallback: string): Promise<string> {
     try {
         const b = (await res.json()) as { message?: string; error?: string }
-        return b.message || b.error || fallback
+        return b.message || fallback
     } catch {
         return fallback
     }

@@ -11,7 +11,7 @@ export const S = {
     loading: "Loading recorders",
     loadFailed: "Could not load the recorders. Try again in a moment.",
     retry: "Try again",
-    empty: "No recorder is set up for this congregation yet.",
+    empty: "No recorder is set up yet.",
     emptyAdmin: "Add a recorder to start.",
 
     online: "Online",
@@ -42,7 +42,7 @@ export const S = {
     add: "Add a recorder",
     addName: "Name",
     addSite: "Site",
-    addTenants: "Congregations it records for",
+    addTenants: "Groups it records for",
     addSubmit: "Create recorder",
     addCancel: "Cancel",
     addFailed: "Could not create the recorder.",

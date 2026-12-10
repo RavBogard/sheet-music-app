@@ -18,5 +18,5 @@ export async function GET(_req: Request, ctx: { params: Promise<{ file: string }
     const { file } = await ctx.params
     const target = publicMediaUrl(process.env.SERVICE_MEDIA_PUBLIC_BUCKET, typeof file === "string" ? file : "")
     if (!target) return new NextResponse("Not found", { status: 404, headers: { "cache-control": "no-store" } })
-    return NextResponse.redirect(target, { status: 302, headers: { "cache-control": "public, max-age=300, s-maxage=86400" } })
+    return NextResponse.redirect(target, { status: 302, headers: { "cache-control": "public, max-age=300, s-maxage=3600" } })
 }

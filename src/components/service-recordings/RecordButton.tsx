@@ -26,9 +26,10 @@ export function RecordButton({ setlistId }: { setlistId: string }) {
 }
 
 function RecordControl({ setlistId }: { setlistId: string }) {
-    const { recorders, reload } = useRecorders(true, 15_000)
     const [picked, setPicked] = useState<string | null>(null)
     const [asked, setAsked] = useState<{ id: string; kind: "start" | "stop" } | null>(null)
+    // Quick re-reads only while a request waits for the recorder; otherwise a slow one, so an open setlist page stays quiet.
+    const { recorders, reload } = useRecorders(true, asked ? 10_000 : 120_000)
     const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null)
     const [busy, setBusy] = useState(false)
 
