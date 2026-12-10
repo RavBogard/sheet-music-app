@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { Agent } from "../agent"
+import type { AnalysisRunner } from "../process/analysis-worker"
 import { Processor } from "../process/processor"
 import type { ProcessRunner } from "../process/runner"
 import { NoneTranscriber, type Transcriber } from "../process/transcript"
@@ -351,7 +352,7 @@ export interface Rig {
     restart(): Rig
 }
 
-export function makeRig(opts: { start?: number; dataDir?: string; config?: Record<string, unknown>; server?: FakeServer; version?: string; runner?: ProcessRunner; transcriber?: Transcriber } = {}): Rig {
+export function makeRig(opts: { start?: number; dataDir?: string; config?: Record<string, unknown>; server?: FakeServer; version?: string; runner?: ProcessRunner; transcriber?: Transcriber; analysisRunner?: AnalysisRunner } = {}): Rig {
     const dataDir = opts.dataDir ?? tempDir()
     const clock = new FakeClock(opts.start ?? Date.parse("2026-12-11T20:00:00Z"))
     const server = opts.server ?? new FakeServer()
@@ -373,7 +374,7 @@ export function makeRig(opts: { start?: number; dataDir?: string; config?: Recor
         mayUpload: (item, now) => agent?.mayUpload(item.kind, now) ?? false,
         shouldPause: () => !!agent?.active(),
     })
-    const processor = opts.runner && config.process ? new Processor({ config, clock, api: server, runner: opts.runner, platform, log, uploader, transcriber: opts.transcriber ?? new NoneTranscriber(), mayRun: () => agent?.mayProcess() ?? false }) : null
+    const processor = opts.runner && config.process ? new Processor({ config, clock, api: server, runner: opts.runner, platform, log, uploader, transcriber: opts.transcriber ?? new NoneTranscriber(), mayRun: () => agent?.mayProcess() ?? false, analysisRunner: opts.analysisRunner }) : null
     agent = new Agent({ config, clock, api: server, reaper, sound, platform, log, uploader, processor, updater: null, version: opts.version ?? "1.0.0", installDir: null })
     const rig: Rig = {
         clock,

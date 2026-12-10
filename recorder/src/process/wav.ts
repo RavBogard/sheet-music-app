@@ -20,6 +20,11 @@ export interface WavInfo {
 
 export class WavError extends Error {}
 
+export const MIN_CHANNELS = 1
+export const MAX_CHANNELS = 64
+export const MIN_RATE = 8000
+export const MAX_RATE = 384000
+
 export function readWavInfo(path: string): WavInfo {
     const size = statSync(path).size
     const fd = openSync(path, "r")
@@ -33,14 +38,17 @@ export function readWavInfo(path: string): WavInfo {
         while (pos + 8 <= head.length) {
             const id = head.toString("latin1", pos, pos + 4)
             const len = head.readUInt32LE(pos + 4)
-            if (id === "fmt " && pos + 8 + 16 <= head.length) {
+            if (id === "fmt " && len >= 16 && pos + 8 + 16 <= head.length) {
                 let t = head.readUInt16LE(pos + 8)
                 const bits = head.readUInt16LE(pos + 22)
                 if (t === 0xfffe && len >= 26 && pos + 8 + 26 <= head.length) t = head.readUInt16LE(pos + 32)
                 fmt = { tag: t, channels: head.readUInt16LE(pos + 10), rate: head.readUInt32LE(pos + 12), bits }
             } else if (id === "data") {
                 if (!fmt) throw new WavError("data before fmt")
-                if (fmt.channels < 1 || fmt.rate < 1000 || ![16, 24, 32].includes(fmt.bits) || (fmt.tag !== 1 && fmt.tag !== 3)) throw new WavError("unsupported WAV format")
+                // Header values are bounded before anything is sized from them.
+                const pcm = fmt.tag === 1 && [16, 24, 32].includes(fmt.bits)
+                const float = fmt.tag === 3 && fmt.bits === 32
+                if (fmt.channels < MIN_CHANNELS || fmt.channels > MAX_CHANNELS || fmt.rate < MIN_RATE || fmt.rate > MAX_RATE || !(pcm || float)) throw new WavError("unsupported WAV format")
                 const dataStart = pos + 8
                 const available = Math.max(0, size - dataStart)
                 const dataBytes = len === 0 || len === 0xffffffff || len > available ? available : len
@@ -112,7 +120,10 @@ export function readLevels(path: string, opts: LevelOptions = {}): FileLevels {
             for (let f = 0; f < frames; f++) {
                 const p = f * info.frameBytes
                 let v: number
-                if (info.float) v = Math.abs(buf.readFloatLE(p))
+                if (info.float) {
+                    const x = buf.readFloatLE(p)
+                    v = Number.isNaN(x) ? 0 : Math.min(Math.abs(x), 1000) // NaN is silence; infinities and wild values are capped
+                }
                 else if (info.bytesPerSample === 2) v = Math.abs(buf.readInt16LE(p)) / 32768
                 else v = Math.abs(buf.readInt16LE(p + info.bytesPerSample - 2)) / 32768
                 sumSq += v * v

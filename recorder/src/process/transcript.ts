@@ -23,6 +23,9 @@ export class NoneTranscriber implements Transcriber {
     }
 }
 
+/** The only text an unusable whisper output may produce: JSON.parse errors quote their input, which is the transcript. */
+export const WHISPER_UNREADABLE = "whisper output unreadable"
+
 export const WHISPER_TIMEOUT_MS = 6 * 60 * 60 * 1000
 
 export class WhisperCppTranscriber implements Transcriber {
@@ -38,13 +41,25 @@ export class WhisperCppTranscriber implements Transcriber {
         if (res.aborted) throw new Error("aborted")
         // The binary's output is never copied into an error: it could echo text.
         if (res.code !== 0) throw new Error(res.timedOut ? "whisper timed out" : `whisper exited with ${res.code}`)
-        return parseWhisperJson(readFileSync(`${outBase}.json`, "utf8"))
+        let text: string
+        try {
+            text = readFileSync(`${outBase}.json`, "utf8")
+        } catch {
+            throw new Error(WHISPER_UNREADABLE)
+        }
+        return parseWhisperJson(text)
     }
 }
 
 /** whisper.cpp `-oj`: { transcription: [{ offsets: { from, to } (ms), text }] }. */
 export function parseWhisperJson(text: string): TranscriptSegment[] {
-    const raw = JSON.parse(text) as { transcription?: Array<{ offsets?: { from?: number; to?: number }; text?: unknown }> }
+    let raw: { transcription?: Array<{ offsets?: { from?: number; to?: number }; text?: unknown }> }
+    try {
+        raw = JSON.parse(text)
+    } catch {
+        throw new Error(WHISPER_UNREADABLE)
+    }
+    if (typeof raw !== "object" || raw === null || (raw.transcription !== undefined && !Array.isArray(raw.transcription))) throw new Error(WHISPER_UNREADABLE)
     const out: TranscriptSegment[] = []
     for (const s of (raw.transcription ?? []).slice(0, 200_000)) {
         const from = s.offsets?.from

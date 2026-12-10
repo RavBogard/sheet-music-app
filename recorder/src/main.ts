@@ -7,6 +7,7 @@ import { Agent } from "./agent"
 import { ConfigError, configPathFrom, loadConfig, type LocalConfig } from "./config"
 import { Logger } from "./logger"
 import { NodePlatform, RESTART_AUDIO_FLAG, RestartWatch, controlDir } from "./platform"
+import { analysisWorkerMain, isAnalysisWorker, workerRunner } from "./process/analysis-worker"
 import { Processor } from "./process/processor"
 import { ExecRunner } from "./process/runner"
 import { NoneTranscriber, WhisperCppTranscriber, type Transcriber } from "./process/transcript"
@@ -121,7 +122,7 @@ async function build(c: LocalConfig) {
     })
     const runner = new ExecRunner()
     const transcriber: Transcriber = c.process?.transcript.engine === "whisper" ? new WhisperCppTranscriber(c.process.transcript, runner) : new NoneTranscriber()
-    const processor = c.process ? new Processor({ config: c, clock, api, runner, platform, log, uploader, transcriber, mayRun: () => agent?.mayProcess() ?? false }) : null
+    const processor = c.process ? new Processor({ config: c, clock, api, runner, platform, log, uploader, transcriber, mayRun: () => agent?.mayProcess() ?? false, analysisRunner: workerRunner(__filename) }) : null
     agent = new Agent({ config: c, clock, api, reaper, sound: new UnavailableSoundSource(), platform, log, uploader, processor, updater, version: VERSION, installDir })
     return { agent, log, api, reaper, store, refreshToken: async () => (token = await store.read().catch(() => null)) }
 }
@@ -228,7 +229,10 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     return 2
 }
 
-if (require.main === module || process.env.CR_RECORDER_LAUNCHED === "1") {
+if (isAnalysisWorker()) {
+    // This thread is the analysis worker: the agent bundle started with workerData (see process/analysis-worker.ts).
+    analysisWorkerMain()
+} else if (require.main === module || process.env.CR_RECORDER_LAUNCHED === "1") {
     main().then(
         (code) => process.exit(code),
         (err) => {

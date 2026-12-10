@@ -241,8 +241,22 @@ app confirmed them); raw parts follow the existing retention rule only.
 - Band bleed into the lectern mic above `activeDb` can make talk look like music; tune `activeDb`.
 - Reading 24-bit WAVs in JavaScript takes minutes for a long 32-channel service (it yields to a
   recording, so it only costs time).
-- Raw 15-minute parts are still uploaded as stems with a part number as before; the processed FLAC
-  stems are a second upload per channel (no part number).
+- With `process` set, the raw 15-minute WAV parts are NOT uploaded: they stay on this box (state `local`)
+  and are deleted four weeks after the recording's end; the processed FLAC stems (one per channel, no
+  part number) are what is uploaded. "Uploaded" is reported to the app only once the recording is
+  processed and its processed files are confirmed. Without `process` the raw parts are uploaded as before.
+- WAV parts are read only when they are 1-64 channels, 8-384 kHz, 16/24/32-bit integer or 32-bit float.
+  A RIFF part over 4 GB (a size the header cannot hold) is read to the end of the file; a part Reaper
+  wrote as anything else is skipped with a fixed message.
+- Without cues or a transcript every song is held: the app sends a brief and a person confirms. Nothing
+  is `live` without a brief from the app (teachings included), and a title heard or cued is what lifts
+  a song to `live`.
+- Finding the parts runs in a worker thread and is cut off after `process.analysisTimeoutMs` (20 minutes);
+  titles are matched on their first 80 characters, per block on at most 1500 characters of transcript,
+  and for at most the first 100 song rows.
+- The mix gain is one linear gain: the loudness target, but never above -1 dBTP of the master's true peak
+  and within +-`process.maxMixGainDb` (20 dB); the manifest carries the gain and a log line says when a cap applied.
+- At most 500 clips are made; items beyond that are logged and left out.
 - Cues without `kind: "prayer"` do not exclude a teaching.
 
 ## Known limits

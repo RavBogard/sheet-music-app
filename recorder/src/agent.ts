@@ -624,7 +624,8 @@ export class Agent {
             }
             moved.push({ channel: f.channel, file: `p${String(rec.part).padStart(3, "0")}/${name}`, bytes: f.size })
             if (byNumber.get(f.channel)!.kept && rec.outcome !== "console_off" && rec.outcome !== "abandoned") {
-                this.d.uploader.enqueue({ localId: rec.localId, tenant: rec.tenant, kind: "stem", channel: f.channel, part: rec.part, ext: "wav", path: dest })
+                // With processing set up on this box, the raw parts stay here ("local", never sent): the processed FLAC stems go up instead.
+                this.d.uploader.enqueue({ localId: rec.localId, tenant: rec.tenant, kind: "stem", channel: f.channel, part: rec.part, ext: "wav", path: dest }, { local: !!this.d.config.process })
             }
         }
         this.updateSidecar(rec, (s) =>
@@ -702,7 +703,9 @@ export class Agent {
                 this.save()
             }
         }
-        if (rec.outcome === "kept" && rec.endSent && !rec.uploadedSent && this.d.uploader.allConfirmed(rec.localId)) {
+        // With processing on this box the raw parts are never uploaded: "uploaded" means the processed files are confirmed.
+        const processedOk = !this.d.config.process || rec.processed === "posted" || rec.processed === "stems_only"
+        if (rec.outcome === "kept" && rec.endSent && !rec.uploadedSent && processedOk && this.d.uploader.allConfirmed(rec.localId)) {
             const res = await this.d.api.updateSession({ action: "update", tenant: rec.tenant, serviceRecordingId: sid, state: "uploaded" })
             if (res.ok || !res.retryable) {
                 rec.uploadedSent = true
@@ -857,8 +860,15 @@ export class Agent {
 
     private kickProcessor(): void {
         const p = this.d.processor
-        if (!p || p.busy || !this.mayProcess()) return
-        const rec = this.state.recordings.find((r) => r.outcome === "kept" && r.endSent && r.serviceRecordingId && r.endedAt !== undefined && !r.processed && !r.pruned)
+        if (!p) return
+        // Not now (recording, the quiet half hour before one, a reboot): stop a running child at once, every tick.
+        if (!this.mayProcess()) {
+            p.yield()
+            return
+        }
+        if (p.busy) return
+        // The first recording that is not backing off: one that waits (manifest retry, stems in the night window) must not hold up the others.
+        const rec = this.state.recordings.find((r) => r.outcome === "kept" && r.endSent && r.serviceRecordingId && r.endedAt !== undefined && !r.processed && !r.pruned && !p.isWaiting(r.localId))
         if (!rec) return
         const job: ProcessJob = {
             localId: rec.localId,
@@ -889,7 +899,8 @@ export class Agent {
             const r = this.state.recordings.find((x) => x.localId === localId)
             return r && r.outcome === "console_off" && r.endedAt !== undefined ? r.endedAt : null
         }
-        const res = pruneUploads(this.d.uploader.items, this.now(), discardedAt)
+        const endedAtOf = (localId: string) => this.state.recordings.find((x) => x.localId === localId)?.endedAt ?? null
+        const res = pruneUploads(this.d.uploader.items, this.now(), discardedAt, endedAtOf)
         if (res.files) {
             this.d.uploader.save()
             this.d.log.machine(`disk guard removed ${res.files} uploaded file(s) older than four weeks (${Math.round(res.bytes / 1e6)} MB)`)

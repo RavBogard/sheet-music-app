@@ -2,13 +2,14 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 
 import type { LocalRecording } from "../agent"
-import type { TranscriptSegment } from "../process/analysis"
+import type { AnalysisItem, TranscriptSegment } from "../process/analysis"
+import type { AnalysisRunner } from "../process/analysis-worker"
 import type { ProcessJob } from "../process/processor"
 import type { ProcessRunner, RunOptions, RunResult } from "../process/runner"
-import type { Transcriber } from "../process/transcript"
+import { WhisperCppTranscriber, type Transcriber } from "../process/transcript"
 import { makeWav } from "../process/wav"
 import { makeRig, tempDir, type Rig } from "../testing/fakes"
 import { MINUTE } from "../util/time"
@@ -79,7 +80,7 @@ class FakeRunner implements ProcessRunner {
     calls: Array<{ file: string; args: string[] }> = []
     failAt: number | null = null
     hold: Promise<void> | null = null
-    loudness = "[Parsed_ebur128_0 @ x] Summary:\n\n  Integrated loudness:\n    I:         -23.0 LUFS\n\n  True peak:\n    Peak:       -3.1 dBFS\n"
+    loudness = "[Parsed_ebur128_0 @ x] Summary:\n\n  Integrated loudness:\n    I:         -23.0 LUFS\n\n  True peak:\n    Peak:      -10.0 dBFS\n"
     async run(file: string, args: readonly string[], opts: RunOptions): Promise<RunResult> {
         const n = this.calls.push({ file, args: [...args] })
         if (this.hold) {
@@ -114,11 +115,11 @@ interface Setup {
     rec: LocalRecording
 }
 
-function setup(opts: { transcriber?: Transcriber; briefAnswer?: unknown } = {}): Setup {
+function setup(opts: { transcriber?: Transcriber; briefAnswer?: unknown; runner?: FakeRunner; analysisRunner?: AnalysisRunner } = {}): Setup {
     const dataDir = tempDir("rec-proc-")
     cpSync(template, dataDir, { recursive: true })
-    const runner = new FakeRunner()
-    const rig = makeRig({ dataDir, config: CONFIG, runner, transcriber: opts.transcriber, start: START + DUR * 1000 + 60_000 })
+    const runner = opts.runner ?? new FakeRunner()
+    const rig = makeRig({ dataDir, config: CONFIG, runner, transcriber: opts.transcriber, analysisRunner: opts.analysisRunner, start: START + DUR * 1000 + 60_000 })
     const rec: LocalRecording = {
         localId: LOCAL,
         tenant: "crc",
@@ -184,7 +185,7 @@ describe("processing a finished recording", () => {
         const m = rig.server.manifests[0]
         expect(m).toMatchObject({ v: 1, serviceRecordingId: SID, tenant: "crc" })
         expect(m.startedAt).toBe(new Date(START).toISOString())
-        expect(m.loudness).toEqual({ masterLufs: -23, targetLufs: -16, mixGainDb: 7, truePeakDb: -3.1 })
+        expect(m.loudness).toEqual({ masterLufs: -23, targetLufs: -16, mixGainDb: 7, truePeakDb: -10 })
         expect(m.channels.find((c) => c.number === 4)).toMatchObject({ kept: false, droppedReason: "silent" })
         expect(m.channels.find((c) => c.number === 2)!.stem!.object).toBe(`crc/${SID}/stem-2-0.flac`)
         expect(m.items.map((i) => [i.kind, i.title, i.status])).toEqual([
@@ -225,6 +226,8 @@ describe("processing a finished recording", () => {
         expect(await rig.processor!.run(job)).toBe("posted")
         const m = rig.server.manifests[0]
         expect(m.items.map((i) => i.kind)).toEqual(["teaching"]) // no setlist: no song items
+        expect(m.items.length).toBeGreaterThan(0)
+        expect(m.items.every((i) => i.status === "held")).toBe(true) // no brief from the app: nothing is live, teachings included
         expect(m.chapters.map((c) => c.title)).toEqual(["Music", "Music", "Sermon 2026-12-11", "Music"])
         expect(m.chapters.every((c) => c.trackId === undefined)).toBe(true)
     })
@@ -352,5 +355,137 @@ describe("the agent drives processing", () => {
         expect(rig.agent.mayProcess()).toBe(true)
         rig.agent.state.active = rec.localId
         expect(rig.agent.mayProcess()).toBe(false)
+    })
+})
+
+describe("review fixes (pipeline)", () => {
+    it("an unreadable whisper output puts nothing of the transcript in a log line or in status.json", async () => {
+        const ff = new FakeRunner()
+        const whisperRunner: ProcessRunner = {
+            async run(file, args, opts) {
+                if (file !== "/opt/whisper") return ff.run(file, args, opts)
+                // Not JSON, and JSON.parse's own message would quote it.
+                writeFileSync(`${args[args.indexOf("-of") + 1]}.json`, `${SECRET} not json at all`)
+                return { code: 0, stdout: "", stderr: "", timedOut: false, aborted: false }
+            },
+        }
+        const tr = new WhisperCppTranscriber({ binary: "/opt/whisper", model: "/opt/m.bin", language: "en" }, whisperRunner)
+        const { rig, job } = setup({ runner: ff, transcriber: tr })
+        const p = rig.processor!
+        await p.run(job)
+        const statusText = readFileSync(join(p.workDir(job), "status.json"), "utf8")
+        expect(JSON.parse(statusText).steps.transcript.lastError).toBe("whisper output unreadable")
+        expect(statusText).not.toContain(SECRET)
+        expect(JSON.stringify(rig.log.pending())).toContain("whisper output unreadable")
+        expect(JSON.stringify(rig.log.pending())).not.toContain(SECRET)
+        await rig.log.flush(rig.server)
+        expect(JSON.stringify(rig.server.logCalls)).not.toContain(SECRET)
+        const logDir = join(rig.config.dataDir, "logs")
+        for (const f of readdirSync(logDir)) expect(readFileSync(join(logDir, f), "utf8")).not.toContain(SECRET)
+    })
+
+    it("only known-safe messages become lastError, whatever a step throws", async () => {
+        const { rig, runner, job } = setup()
+        runner.run = async () => {
+            throw new Error(`weird failure quoting ${SECRET}`)
+        }
+        await rig.processor!.run(job)
+        const statusText = readFileSync(join(rig.processor!.workDir(job), "status.json"), "utf8")
+        expect(statusText).not.toContain(SECRET)
+        expect(JSON.parse(statusText).steps.stems.lastError).toBe("step failed")
+        expect(JSON.stringify(rig.log.pending())).not.toContain(SECRET)
+    })
+
+    it("the mix gain is held under -1 dBTP by the true peak, still one linear gain, and the cap is logged", async () => {
+        const { rig, runner, job } = setup()
+        runner.loudness = "Summary:\n\n  Integrated loudness:\n    I:         -23.0 LUFS\n\n  True peak:\n    Peak:       -3.1 dBFS\n"
+        const p = rig.processor!
+        await p.run(job)
+        await confirmAll(rig)
+        rig.clock.advance(5 * MINUTE)
+        expect(await p.run(job)).toBe("posted")
+        expect(rig.server.manifests[0].loudness).toEqual({ masterLufs: -23, targetLufs: -16, mixGainDb: 2.1, truePeakDb: -3.1 })
+        const mix = runner.calls.find((c) => c.args.includes("-map_chapters"))!
+        expect(mix.args.join(" ")).toContain("volume=2.1dB")
+        expect(JSON.stringify(rig.log.pending())).toMatch(/mix gain limited to 2.1 dB by the true peak/)
+    })
+
+    it("filter graphs go in a file, never on the command line", async () => {
+        const { rig, runner, job } = setup()
+        await rig.processor!.run(job)
+        const graphs = runner.calls.filter((c) => c.args.includes("-filter_complex_script"))
+        expect(graphs.length).toBeGreaterThanOrEqual(6) // five stems and the master
+        expect(runner.calls.some((c) => c.args.includes("-filter_complex"))).toBe(false)
+    })
+
+    it("places each part by its own wall-clock start relative to the first part, and measures cues from there, not from the job's start", async () => {
+        const { rig, job } = setup()
+        const sidecar = join(rig.config.dataDir, "recordings", LOCAL, "recording.json")
+        const side = JSON.parse(readFileSync(sidecar, "utf8"))
+        side.splits[0].endedAt = new Date(START + 165_000).toISOString() // the stop took 5 s: not part of the next gap
+        side.splits[1].startedAt = new Date(START + 170_000).toISOString() // the true gap is 10 s
+        writeFileSync(sidecar, JSON.stringify(side))
+        const late = { ...job, startedAt: START - 120_000 } // the job's start is not the first part's start
+        const p = rig.processor!
+        await p.run(late)
+        const lv = JSON.parse(readFileSync(join(p.workDir(job), "step-levels.json"), "utf8"))
+        expect(lv.parts.map((x: { offsetSec: number }) => x.offsetSec)).toEqual([0, 170])
+        expect(lv.startedAtMs).toBe(START)
+        await confirmAll(rig)
+        rig.clock.advance(5 * MINUTE)
+        expect(await p.run(late)).toBe("posted")
+        // the cues (wall clock) still land on their songs
+        expect(rig.server.manifests[0].items.filter((i) => i.kind === "song").map((i) => i.status)).toEqual(["live", "live", "live"])
+    })
+
+    it("puts every named file back in the upload queue when an item was lost, before waiting for it", async () => {
+        const { rig, job } = setup()
+        const p = rig.processor!
+        await p.run(job)
+        rig.uploader.items = rig.uploader.items.filter((i) => !(i.kind === "clip" && i.part === 2) && i.kind !== "mix")
+        rig.uploader.save()
+        rig.clock.advance(3 * MINUTE)
+        await p.run(job)
+        expect(rig.uploader.items.find((i) => i.kind === "clip" && i.part === 2)).toMatchObject({ state: "waiting", ext: "mp3" })
+        expect(rig.uploader.items.find((i) => i.kind === "mix")).toMatchObject({ state: "waiting" })
+        await confirmAll(rig)
+        rig.clock.advance(5 * MINUTE)
+        expect(await p.run(job)).toBe("posted")
+    })
+
+    it("logs one line when items beyond the clip limit are dropped", async () => {
+        const many: AnalysisItem[] = Array.from({ length: 502 }, (_, i) => ({ kind: "song", title: `S${i}`, startSec: i % 300, endSec: (i % 300) + 10, confidence: 0.5, status: "held", reason: "x" }))
+        const { rig, job } = setup({ analysisRunner: async () => ({ blocks: [], items: many, chapters: [] }) })
+        await rig.processor!.run(job)
+        const lines = JSON.stringify(rig.log.pending())
+        expect(lines).toContain("2 item(s) beyond the first 500")
+        expect(rig.uploader.items.filter((i) => i.kind === "clip").length).toBe(500)
+    })
+})
+
+describe("review fixes (the agent)", () => {
+    it("a recording that is waiting does not hold up the next one", async () => {
+        const { rig, job, rec } = setup()
+        const p = rig.processor!
+        await p.run(job)
+        await confirmAll(rig)
+        rig.server.manifestStatus = 404
+        rig.clock.advance(5 * MINUTE)
+        expect(await p.run(job)).toBeNull() // backing off now
+        expect(p.isWaiting(LOCAL)).toBe(true)
+        const second = { ...rec, localId: "r20261211-230000Z-def456", serviceRecordingId: "srec-0123456789abcdef9999", startedAt: START + 3600_000, endedAt: START + 3700_000 }
+        rig.agent.state.recordings.push(second)
+        const run = vi.spyOn(p, "run").mockResolvedValue(null)
+        await (rig.agent as unknown as { kickProcessor(): void }).kickProcessor()
+        expect(run).toHaveBeenCalledTimes(1)
+        expect(run.mock.calls[0][0].localId).toBe(second.localId)
+    })
+
+    it("stops a running child on every tick where processing may not run", async () => {
+        const { rig } = setup()
+        const yieldSpy = vi.spyOn(rig.processor!, "yield")
+        rig.agent.state.active = LOCAL
+        ;(rig.agent as unknown as { kickProcessor(): void }).kickProcessor()
+        expect(yieldSpy).toHaveBeenCalled()
     })
 })

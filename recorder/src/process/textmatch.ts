@@ -120,9 +120,12 @@ function scoreClean(ct: string, text: string): number {
     return Math.round(Math.max(lat, ske) * damp * 1000) / 1000
 }
 
+/** A title longer than this (after cleaning) is cut: matching cost grows with its square. */
+export const MAX_TITLE_CHARS = 80
+
 /** 0..1: how clearly `text` contains the song's title. */
 export function titleScore(title: string, text: string): number {
-    const ct = cleanTitle(title)
+    const ct = cleanTitle(title).slice(0, MAX_TITLE_CHARS).trim()
     if (!ct || !text.trim()) return 0
     const words = ct.split(" ")
     const head = words.slice(0, -1)

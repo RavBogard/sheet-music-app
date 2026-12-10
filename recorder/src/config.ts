@@ -78,6 +78,10 @@ export interface ProcessConfig {
     /** From this many seconds up to teachingMinSec: a short teaching. */
     shortTeachingMinSec: number
     targetLufs: number
+    /** The mix gain is clamped to +- this many dB (it is also held 1 dB under full scale by the true peak). */
+    maxMixGainDb: number
+    /** Finding the parts runs in a worker and is cut off after this long (ms). */
+    analysisTimeoutMs: number
     /** Free space that must remain before a step starts. */
     minFreeBytes: number
     /** A step that keeps failing is given up after this many tries (waits back off 5 min, doubling). */
@@ -92,6 +96,8 @@ export const PROCESS_DEFAULTS = {
     teachingMinSec: 240,
     shortTeachingMinSec: 45,
     targetLufs: -16,
+    maxMixGainDb: 20,
+    analysisTimeoutMs: 20 * 60_000,
     minFreeBytes: 5e9,
     maxAttempts: 5,
 }
@@ -246,6 +252,8 @@ export function parseProcess(raw: unknown, channelCount: number): ProcessConfig 
         teachingMinSec: num(r.teachingMinSec, "process.teachingMinSec", 10, 7200, D.teachingMinSec),
         shortTeachingMinSec: num(r.shortTeachingMinSec, "process.shortTeachingMinSec", 5, 7200, D.shortTeachingMinSec),
         targetLufs: num(r.targetLufs, "process.targetLufs", -40, 0, D.targetLufs),
+        maxMixGainDb: num(r.maxMixGainDb, "process.maxMixGainDb", 0, 40, D.maxMixGainDb),
+        analysisTimeoutMs: num(r.analysisTimeoutMs, "process.analysisTimeoutMs", 1000, 6 * 3600_000, D.analysisTimeoutMs),
         minFreeBytes: num(r.minFreeBytes, "process.minFreeBytes", 0, 1e13, D.minFreeBytes),
         maxAttempts: int(r.maxAttempts ?? D.maxAttempts, "process.maxAttempts", 1, 50),
         transcript,

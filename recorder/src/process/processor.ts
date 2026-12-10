@@ -9,10 +9,12 @@ import { itemId, type Uploader, type UploadItem } from "../uploader"
 import { isInside, isPlainFile, readJson, writeJsonAtomic } from "../util/files"
 import { HOUR, MINUTE, type Clock } from "../util/time"
 import { MANIFEST_VERSION, type BriefCue, type ManifestChannel, type ManifestObject, type ServiceBrief, type ServiceManifest, type ServiceUploadKind } from "../wire"
-import { analyse, type AnalysisResult, type TranscriptSegment } from "./analysis"
+import type { AnalysisResult, TranscriptSegment } from "./analysis"
+import { analyseInProcess, type AnalysisRunner } from "./analysis-worker"
 import { parseBrief, parseCues } from "./brief"
-import { chapterMetadata, clipArgs, gainDbFor, loudnessArgs, masterArgs, mixArgs, parseLoudness, stemArgs, transcriptInputArgs, type Segment } from "./ffmpeg"
+import { chapterMetadata, clipArgs, loudnessArgs, masterArgs, mixArgs, mixGainFor, parseLoudness, stemArgs, transcriptInputArgs, type FilterSink, type Segment } from "./ffmpeg"
 import type { ProcessRunner } from "./runner"
+import { safeErrorMessage } from "./safe-error"
 import type { Transcriber } from "./transcript"
 import { Aborted, readLevels, readWavInfo } from "./wav"
 
@@ -57,6 +59,8 @@ export interface ProcessorDeps {
     transcriber: Transcriber
     /** False while a recording is active or about to start. */
     mayRun(): boolean
+    /** Where `analyse` runs: a worker thread in the agent, in-process in unit tests. */
+    analysisRunner?: AnalysisRunner
 }
 
 class Deferred extends Error {
@@ -158,9 +162,14 @@ export class Processor {
 
     constructor(private readonly d: ProcessorDeps) {}
 
-    /** A recording started: stop the child that is running; the step is redone later. */
+    /** A recording started (or processing may not run now): stop the child that is running; the step is redone later. */
     yield(): void {
         this.abort?.abort()
+    }
+
+    /** True while this recording is backing off (a retry time that has not come): the next recording may go first. */
+    isWaiting(localId: string): boolean {
+        return (this.sleepUntil.get(localId) ?? 0) > this.d.clock.now()
     }
 
     get cfg(): ProcessConfig {
@@ -186,7 +195,7 @@ export class Processor {
             return await this.runSteps(job, ac.signal)
         } catch (err) {
             if (err instanceof Aborted) return null
-            this.d.log.session(job.tenant, `processing ${job.localId} stopped: ${(err as Error).message.slice(0, 160)}`)
+            this.d.log.session(job.tenant, `processing ${job.localId} stopped: ${safeErrorMessage(err)}`)
             return null
         } finally {
             this.busy = false
@@ -223,7 +232,7 @@ export class Processor {
         if (!brief) return stop()
         const transcript = await this.step(ctx, "transcript", true, () => this.transcriptStep(dir, levels, signal))
         if (!transcript) return stop()
-        const analysis = await this.step(ctx, "analysis", false, () => this.analysisStep(job, levels, brief, transcript))
+        const analysis = await this.step(ctx, "analysis", false, () => this.analysisStep(job, levels, brief, transcript, signal))
         if (!analysis) return stop()
         const encode = await this.step(ctx, "encode", false, () => this.encodeStep(job, dir, levels, master, analysis, signal))
         if (!encode) return stop()
@@ -272,7 +281,7 @@ export class Processor {
                 return null
             }
             st.attempts++
-            st.lastError = (err as Error).message.slice(0, 160)
+            st.lastError = safeErrorMessage(err)
             st.nextAttemptAt = this.d.clock.now() + Math.min(RETRY_BASE_MS * 2 ** (st.attempts - 1), RETRY_MAX_MS)
             this.sleepUntil.set(ctx.job.localId, st.nextAttemptAt)
             this.d.log.session(ctx.job.tenant, `processing ${ctx.job.localId}: step ${name} failed (${st.lastError}); try ${st.attempts} of ${this.cfg.maxAttempts}`)
@@ -334,6 +343,15 @@ export class Processor {
         return segs
     }
 
+    /** Filter graphs go to a file in the work folder (`-filter_complex_script`): a long service has a graph too long for a Windows command line. */
+    private sink(dir: string): FilterSink {
+        return (filter) => {
+            const path = join(dir, "filter-graph.txt")
+            writeFileSync(path, filter)
+            return ["-filter_complex_script", path]
+        }
+    }
+
     private channelName(n: number): string {
         return this.d.config.channels.find((c) => c.number === n)?.name ?? `Ch ${n}`
     }
@@ -350,7 +368,7 @@ export class Processor {
         const splits = (side.splits ?? []).slice().sort((a, b) => a.part - b.part)
         const parts: PartPlan[] = []
         let at = 0
-        let prevEnd: number | null = null
+        let firstWall: number | null = null
         for (const s of splits) {
             const files: Record<number, string> = {}
             for (const f of s.files ?? []) {
@@ -368,18 +386,20 @@ export class Processor {
                 }
             }
             if (dur <= 0) continue
+            // Each part sits where its own wall-clock start puts it, relative to the first part's start; the gaps
+            // (a watchdog restart) stay as silence. Never earlier than the end of the part before it.
             const wallStart = Date.parse(s.startedAt)
-            const wallGap = prevEnd !== null && Number.isFinite(wallStart) ? (wallStart - prevEnd) / 1000 : 0
-            if (wallGap > 1) at += wallGap // a recording gap (watchdog restart) becomes silence, so the timeline stays wall-clock
+            if (Number.isFinite(wallStart)) {
+                if (firstWall === null) firstWall = wallStart
+                at = Math.max(at, (wallStart - firstWall) / 1000)
+            }
             parts.push({ part: s.part, offsetSec: at, durSec: dur, files })
             at += dur
-            const wallEnd = Date.parse(s.endedAt)
-            prevEnd = Number.isFinite(wallEnd) ? wallEnd : wallStart + dur * 1000
         }
         if (!parts.length) throw new Error("no readable audio parts")
         const durationSec = Math.ceil(at)
         const mix = this.cfg.boardMix
-        const out: LevelsFile = { v: 1, durationSec, startedAtMs: job.startedAt, parts, channels: [], peaks4: mix ? new Array<number>(durationSec * 4).fill(0) : null }
+        const out: LevelsFile = { v: 1, durationSec, startedAtMs: firstWall ?? job.startedAt, parts, channels: [], peaks4: mix ? new Array<number>(durationSec * 4).fill(0) : null }
         for (const c of this.d.config.channels) {
             const rms = new Array<number>(durationSec).fill(-120)
             let peak: number | null = null
@@ -429,7 +449,7 @@ export class Processor {
         for (const r of missing) {
             if (signal.aborted) throw new Aborted("aborted")
             await this.produce(r.file!, signal, async (tmp) => {
-                await this.ffmpeg(stemArgs(this.segments(levels, r.number), this.d.config.sound.sampleRate, tmp), signal)
+                await this.ffmpeg(stemArgs(this.segments(levels, r.number), this.d.config.sound.sampleRate, tmp, this.sink(dir)), signal)
             })
         }
         for (const r of out.channels) if (r.kept) this.enqueue(job, "stem", "flac", r.file!, r.number)
@@ -444,7 +464,7 @@ export class Processor {
         if (!existsSync(file)) {
             await this.needSpace(this.rawBytes(levels, [l, r]) * STEM_COMPRESSION_RATIO)
             await this.produce(file, signal, async (tmp) => {
-                await this.ffmpeg(masterArgs(this.segments(levels, l), this.segments(levels, r), this.d.config.sound.sampleRate, tmp), signal)
+                await this.ffmpeg(masterArgs(this.segments(levels, l), this.segments(levels, r), this.d.config.sound.sampleRate, tmp, this.sink(dir)), signal)
             })
         }
         // Measured, not normalised: the master keeps the board's own level.
@@ -486,7 +506,7 @@ export class Processor {
         await this.needSpace(levels.durationSec * 32_000)
         try {
             await this.produce(wav, signal, async (tmp) => {
-                await this.ffmpeg(transcriptInputArgs(chans.map((c) => this.segments(levels, c)), this.d.config.sound.sampleRate, tmp), signal)
+                await this.ffmpeg(transcriptInputArgs(chans.map((c) => this.segments(levels, c)), this.d.config.sound.sampleRate, tmp, this.sink(dir)), signal)
             })
             const segments = await t.transcribe(wav, outBase, signal)
             return { v: 1, engine: t.name, segments }
@@ -499,23 +519,29 @@ export class Processor {
 
     // ── 6. analysis ──────────────────────────────────────────────────────
 
-    private async analysisStep(job: ProcessJob, levels: LevelsFile, brief: BriefFile, transcript: TranscriptFile): Promise<AnalysisFile> {
+    private async analysisStep(job: ProcessJob, levels: LevelsFile, brief: BriefFile, transcript: TranscriptFile, signal: AbortSignal): Promise<AnalysisFile> {
         const cfg = this.cfg
         const all = this.d.config.channels.map((c) => c.number)
         const listed = new Set([...cfg.vocalChannels, ...cfg.lecternChannels, ...(cfg.boardMix ?? [])])
         const band = cfg.bandChannels.length ? cfg.bandChannels : all.filter((n) => !listed.has(n))
         const serviceType = brief.brief?.serviceType ?? job.serviceType
         const b: ServiceBrief | null = brief.brief ? { ...brief.brief, ...(serviceType ? { serviceType } : {}) } : serviceType ? { v: 1, serviceType, rows: [] } : null
-        const result = analyse({
+        const run = this.d.analysisRunner ?? analyseInProcess
+        const result = await run(
+            {
             durationSec: levels.durationSec,
-            startedAtMs: job.startedAt,
+            // Cue times are wall clock; the timeline starts at the first part's start.
+            startedAtMs: levels.startedAtMs,
             eventDate: job.eventDate,
             levels: new Map(levels.channels.map((c) => [c.number, c.rmsDb])),
             cfg: { activeDb: cfg.activeDb, bandChannels: band, vocalChannels: cfg.vocalChannels, lecternChannels: cfg.lecternChannels, liveMin: cfg.liveMin, teachingMinSec: cfg.teachingMinSec, shortTeachingMinSec: cfg.shortTeachingMinSec },
             brief: b,
             cues: brief.cues,
             transcript: transcript.segments,
-        })
+            briefPresent: brief.brief !== null,
+            },
+            { timeoutMs: cfg.analysisTimeoutMs, signal },
+        )
         return { v: 1, durationSec: levels.durationSec, ...result }
     }
 
@@ -523,7 +549,10 @@ export class Processor {
 
     private async encodeStep(job: ProcessJob, dir: string, levels: LevelsFile, master: MasterFile, analysis: AnalysisFile, signal: AbortSignal): Promise<EncodeFile> {
         const masterFile = join(dir, "master.flac")
-        const gainDb = gainDbFor(master.lufs, this.cfg.targetLufs)
+        const mg = mixGainFor(master.lufs, master.truePeakDb, this.cfg.targetLufs, this.cfg.maxMixGainDb)
+        const gainDb = mg.gainDb
+        if (mg.limitedBy) this.d.log.session(job.tenant, `processing ${job.localId}: mix gain limited to ${gainDb} dB by the ${mg.limitedBy === "peak" ? "true peak (kept under -1 dBTP)" : "gain range"}`)
+        if (analysis.items.length > MAX_CLIPS) this.d.log.session(job.tenant, `processing ${job.localId}: ${analysis.items.length - MAX_CLIPS} item(s) beyond the first ${MAX_CLIPS} get no clip and are left out of the manifest`)
         const items = analysis.items.slice(0, MAX_CLIPS)
         await this.needSpace(((levels.durationSec + items.reduce((n, i) => n + (i.endSec - i.startSec), 0)) * 128_000) / 8 + 50e6)
 
@@ -585,6 +614,19 @@ export class Processor {
             ...stems.channels.filter((c) => c.kept).map((c) => ({ key: `stem${c.number}`, kind: "stem" as const, channel: c.number })),
             ...encode.clips.map((c) => ({ key: `clip${c.index}`, kind: "clip" as const, part: c.index })),
         ]
+        // An upload queue item can be lost (queue file edited, restored from a backup): put every named file back.
+        // `enqueue` ignores the ones that are there.
+        const paths: Record<string, [string, string]> = {
+            mix: [join(dir, "mix.mp3"), "mp3"],
+            master: [join(dir, "master.flac"), "flac"],
+            peaks: [join(dir, "peaks.json"), "json"],
+            chapters: [join(dir, "chapters.json"), "json"],
+        }
+        for (const n of names) {
+            const known = paths[n.key]
+            const [path, ext]: [string, string] = known ?? (n.kind === "stem" ? [join(dir, "stems", `ch${pad2(n.channel!)}.flac`), "flac"] : [this.clipPath(dir, n.part!), "mp3"])
+            if (isPlainFile(path)) this.enqueue(job, n.kind, ext, path, n.channel, n.part)
+        }
         const got = new Map<string, ManifestObject>()
         let waiting = false
         for (const n of names) {

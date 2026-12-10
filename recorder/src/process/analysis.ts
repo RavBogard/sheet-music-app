@@ -1,4 +1,4 @@
-import { titleScore } from "./textmatch"
+import { MAX_TITLE_CHARS, titleScore } from "./textmatch"
 import type { BriefCue, BriefRow, ChapterKind, ItemStatus, ManifestChapter, ServiceBrief, TeachingKind } from "../wire"
 
 /**
@@ -25,6 +25,10 @@ export const BAND_MAX_SHARE_IN_TEACHING = 0.15
 export const CUE_LEAD_SEC = 20 // a cue this long before a run's start (or inside its first part) names it
 export const CUE_SPLIT_MARGIN_SEC = 10
 export const PAD_SEC = 0.5
+// Bounds on the title matching, so a long title or a long transcript can never make the analysis slow.
+export const MAX_BLOCK_TEXT_CHARS = 1500
+export const MAX_CUES_PER_BLOCK = 40
+export const MAX_SONG_ROWS = 100
 
 export interface AnalysisConfig {
     activeDb: number
@@ -53,6 +57,10 @@ export interface AnalysisInput {
     brief: ServiceBrief | null
     cues: BriefCue[]
     transcript: TranscriptSegment[] | null
+    /** A brief from the app was present (it is not when the app could not be reached). Nothing is live without one. Default: `brief !== null`. */
+    briefPresent?: boolean
+    /** Soft deadline (epoch ms): after it, title evidence is no longer computed and the rest of the analysis finishes without it. */
+    deadlineMs?: number
 }
 
 export type BlockKind = "music" | "talk"
@@ -226,13 +234,17 @@ interface Scorer {
 }
 
 function makeScorer(blocks: Block[], songs: BriefRow[], inp: AnalysisInput): Scorer {
-    const texts = blocks.map((b) =>
-        (inp.transcript ?? [])
-            .filter((s) => (s.startSec + s.endSec) / 2 >= b.start && (s.startSec + s.endSec) / 2 < b.end)
-            .map((s) => s.text)
-            .join(" ")
-            .slice(0, 6000),
-    )
+    const texts = blocks.map((b) => {
+        let text = ""
+        for (const s of inp.transcript ?? []) {
+            const mid = (s.startSec + s.endSec) / 2
+            if (mid < b.start || mid >= b.end) continue
+            text += (text ? " " : "") + s.text
+            if (text.length >= MAX_BLOCK_TEXT_CHARS) break
+        }
+        return text.slice(0, MAX_BLOCK_TEXT_CHARS)
+    })
+    const late = () => inp.deadlineMs !== undefined && Date.now() > inp.deadlineMs
     const tsCache = new Map<string, number>()
     const cueCache = new Map<string, number>()
     return {
@@ -240,7 +252,7 @@ function makeScorer(blocks: Block[], songs: BriefRow[], inp: AnalysisInput): Sco
             const k = `${row}:${block}`
             let v = tsCache.get(k)
             if (v === undefined) {
-                v = texts[block] ? titleScore(songs[row].title, texts[block]) : 0
+                v = texts[block] && !late() ? titleScore(songs[row].title.slice(0, MAX_TITLE_CHARS * 2), texts[block]) : 0
                 tsCache.set(k, v)
             }
             return v
@@ -251,10 +263,14 @@ function makeScorer(blocks: Block[], songs: BriefRow[], inp: AnalysisInput): Sco
             if (v === undefined) {
                 v = 0
                 const b = blocks[block]
+                let seen = 0
                 for (const cue of inp.cues) {
                     if (!cue.title) continue
                     const at = (cue.atMs - inp.startedAtMs) / 1000
-                    if (at >= b.start - CUE_LEAD_SEC && at < b.start + Math.max(CUE_LEAD_SEC, (b.end - b.start) / 2)) v = Math.max(v, titleScore(songs[row].title, cue.title))
+                    if (at >= b.start - CUE_LEAD_SEC && at < b.start + Math.max(CUE_LEAD_SEC, (b.end - b.start) / 2)) {
+                        if (++seen > MAX_CUES_PER_BLOCK || late()) break
+                        v = Math.max(v, titleScore(songs[row].title.slice(0, MAX_TITLE_CHARS * 2), cue.title.slice(0, MAX_TITLE_CHARS * 2)))
+                    }
                 }
                 cueCache.set(k, v)
             }
@@ -380,31 +396,50 @@ export function alignWithSetlist(blocks: Block[], songs: BriefRow[], inp: Analys
 
 const TEACHING_WORD: Record<TeachingKind, string> = { sermon: "Sermon", bnei_mitzvah: "B'nei Mitzvah speech", short: "Short teaching" }
 
-interface Span {
+interface Piece {
     start: number
     end: number
     lectern: number
     band: number
 }
 
+interface Span extends Piece {
+    /** The talk blocks the span is made of, to measure a part of it. */
+    pieces: Piece[]
+}
+
+/** The span's lectern and band shares over [a, z) only. */
+function clipSpan(pieces: Piece[], a: number, z: number): Piece {
+    let n = 0
+    let l = 0
+    let b = 0
+    for (const p of pieces) {
+        const o = Math.min(z, p.end) - Math.max(a, p.start)
+        if (o > 0) {
+            n += o
+            l += p.lectern * o
+            b += p.band * o
+        }
+    }
+    return { start: a, end: z, lectern: n ? l / n : 0, band: n ? b / n : 0 }
+}
+
 /** Talk blocks with only short pauses between them are one talk. */
 export function talkSpans(blocks: Block[]): Span[] {
-    const spans: Array<{ start: number; end: number; l: number; b: number; n: number }> = []
+    const spans: Array<{ start: number; end: number; pieces: Piece[] }> = []
     for (const b of blocks) {
         if (b.kind !== "talk") continue
         const last = spans[spans.length - 1]
-        const dur = b.end - b.start
         const prevBlockEnd = last ? last.end : -Infinity
         // joined only if no music block sits between them
         const between = blocks.some((x) => x.kind === "music" && x.start >= prevBlockEnd && x.end <= b.start)
+        const piece = { start: b.start, end: b.end, lectern: b.lectern, band: b.band }
         if (last && b.start - last.end <= TALK_JOIN_GAP_SEC && !between) {
-            last.l += b.lectern * dur
-            last.b += b.band * dur
-            last.n += dur
+            last.pieces.push(piece)
             last.end = b.end
-        } else spans.push({ start: b.start, end: b.end, l: b.lectern * dur, b: b.band * dur, n: dur })
+        } else spans.push({ start: b.start, end: b.end, pieces: [piece] })
     }
-    return spans.map((s) => ({ start: s.start, end: s.end, lectern: s.l / Math.max(1, s.n), band: s.b / Math.max(1, s.n) }))
+    return spans.map((s) => ({ ...clipSpan(s.pieces, s.start, s.end), pieces: s.pieces }))
 }
 
 // ── the whole analysis ───────────────────────────────────────────────────
@@ -415,7 +450,10 @@ export function analyse(inp: AnalysisInput): AnalysisResult {
     const items: AnalysisItem[] = []
     const speaker = inp.brief?.speaker
     const rows = inp.brief?.rows ?? []
-    const songRows = rows.filter((r) => r.type === "song")
+    const songRows = rows.filter((r) => r.type === "song").slice(0, MAX_SONG_ROWS)
+    // Without a brief from the app nothing is live: every item waits for a person.
+    const briefPresent = inp.briefPresent ?? inp.brief !== null
+    const isLive = (conf: number) => briefPresent && conf >= cfg.liveMin
     const dur = inp.durationSec
 
     const padded = (bi: number, bj: number) => {
@@ -432,7 +470,7 @@ export function analyse(inp: AnalysisInput): AnalysisResult {
         for (const s of alignWithSetlist(blocks, songRows, inp)) {
             const row = songRows[s.row]
             for (let k = s.bi; k < s.bj; k++) taken.add(k)
-            const live = s.conf >= cfg.liveMin && !s.outOfOrder
+            const live = isLive(s.conf) && !s.outOfOrder
             const reason = s.ts >= STRONG_TITLE ? "title heard or cued" : s.ts >= 0.7 ? "title partly heard or cued" : "placed by setlist order only"
             items.push({
                 kind: "song",
@@ -451,13 +489,18 @@ export function analyse(inp: AnalysisInput): AnalysisResult {
     const chapters: Array<ManifestChapter & { _s: number }> = []
     const used: Record<string, number> = {}
     const spans = cfg.lecternChannels.length ? talkSpans(blocks) : []
-    const isPrayer = (c: BriefCue, a: number, z: number) => {
-        const at = (c.atMs - inp.startedAtMs) / 1000
-        return c.kind === "prayer" && at >= a - 15 && at <= z
-    }
+    const prayerAts = inp.cues.filter((c) => c.kind === "prayer").map((c) => (c.atMs - inp.startedAtMs) / 1000)
+    // A prayer cue inside a long span splits it there: the stretch before is judged on its own.
+    const pieces: Piece[] = []
     for (const sp of spans) {
+        const cuts = prayerAts.filter((at) => at - sp.start >= CUE_SPLIT_MARGIN_SEC && sp.end - at >= CUE_SPLIT_MARGIN_SEC).sort((a, b) => a - b)
+        const edges = [sp.start, ...cuts, sp.end]
+        for (let i = 0; i + 1 < edges.length; i++) pieces.push(clipSpan(sp.pieces, edges[i], edges[i + 1]))
+    }
+    for (const sp of pieces) {
         const len = sp.end - sp.start
-        const prayer = inp.cues.some((c) => isPrayer(c, sp.start, sp.end))
+        // A cue up to 15 s before the piece, or inside it (a cue at its far edge belongs to the next piece).
+        const prayer = prayerAts.some((at) => at >= sp.start - 15 && (at < sp.end || (at === sp.end && !pieces.some((x) => x.start === at))))
         const quiet = sp.band <= BAND_MAX_SHARE_IN_TEACHING
         if (len < cfg.shortTeachingMinSec) continue
         if (!prayer && quiet) {
@@ -472,7 +515,7 @@ export function analyse(inp: AnalysisInput): AnalysisResult {
                 startSec,
                 endSec: r2(Math.min(dur, sp.end + PAD_SEC)),
                 confidence: r3(conf),
-                status: conf >= cfg.liveMin ? "live" : "held",
+                status: isLive(conf) ? "live" : "held",
                 teachingKind: tk,
                 ...(speaker && main ? { speaker } : {}),
                 reason: `lectern speech ${Math.round(len)} s, band quiet, outside any prayer cue`,

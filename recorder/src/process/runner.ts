@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import os from "node:os"
 
 /**
  * Runs an external program (ffmpeg, whisper.cpp). Always an argument array, never a
@@ -38,6 +39,12 @@ export class ExecRunner implements ProcessRunner {
                 child = spawn(file, [...args], { shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] })
             } catch (err) {
                 return resolve({ code: null, stdout: "", stderr: (err as Error).message, timedOut: false, aborted: false })
+            }
+            // Behind the recorder, the mixer and the machine's other work. Best effort: a refusal changes nothing.
+            try {
+                if (child.pid !== undefined) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
+            } catch {
+                /* already gone, or not allowed */
             }
             const tail = (cur: string, chunk: Buffer) => {
                 const next = cur + chunk.toString("utf8")
