@@ -96,3 +96,14 @@ Not confirmed by the research (carried into the plan as checks)
 - Also for the release step: the existing Rehearse featured-take lookup matches by title, so a members-only clip must not be marked featured on a public page.
 - Not done in D1: the Archive is not in the nav (added at switch-on); service types show their raw word in the filter until display names exist.
 - Wording still to confirm with Daniel at the end of the wave: "Other takes", "Open the service", "Open that service in the Archive".
+
+## 2026-12-10, B, D1 and C1 merged; C2 in its fix round
+
+- Merged: PR #112 (B, recorder agent) as `bf8e915c`; PR #113 (D1, archive pages) as `d47c17c1`; PR #114 (C1, processing on the box) as `a769a8a5`. A flaky grid test (`setlist-grid.i18n`, title matched two rows) was fixed on master in `03f2c7e4`.
+- C1 review: three blockers, all fixed before merge (a broken transcription output could put transcript text into a log line sent to the server; the analysis ran on the main loop and could freeze the agent for hours; a teaching could be `live` with no setlist). Second pass: no blocker; the lead fixed its findings in `a024fd25` (worker memory limit, clock-jump guard, raw parts kept until processed, back-off).
+- GATE: with processing configured, raw WAV parts are not uploaded; only the FLAC stems go up, and the raw parts stay on the box for four weeks after processing finishes — proceeded because the design stores FLAC stems and uploading both doubled the night's upload.
+- C1 facts to carry: with no cues and no transcript, no song reaches 0.70, so every song clip is held (the whole service and its chapters are unaffected). Not ported from the old cutter: sung/spoken word tagging, talk trimming, extending a song over later verses. The admin `reprocess` action is still refused. No board-mix pair configured means stems only.
+- To check on the real box (laptop step): the single bundled file starting its own worker; the box's ffmpeg accepting `-filter_complex_script`; memory on a three-hour, 32-channel service.
+- PR #115 (C2: brief, manifest, release rule, members' audio route) reviewed. One blocker: hiding or holding a released clip left its public copy in the public bucket with a one-year cache. Fix round sent (unpublish on hide/hold, one-hour cache, box-written titles never published, removed items held not deleted, web feature choice protected, release race, no recopy).
+- GATE: `releaseRuleOn` is a per-tenant switch in code, off for both tenants; with it off a manifest is stored, every item is held and nothing is copied to the public bucket — proceeded because the plan says the rule is tuned on real services before it is switched on, and switching it on is the launch of public service audio.
+- The Rehearse featured lookup now offers a service clip only when it has a public copy and its service is released and public (it would otherwise have shown titles of members-only clips once such clips existed).
