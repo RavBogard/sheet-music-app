@@ -23,6 +23,13 @@ export class PathFirestore {
         return new FakeCollection(this, name)
     }
 
+    /** Batch read, like Firestore's getAll; `getAllCalls` counts batches. */
+    getAllCalls = 0
+    async getAll(...refs: Array<{ get: () => Promise<unknown> }>) {
+        this.getAllCalls++
+        return Promise.all(refs.map((r) => r.get())) as Promise<never[]>
+    }
+
     async runTransaction<T>(fn: (tx: FakeTx) => Promise<T>): Promise<T> {
         const tx = new FakeTx()
         const out = await fn(tx)

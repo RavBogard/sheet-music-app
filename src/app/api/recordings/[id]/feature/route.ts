@@ -28,7 +28,7 @@ export const POST = createApiHandler<{ id: string }>(async (ctx) => {
     if (!initAdmin()) return apiError("Server not ready", 500, "FIREBASE_NOT_INITIALIZED")
 
     try {
-        const result = await setFeaturedRecording(getFirestore(), ctx.auth.orgId, id)
+        const result = await setFeaturedRecording(getFirestore(), ctx.auth.orgId, id, ctx.auth.uid)
         return NextResponse.json({ ok: true, recordingId: id, ...result })
     } catch (err) {
         if (err instanceof RecordingRefusal) {

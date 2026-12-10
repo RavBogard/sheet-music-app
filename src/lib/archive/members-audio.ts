@@ -63,8 +63,8 @@ export async function membersAudioTarget(id: string): Promise<string | null> {
         const object = await objectFor(orgId, id)
         if (!object) return null
         return await signedReadUrl(bucket, object, MEMBERS_AUDIO_TTL_MS)
-    } catch (err) {
-        logger.warn("[archive] members audio lookup failed", { err: String(err) })
+    } catch {
+        logger.warn("[archive] members audio lookup failed", { code: "members_audio_lookup_failed" })
         return null
     }
 }

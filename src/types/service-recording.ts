@@ -416,5 +416,13 @@ export interface ServiceRecordingReleasePlan {
     orgId: string
     mix?: { name: string; sha256: string }
     items: Record<string, { name: string; sha256: string }>
+    /**
+     * Public names no doc links any more whose delete has not succeeded yet
+     * (an unpublish whose delete failed, a re-cut mix). The next release run
+     * deletes them.
+     */
+    orphans?: string[]
+    /** The release run that last claimed the plan; an older run that finds another id here is superseded. */
+    runId?: string
     updatedAt: string
 }

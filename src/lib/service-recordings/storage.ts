@@ -93,14 +93,28 @@ export async function deleteObject(bucket: string, object: string, generation: s
  * name is chosen by the release step (unguessable, checked against the
  * public-name rule); the source is a stored object name, never a client path.
  * Copying to the same name again (a retried release) writes the same bytes.
+ * Cached for an hour only: an unpublished copy is deleted, and caches must
+ * stop serving it soon after.
  */
+export const PUBLIC_COPY_CACHE_CONTROL = "public, max-age=3600"
+
 export async function copyToPublic(fromBucket: string, object: string, toBucket: string, name: string, contentType: string): Promise<void> {
     if (!initAdmin()) throw new Error("firebase admin not initialised")
     const storage = getStorage()
     await storage
         .bucket(fromBucket)
         .file(object)
-        .copy(storage.bucket(toBucket).file(name), { contentType, cacheControl: "public, max-age=31536000, immutable" })
+        .copy(storage.bucket(toBucket).file(name), { contentType, cacheControl: PUBLIC_COPY_CACHE_CONTROL })
+}
+
+/** The first `bytes` bytes of a stored object (to check what it is before it is published). */
+export async function readObjectHead(bucket: string, object: string, bytes: number): Promise<Uint8Array> {
+    if (!initAdmin()) throw new Error("firebase admin not initialised")
+    const [buf] = await getStorage()
+        .bucket(bucket)
+        .file(object)
+        .download({ start: 0, end: bytes - 1 })
+    return new Uint8Array(buf)
 }
 
 /** A V4 signed read URL for a private object, valid `ttlMs`. GCS serves byte ranges on it. */

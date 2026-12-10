@@ -2,16 +2,22 @@ import "server-only"
 
 import { randomBytes } from "node:crypto"
 
-import type { Firestore } from "firebase-admin/firestore"
+import type { DocumentReference, Firestore } from "firebase-admin/firestore"
 
 import { logger } from "@/lib/logger"
 import { recordingReleaseFor, releaseRuleOnFor } from "@/lib/org/config-code"
 import { rowOrg } from "@/lib/org/membership"
 import { isPlayable } from "@/lib/recordings/featured"
-import { recordingPrivateRef } from "@/lib/service-recordings/manifest"
-import { parsePublicMediaName } from "@/lib/service-recordings/media"
-import { copyToPublic, deleteObject, privateMediaBucket, publicMediaBucket } from "@/lib/service-recordings/storage"
-import { SERVICE_RECORDINGS, nowIso } from "@/lib/service-recordings/store"
+import { AUDIO_HEAD_BYTES, SERVICE_RECORDING_ID_RE, audioHeadMatches, parsePublicMediaName } from "@/lib/service-recordings/media"
+import {
+    copyToPublic,
+    deleteObject,
+    privateMediaBucket,
+    publicMediaBucket,
+    readObjectHead,
+    statObject,
+} from "@/lib/service-recordings/storage"
+import { SERVICE_RECORDINGS, humanEdited, nowIso, recordingPrivateRef, releasePlanRef } from "@/lib/service-recordings/store"
 import type {
     RecordingPrivateMedia,
     ServiceRecording,
@@ -21,7 +27,8 @@ import type {
 
 /**
  * Service recording C2: the release rule. Run at the end of every accepted
- * manifest, and callable on its own (a leader's release, later).
+ * manifest, when a person sets a service clip live again, and callable on its
+ * own (a leader's release, later).
  *
  * - Switch off (`releaseRuleOnFor`): nothing happens; the service stays
  *   `processed` (the manifest already stored every item held).
@@ -29,12 +36,20 @@ import type {
  *   `members`. Nothing is copied to the public bucket, `publicMix` and
  *   `publicMedia` are never written, nothing is marked featured.
  * - `auto` tenant: the service MP3 and each `live` clip are COPIED from the
- *   private bucket to the public bucket under new unguessable names (planned
- *   first, so a retry reuses them). Only when every copy succeeded are the
- *   names linked and the service `released` + `public`, in one transaction
- *   that also gives a song `featured` when it has no playable take yet. Any
- *   copy failure leaves the service `processed` and links nothing; the next
- *   manifest post retries.
+ *   private bucket to the public bucket under new unguessable names. The run
+ *   claims the plan and records the names in it first (in a transaction that
+ *   merges with what is there), so a retry reuses them and nothing unplanned
+ *   is ever written; a name already copied for the same bytes is not copied
+ *   again. A clip or mix whose first bytes are not the audio its extension
+ *   says is never copied (the clip is held). Only when every copy succeeded
+ *   are the names linked and the service `released` + `public`, in one
+ *   transaction that also gives a song `featured` when it has no playable take
+ *   yet. A run that another run superseded links nothing and deletes the
+ *   copies it made that no plan names. Any copy failure leaves the service
+ *   `processed` and links nothing; the next manifest post retries.
+ *
+ * `unpublishItem` takes one clip's public copy away (a person hid or held it,
+ * or a later manifest held it).
  */
 
 export type ReleaseOutcome =
@@ -44,9 +59,8 @@ export type ReleaseOutcome =
 const CONTENT_TYPES: Record<string, string> = { mp3: "audio/mpeg", m4a: "audio/mp4" }
 const RELEASABLE: ReadonlySet<ServiceRecordingState> = new Set(["processed", "released"])
 
-function releasePlanRef(db: Firestore, serviceRecordingId: string) {
-    return db.collection(SERVICE_RECORDINGS).doc(serviceRecordingId).collection("private").doc("release")
-}
+type PlanName = { name: string; sha256: string }
+type Source = { id: string; media: RecordingPrivateMedia; confidence: number; startSec: number; songId: string | null }
 
 /** A new public name: 128 random bits, passes the public-name rule (`<id>.<ext>`, mp3/m4a). */
 function newPublicName(ext: string): string {
@@ -55,12 +69,56 @@ function newPublicName(ext: string): string {
     return name
 }
 
-export async function releaseServiceRecording(db: Firestore, serviceRecordingId: string): Promise<ReleaseOutcome> {
+function readPlan(snap: { exists: boolean; data: () => unknown }, org: string): ServiceRecordingReleasePlan | null {
+    if (!snap.exists) return null
+    const p = snap.data() as ServiceRecordingReleasePlan
+    return p && p.orgId === org ? p : null
+}
+
+/** Every public name a plan holds: items, mix and orphans. */
+function planNames(p: ServiceRecordingReleasePlan | null): Set<string> {
+    if (!p) return new Set()
+    return new Set([...Object.values(p.items ?? {}).map((v) => v.name), ...(p.mix ? [p.mix.name] : []), ...(p.orphans ?? [])])
+}
+
+function without<T extends Record<string, unknown>>(d: T, key: string): T {
+    const out = { ...d }
+    delete out[key]
+    return out
+}
+
+/** Deletes public copies; a failed delete is put back in the plan's orphans for the next run. Never throws. */
+async function deletePublic(db: Firestore, pub: string, serviceRecordingId: string, org: string, names: Iterable<string>, code: string): Promise<void> {
+    const failed: string[] = []
+    for (const name of names) {
+        if (!parsePublicMediaName(name)) continue
+        try {
+            await deleteObject(pub, name, null)
+        } catch {
+            failed.push(name)
+        }
+    }
+    if (!failed.length) return
+    logger.warn("[service-recording] public copy not deleted; retried on the next release run", { code, serviceRecordingId, count: failed.length })
+    const planRef = releasePlanRef(db, serviceRecordingId)
+    try {
+        await db.runTransaction(async (tx) => {
+            const p = readPlan(await tx.get(planRef), org)
+            if (!p) return
+            tx.set(planRef, { ...p, orphans: [...new Set([...(p.orphans ?? []), ...failed])], updatedAt: nowIso() })
+        })
+    } catch {
+        logger.warn("[service-recording] orphan not recorded", { code: "orphan_record_failed", serviceRecordingId })
+    }
+}
+
+export async function releaseServiceRecording(db: Firestore, serviceRecordingId: string, expectedOrg?: string): Promise<ReleaseOutcome> {
     const ref = db.collection(SERVICE_RECORDINGS).doc(serviceRecordingId)
     const snap = await ref.get()
     if (!snap.exists) return { ok: false, error: "not_found" }
     const svc = { ...(snap.data() as ServiceRecording), id: serviceRecordingId }
     const org = svc.orgId
+    if (expectedOrg !== undefined && org !== expectedOrg) return { ok: false, error: "not_found" }
     if (!RELEASABLE.has(svc.state)) return { ok: true, state: svc.state, released: false, reason: "not_ready" }
     if (!releaseRuleOnFor(org)) return { ok: true, state: svc.state, released: false, reason: "rule_off" }
     const seq = typeof svc.manifestSeq === "number" ? svc.manifestSeq : 0
@@ -90,7 +148,7 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
     const clipPrefix = `${org}/service/${serviceRecordingId}/clip/`
     const mixPrefix = `${org}/service/${serviceRecordingId}/mix/`
     const itemsSnap = await db.collection("recordings").where("serviceRecordingId", "==", serviceRecordingId).get()
-    const sources: Array<{ id: string; media: RecordingPrivateMedia; confidence: number; startSec: number; songId: string | null }> = []
+    const sources: Source[] = []
     for (const d of itemsSnap.docs) {
         const r = d.data() as Record<string, unknown>
         if (r.orgId !== org || r.status !== "live") continue
@@ -109,53 +167,98 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
     }
     const mix = svc.mix && svc.mix.object.startsWith(mixPrefix) && CONTENT_TYPES[svc.mix.ext] ? svc.mix : null
 
-    // Plan the names first, so a retried copy reuses them and nothing unplanned is ever written.
+    // 1. Claim the plan and record the names, merged with what is there, before any copy.
+    const runId = randomBytes(8).toString("hex")
     const planRef = releasePlanRef(db, serviceRecordingId)
-    const planSnap = await planRef.get()
-    const prev = planSnap.exists ? (planSnap.data() as ServiceRecordingReleasePlan) : null
-    const plan: ServiceRecordingReleasePlan = { orgId: org, items: {}, updatedAt: at }
-    if (mix) plan.mix = prev?.mix && prev.mix.sha256 === mix.sha256 ? prev.mix : { name: newPublicName(mix.ext), sha256: mix.sha256 }
-    for (const s of sources) {
-        const was = prev?.items?.[s.id]
-        plan.items[s.id] = was && was.sha256 === s.media.sha256 && parsePublicMediaName(was.name) ? was : { name: newPublicName(s.media.ext), sha256: s.media.sha256 }
-    }
-    // Earlier names no longer planned are kept in the plan until they are deleted below.
-    const keepMix = plan.mix ?? prev?.mix
-    await planRef.set({ orgId: org, items: { ...(prev?.items ?? {}), ...plan.items }, ...(keepMix ? { mix: keepMix } : {}), updatedAt: at })
+    const planned = await db.runTransaction(async (tx) => {
+        const s = await tx.get(planRef)
+        if (s.exists && (s.data() as ServiceRecordingReleasePlan).orgId !== org) return null
+        const prev = readPlan(s, org)
+        const items: Record<string, PlanName> = { ...(prev?.items ?? {}) }
+        const orphans = new Set(prev?.orphans ?? [])
+        const reused = new Set<string>()
+        const take = (was: PlanName | undefined, sha256: string, ext: string): PlanName => {
+            if (was && was.sha256 === sha256 && parsePublicMediaName(was.name)) {
+                reused.add(was.name)
+                return was
+            }
+            if (was) orphans.add(was.name) // re-cut: the old copy goes
+            return { name: newPublicName(ext), sha256 }
+        }
+        const mixName = mix ? take(prev?.mix, mix.sha256, mix.ext) : undefined
+        if (!mix && prev?.mix) orphans.add(prev.mix.name)
+        for (const src of sources) items[src.id] = take(prev?.items?.[src.id], src.media.sha256, src.media.ext)
+        const next: ServiceRecordingReleasePlan = { orgId: org, items, ...(mixName ? { mix: mixName } : {}), orphans: [...orphans], runId, updatedAt: at }
+        tx.set(planRef, next)
+        return { next, reused }
+    })
+    if (!planned) return { ok: false, error: "not_found" }
+    const plan = planned.next
 
+    // 2. Copy. A name already copied for the same bytes is not copied again; a file that is not the audio it claims is never copied.
+    const copiedNow: string[] = []
+    const badItems = new Set<string>()
+    let mixOk = !!mix
+    const copyOne = async (object: string, name: string, ext: string): Promise<boolean> => {
+        if (planned.reused.has(name) && (await statObject(pub, name))) return true
+        const head = await readObjectHead(priv, object, AUDIO_HEAD_BYTES)
+        if (!audioHeadMatches(ext, head)) return false
+        await copyToPublic(priv, object, pub, name, CONTENT_TYPES[ext])
+        copiedNow.push(name)
+        return true
+    }
     try {
-        if (mix && plan.mix) await copyToPublic(priv, mix.object, pub, plan.mix.name, CONTENT_TYPES[mix.ext])
-        for (const s of sources) await copyToPublic(priv, s.media.object, pub, plan.items[s.id].name, CONTENT_TYPES[s.media.ext])
-    } catch (err) {
-        logger.warn("[service-recording] release copy failed; the service stays processed", { serviceRecordingId, err: String(err) })
+        if (mix && plan.mix) mixOk = await copyOne(mix.object, plan.mix.name, mix.ext)
+        for (const s of sources) if (!(await copyOne(s.media.object, plan.items[s.id].name, s.media.ext))) badItems.add(s.id)
+    } catch {
+        logger.warn("[service-recording] release copy failed; the service stays processed", { code: "release_copy_failed", serviceRecordingId })
         return { ok: false, error: "copy_failed" }
     }
+    if (!mixOk && mix) logger.warn("[service-recording] mix is not the audio it claims; not published", { code: "mix_not_audio", serviceRecordingId })
+    if (badItems.size) logger.warn("[service-recording] clips are not the audio they claim; held", { code: "clip_not_audio", serviceRecordingId, count: badItems.size })
+    const good = sources.filter((s) => !badItems.has(s.id))
 
-    const songs = [...new Set(sources.flatMap((s) => (s.songId ? [s.songId] : [])))]
+    // 3. Featured: songs of this release with no playable take elsewhere in this tenant (queried outside the transaction, re-read inside).
+    const songs = [...new Set(good.flatMap((s) => (s.songId ? [s.songId] : [])))]
+    const songTakes = new Map<string, DocumentReference[]>()
+    for (const songId of songs) {
+        const takes = await db.collection("recordings").where("songId", "==", songId).get()
+        songTakes.set(
+            songId,
+            takes.docs.filter((t) => rowOrg((t.data() as Record<string, unknown>).orgId) === org).map((t) => t.ref as DocumentReference),
+        )
+    }
+
+    // 4. Link, only if this run still holds the plan and the manifest it read is current.
     const out = await db.runTransaction(async (tx) => {
         const f = await tx.get(ref)
         const fresh = f.exists ? (f.data() as ServiceRecording) : null
         if (!fresh || fresh.orgId !== org) return "not_found" as const
-        if ((fresh.manifestSeq ?? 0) !== seq) return "superseded" as const
+        const p = readPlan(await tx.get(planRef), org)
+        if ((fresh.manifestSeq ?? 0) !== seq || !p || p.runId !== runId) return "superseded" as const
         if (!RELEASABLE.has(fresh.state)) return "not_ready" as const
         // Each item again: a person may have held or hidden it since.
-        const linked: typeof sources = []
+        const linked: Source[] = []
+        const toHold: Array<{ ref: DocumentReference; r: Record<string, unknown> }> = []
         for (const s of sources) {
-            const d = await tx.get(db.collection("recordings").doc(s.id))
+            const dref = db.collection("recordings").doc(s.id) as unknown as DocumentReference
+            const d = await tx.get(dref)
             const r = d.exists ? (d.data() as Record<string, unknown>) : null
-            if (r && r.orgId === org && r.status === "live" && r.serviceRecordingId === serviceRecordingId) linked.push(s)
+            if (!r || r.orgId !== org || r.serviceRecordingId !== serviceRecordingId || r.status !== "live") continue
+            if (badItems.has(s.id)) toHold.push({ ref: dref, r })
+            else linked.push(s)
         }
         // A song is featured only when it has no playable take in this tenant outside this service.
         const featured = new Set<string>()
         for (const songId of songs) {
-            const takes = await tx.get(db.collection("recordings").where("songId", "==", songId))
             let other = false
             let ownFeatured = false
-            for (const t of takes.docs) {
-                const r = t.data() as Record<string, unknown>
-                if (rowOrg(r.orgId) !== org) continue
+            for (const tref of songTakes.get(songId) ?? []) {
+                const t = await tx.get(tref)
+                const r = t.exists ? (t.data() as Record<string, unknown>) : null
+                if (!r || rowOrg(r.orgId) !== org || r.songId !== songId) continue
                 if (r.serviceRecordingId === serviceRecordingId) {
-                    if (r.featured === true && humanSet(r)) ownFeatured = true
+                    if (r.featured === true && humanEdited(r)) ownFeatured = true
                     continue
                 }
                 if (isPlayable({ status: r.status as never })) other = true
@@ -164,39 +267,114 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
             const best = linked.filter((s) => s.songId === songId).sort((a, b) => b.confidence - a.confidence || a.startSec - b.startSec)[0]
             if (best) featured.add(best.id)
         }
-        tx.update(ref, {
-            state: "released",
-            visibility: "public",
-            ...(mix && plan.mix ? { publicMix: plan.mix.name } : {}),
-            releasedAt: fresh.releasedAt ?? at,
-            updatedAt: at,
-        })
+        const base = mixOk && plan.mix ? { ...fresh, publicMix: plan.mix.name } : without(fresh as unknown as Record<string, unknown>, "publicMix")
+        tx.set(ref, { ...base, state: "released", visibility: "public", releasedAt: fresh.releasedAt ?? at, updatedAt: at })
         for (const s of linked) {
             tx.update(db.collection("recordings").doc(s.id), { publicMedia: plan.items[s.id].name, ...(featured.has(s.id) ? { featured: true } : {}) })
+        }
+        for (const h of toHold) {
+            const rest = without(h.r, "publicMedia")
+            tx.set(h.ref, humanEdited(h.r) ? rest : { ...rest, status: "held", featured: false, updatedAt: at })
         }
         return { linked: new Set(linked.map((s) => s.id)) }
     })
     if (out === "not_ready") return { ok: true, state: svc.state, released: false, reason: "not_ready" }
+    if (out === "superseded") {
+        // Delete what this run copied that no plan names any more (names still planned belong to the run that superseded this one).
+        const current = planNames(readPlan(await planRef.get(), org))
+        await deletePublic(db, pub, serviceRecordingId, org, copiedNow.filter((n) => !current.has(n)), "superseded_copy_not_deleted")
+        return { ok: false, error: "superseded" }
+    }
     if (typeof out === "string") return { ok: false, error: out }
 
-    // Public copies no longer linked (an item now held, removed or re-cut, or held by a person meanwhile): deleted, best effort.
-    const final: ServiceRecordingReleasePlan = { orgId: org, items: {}, ...(plan.mix ? { mix: plan.mix } : {}), updatedAt: at }
-    for (const id of out.linked) final.items[id] = plan.items[id]
-    const keep = new Set([...Object.values(final.items).map((v) => v.name), ...(final.mix ? [final.mix.name] : [])])
-    const stale = new Set(
-        [...Object.values(prev?.items ?? {}), ...Object.values(plan.items), ...(prev?.mix ? [prev.mix] : [])].map((v) => v.name).filter((n) => !keep.has(n)),
-    )
-    for (const name of stale) {
-        try {
-            await deleteObject(pub, name, null)
-        } catch (err) {
-            logger.warn("[service-recording] stale public copy not deleted", { serviceRecordingId, err: String(err) })
-        }
-    }
-    await planRef.set(final)
+    // 5. Prune: names no doc links any more (held, removed, re-cut, unpublished) leave the plan, then are deleted.
+    const stale = await db.runTransaction(async (tx) => {
+        const p = readPlan(await tx.get(planRef), org)
+        if (!p || p.runId !== runId) return [] as string[] // a newer run prunes
+        const items: Record<string, PlanName> = {}
+        for (const id of out.linked) if (p.items[id]) items[id] = p.items[id]
+        const mixKept = mixOk && p.mix ? p.mix : undefined
+        const keep = new Set([...Object.values(items).map((v) => v.name), ...(mixKept ? [mixKept.name] : [])])
+        tx.set(planRef, { orgId: org, items, ...(mixKept ? { mix: mixKept } : {}), orphans: [], runId, updatedAt: nowIso() })
+        return [...planNames(p)].filter((n) => !keep.has(n))
+    })
+    await deletePublic(db, pub, serviceRecordingId, org, stale, "stale_copy_not_deleted")
     return { ok: true, state: "released", released: true }
 }
 
-function humanSet(r: Record<string, unknown>): boolean {
-    return (typeof r.editedBy === "string" && r.editedBy !== "") || (r.editedAt !== undefined && r.editedAt !== null)
+export type UnpublishOutcome = { unpublished: boolean }
+
+/**
+ * Takes one service clip's public copy away, in this order: `publicMedia`
+ * leaves the recording, the name leaves the service's release plan (kept as
+ * an orphan until its delete succeeds), then the public object is deleted. A
+ * failed delete is logged by code and retried by the next release run; the
+ * link is already gone. Strict tenant equality: a recording or plan of
+ * another tenant is never touched. A no-op for anything else.
+ */
+export async function unpublishItem(db: Firestore, org: string, recordingId: string): Promise<UnpublishOutcome> {
+    const ref = db.collection("recordings").doc(recordingId)
+    const at = nowIso()
+    const out = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref)
+        const r = snap.exists ? (snap.data() as Record<string, unknown>) : null
+        if (!r || r.orgId !== org) return null
+        const sid = r.serviceRecordingId
+        if (typeof sid !== "string" || !SERVICE_RECORDING_ID_RE.test(sid)) return null
+        const planRef = releasePlanRef(db, sid)
+        const plan = readPlan(await tx.get(planRef), org)
+        const names = new Set<string>()
+        if (typeof r.publicMedia === "string") names.add(r.publicMedia)
+        const planned = plan?.items?.[recordingId]
+        if (planned) names.add(planned.name)
+        if (!names.size) return null
+        if ("publicMedia" in r) tx.set(ref, without(r, "publicMedia"))
+        if (plan) {
+            const items = { ...plan.items }
+            delete items[recordingId]
+            tx.set(planRef, { ...plan, items, orphans: [...new Set([...(plan.orphans ?? []), ...names])], updatedAt: at })
+        }
+        return { sid, names: [...names], hasPlan: !!plan }
+    })
+    if (!out) return { unpublished: false }
+    const pub = publicMediaBucket()
+    if (!pub) {
+        logger.warn("[service-recording] unpublish: public bucket not configured", { code: "unpublish_no_bucket", recordingId })
+        return { unpublished: true }
+    }
+    const deleted: string[] = []
+    for (const name of out.names) {
+        if (!parsePublicMediaName(name)) continue
+        try {
+            await deleteObject(pub, name, null)
+            deleted.push(name)
+        } catch {
+            logger.warn("[service-recording] unpublish: public copy not deleted; retried on the next release run", { code: "unpublish_delete_failed", recordingId })
+        }
+    }
+    if (deleted.length && out.hasPlan) {
+        const planRef = releasePlanRef(db, out.sid)
+        try {
+            await db.runTransaction(async (tx) => {
+                const p = readPlan(await tx.get(planRef), org)
+                if (!p) return
+                tx.set(planRef, { ...p, orphans: (p.orphans ?? []).filter((n) => !deleted.includes(n)), updatedAt: nowIso() })
+            })
+        } catch {
+            logger.warn("[service-recording] unpublish: orphan list not cleared", { code: "unpublish_orphan_clear_failed", recordingId })
+        }
+    }
+    return { unpublished: true }
+}
+
+/**
+ * A person moved a service clip back to `live`: on an `auto` tenant with the
+ * switch on, the release runs again for its service (strict tenant). On a
+ * `members` tenant, or with the switch off, nothing is copied.
+ */
+export async function releaseAfterRelive(db: Firestore, org: string, serviceRecordingId: unknown): Promise<void> {
+    if (typeof serviceRecordingId !== "string" || !SERVICE_RECORDING_ID_RE.test(serviceRecordingId)) return
+    if (recordingReleaseFor(org) !== "auto" || !releaseRuleOnFor(org)) return
+    const r = await releaseServiceRecording(db, serviceRecordingId, org)
+    if (!r.ok) logger.warn("[service-recording] release after relive did not finish", { code: `relive_${r.error}`, serviceRecordingId })
 }

@@ -19,6 +19,11 @@ const store = vi.hoisted(() => ({
     deleted: [] as string[],
     failCopyAt: -1,
     calls: 0,
+    failDelete: false,
+    badHeads: new Set<string>(),
+    /** What the public bucket holds now. */
+    published: new Set<string>(),
+    onCopy: null as null | ((n: number) => Promise<void> | void),
 }))
 
 vi.mock("@/lib/firebase-admin", () => ({ initAdmin: () => true, getFirestore: () => db }))
@@ -39,16 +44,29 @@ vi.mock("@/lib/org/config-code", async (importOriginal) => {
     return { ...real, releaseRuleOnFor: (org: string) => flags.ruleOn.has(org) }
 })
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => null, checkUserRateLimit: async () => null }))
+const roles = vi.hoisted(() => ({}) as Record<string, string>)
+vi.mock("@/lib/org/access", async (importOriginal) => {
+    const real = await importOriginal<typeof import("@/lib/org/access")>()
+    return { ...real, readTenantRole: async (_db: unknown, uid: string, org: string) => roles[`${org}__${uid}`] ?? null }
+})
 vi.mock("@/lib/service-recordings/storage", () => ({
     privateMediaBucket: () => process.env.SERVICE_MEDIA_PRIVATE_BUCKET || null,
     publicMediaBucket: () => process.env.SERVICE_MEDIA_PUBLIC_BUCKET || null,
     copyToPublic: async (from: string, object: string, to: string, name: string, contentType: string) => {
-        if (store.calls++ === store.failCopyAt) throw new Error("gcs copy failed")
+        const n = store.calls++
+        if (n === store.failCopyAt) throw new Error("gcs copy failed")
         store.copies.push({ from, object, to, name, contentType })
+        store.published.add(name)
+        if (store.onCopy) await store.onCopy(n)
     },
     deleteObject: async (_b: string, object: string) => {
+        if (store.failDelete) throw new Error("gcs delete failed /secret/path")
         store.deleted.push(object)
+        store.published.delete(object)
     },
+    statObject: async (_b: string, name: string) => (store.published.has(name) ? { size: 1, crc32c: null, generation: "1" } : null),
+    readObjectHead: async (_b: string, object: string) =>
+        store.badHeads.has(object) ? new Uint8Array([0x3c, 0x68, 0x74, 0x6d, 0x6c, 0, 0, 0]) : new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0, 0, 0]),
     signedReadUrl: async () => "https://signed.example/x",
 }))
 
@@ -195,6 +213,11 @@ beforeEach(() => {
     store.deleted.length = 0
     store.failCopyAt = -1
     store.calls = 0
+    store.failDelete = false
+    store.badHeads.clear()
+    store.published.clear()
+    store.onCopy = null
+    for (const k of Object.keys(roles)) delete roles[k]
     process.env.SERVICE_MEDIA_PRIVATE_BUCKET = "media-private"
     process.env.SERVICE_MEDIA_PUBLIC_BUCKET = "media-public"
     seedRecorder(R1, [CRC, BL])
@@ -405,12 +428,14 @@ describe("POST /api/recorder/manifest: what is written", () => {
         const three = db.read(`recordings/${sid}-i003`)!
         expect(three.trackId).toBeUndefined()
         expect(three.songId).toBeUndefined()
+        expect(three.title).toBe("Untitled take")
         const svc = db.read(`service_recordings/${sid}`)!
         expect(svc.chapters).toEqual([
             { atSec: 0, title: "Music", kind: "other" },
             { atSec: 10, title: "Lecha Dodi", kind: "song", trackId: `t-${CRC}-1` },
-            { atSec: 300, title: "Sermon", kind: "teaching" },
-            { atSec: 1000, title: "Foreign", kind: "song" },
+            // Box text that is not one of its fixed patterns is replaced by the fixed word for the kind.
+            { atSec: 300, title: "Untitled teaching", kind: "teaching" },
+            { atSec: 1000, title: "Untitled take", kind: "song" },
         ])
         // Frozen channel names win; the manifest adds peaks and why a channel was dropped.
         expect(svc.channels).toEqual([
@@ -451,13 +476,16 @@ describe("POST /api/recorder/manifest: what is written", () => {
         m.items = [{ ...m.items[0], confidence: 0.99, status: "live" }]
         expect((await post(m)).status).toBe(200)
         expect(db.read(`recordings/${sid}-i001`)).toEqual(edited)
-        // Item 2 is gone from the corrected manifest and nobody edited it: removed with its private doc.
-        expect(db.read(`recordings/${sid}-i002`)).toBeUndefined()
-        expect(db.read(`recordings/${sid}-i002/private/media`)).toBeUndefined()
-        // An edited item a later manifest no longer names stays.
-        db.seed(`recordings/${sid}-i001`, edited)
-        expect((await post({ ...m, items: [] })).status).toBe(200)
-        expect(db.read(`recordings/${sid}-i001`)).toEqual(edited)
+        // Item 2 is gone from the corrected manifest and nobody edited it: held, never deleted.
+        expect(db.read(`recordings/${sid}-i002`)).toMatchObject({ status: "held", featured: false })
+        expect(db.read(`recordings/${sid}-i002/private/media`)).toBeDefined()
+        // An edited item a later manifest no longer names stays exactly as the person left it.
+        const m2 = manifest(BL)
+        m2.items = [{ ...m2.items[1], startSec: 10, endSec: 200 }]
+        db.seed(`recordings/${sid}-i002`, { ...db.read(`recordings/${sid}-i002`)!, status: "live", editedBy: "leader-1", editedAt: "x" })
+        const editedTwo = db.read(`recordings/${sid}-i002`)!
+        expect((await post(m2)).status).toBe(200)
+        expect(db.read(`recordings/${sid}-i002`)).toEqual(editedTwo)
     })
 
     it("the box's later 'uploaded' on a processed service is a no-op success", async () => {
@@ -565,5 +593,229 @@ describe("the release rule", () => {
         expect((await post(manifest(CRC))).json.state).toBe("processed")
         expect(db.read(`recordings/${sid}-i001`)!.status).toBe("held")
         expect(store.copies).toHaveLength(0)
+    })
+})
+
+describe("C2 fix round", () => {
+    const plan = (sid: string) => db.read(`service_recordings/${sid}/private/release`) as { items: Record<string, { name: string }>; mix?: { name: string }; orphans?: string[]; runId?: string } | undefined
+    const setStatus = async (uid: string, org: string, recordingId: string, status: "live" | "hidden") => {
+        const { updateRecordingTool } = await import("@/lib/mcp/tools/recordings")
+        return updateRecordingTool(uid, { recordingId, status, dryRun: false }, org) as Promise<Record<string, unknown>>
+    }
+    /** crc, switch on, the default manifest posted: item 1 released with a public copy. */
+    async function releasedCrc() {
+        flags.ruleOn.add(CRC)
+        roles[`${CRC}__lead`] = "band_leader"
+        roles[`${BL}__bl`] = "band_leader"
+        const sid = seedService(CRC)
+        expect((await post(manifest(CRC))).status).toBe(200)
+        const name = db.read(`recordings/${sid}-i001`)!.publicMedia as string
+        expect(parsePublicMediaName(name)).not.toBeNull()
+        return { sid, id: `${sid}-i001`, name }
+    }
+
+    it("hiding a released crc clip via update_recording: publicMedia gone, out of the plan, the public object deleted", async () => {
+        const { sid, id, name } = await releasedCrc()
+        // Another tenant's leader cannot reach it.
+        expect(JSON.stringify(await setStatus("bl", BL, id, "hidden"))).toContain("recording_not_found")
+        expect(store.deleted).toEqual([])
+        const r = await setStatus("lead", CRC, id, "hidden")
+        expect(r.ok).toBe(true)
+        const rec = db.read(`recordings/${id}`)!
+        expect(rec.status).toBe("hidden")
+        expect(rec.publicMedia).toBeUndefined()
+        expect(rec.editedBy).toBe("lead")
+        expect(plan(sid)!.items[id]).toBeUndefined()
+        expect(plan(sid)!.orphans ?? []).toEqual([])
+        expect(store.deleted).toEqual([name])
+    })
+
+    it("a failed delete on hide is logged by code and retried by the next release run; the link is already gone", async () => {
+        const { logger } = await import("@/lib/logger")
+        const { sid, id, name } = await releasedCrc()
+        vi.mocked(logger.warn).mockClear()
+        store.failDelete = true
+        await setStatus("lead", CRC, id, "hidden")
+        expect(db.read(`recordings/${id}`)!.publicMedia).toBeUndefined()
+        expect(plan(sid)!.orphans).toEqual([name])
+        const logged = JSON.stringify(vi.mocked(logger.warn).mock.calls)
+        expect(logged).toContain("unpublish_delete_failed")
+        expect(logged).not.toContain("/secret/path")
+        store.failDelete = false
+        expect((await post(manifest(CRC))).status).toBe(200)
+        expect(store.deleted).toContain(name)
+        expect(plan(sid)!.orphans ?? []).toEqual([])
+        expect(db.read(`recordings/${id}`)!.status).toBe("hidden") // the person's change stands
+    })
+
+    it("setting the clip live again re-releases it on crc; on brotherslazaroff nothing is copied", async () => {
+        const { id } = await releasedCrc()
+        await setStatus("lead", CRC, id, "hidden")
+        store.copies.length = 0
+        await setStatus("lead", CRC, id, "live")
+        const rec = db.read(`recordings/${id}`)!
+        expect(rec.status).toBe("live")
+        expect(parsePublicMediaName(rec.publicMedia as string)).not.toBeNull()
+        expect(store.copies.map((c) => c.object)).toEqual([objectsOf(CRC).clip1.object])
+
+        flags.ruleOn.add(BL)
+        roles[`${BL}__bl`] = "band_leader"
+        const bl = seedService(BL)
+        expect((await post(manifest(BL))).status).toBe(200)
+        db.seed(`recordings/${bl}-i001`, { ...db.read(`recordings/${bl}-i001`)!, status: "live" })
+        store.copies.length = 0
+        await setStatus("bl", BL, `${bl}-i001`, "hidden")
+        await setStatus("bl", BL, `${bl}-i001`, "live")
+        expect(store.copies).toHaveLength(0)
+        expect(everything()).not.toMatch(/publicMedia":"[^"]*","serviceRecordingId":"srec-0000000000000000b001/)
+        expect(db.read(`recordings/${bl}-i001`)!.publicMedia).toBeUndefined()
+    })
+
+    it("box text: an unmatched item gets the fixed kind word and is held; teaching titles only in the box's pattern; channels with no frozen name are numbered", async () => {
+        flags.ruleOn.add(CRC)
+        const sid = seedService(CRC)
+        const o = objectsOf(CRC)
+        const m = manifest(CRC)
+        m.items = [
+            { kind: "song", title: "Visit evil.example", startSec: 10, endSec: 100, confidence: 0.99, status: "live", clip: o.clip1 },
+            { kind: "teaching", title: "Sermon 2026-12-11", startSec: 200, endSec: 300, confidence: 0.9, status: "live", teachingKind: "sermon", clip: o.clip2 },
+            { kind: "teaching", title: "Call 555-0100 now", startSec: 400, endSec: 500, confidence: 0.9, status: "live", teachingKind: "short", clip: o.clip3 },
+        ]
+        m.chapters = [
+            { atSec: 0, title: "Spoken", kind: "other" },
+            { atSec: 5, title: "Buy things", kind: "other" },
+            { atSec: 200, title: "Sermon 2026-12-11", kind: "teaching" },
+            { atSec: 210, title: "Sermon 2026-12-10", kind: "teaching" },
+        ]
+        m.channels = [...m.channels, { number: 3, name: "Box words", kept: false, droppedReason: "config", peakDb: null }]
+        expect((await post(m)).status).toBe(200)
+        expect(db.read(`recordings/${sid}-i001`)).toMatchObject({ title: "Untitled take", status: "held" })
+        expect(db.read(`recordings/${sid}-i002`)).toMatchObject({ title: "Sermon 2026-12-11", status: "live" })
+        expect(db.read(`recordings/${sid}-i003`)).toMatchObject({ title: "Untitled teaching", status: "held" })
+        const svc = db.read(`service_recordings/${sid}`)!
+        expect((svc.chapters as Array<{ title: string }>).map((c) => c.title)).toEqual(["Spoken", "Chapter", "Sermon 2026-12-11", "Untitled teaching"])
+        expect((svc.channels as Array<{ number: number; name: string }>).find((c) => c.number === 3)!.name).toBe("Channel 3")
+        expect(everything()).not.toMatch(/evil\.example|555-0100|Buy things|Box words/)
+    })
+
+    it("after release: a removed item is held (never deleted) and unpublished; an empty manifest is refused; an identical repost copies nothing", async () => {
+        flags.ruleOn.add(CRC)
+        const sid = seedService(CRC)
+        const m = manifest(CRC)
+        m.items[1] = { ...m.items[1], status: "live" }
+        expect((await post(m)).status).toBe(200)
+        const two = db.read(`recordings/${sid}-i002`)!.publicMedia as string
+        expect(parsePublicMediaName(two)).not.toBeNull()
+        // Identical repost: 200, nothing copied again.
+        store.copies.length = 0
+        expect((await post(m)).status).toBe(200)
+        expect(store.copies).toHaveLength(0)
+        expect(db.read(`recordings/${sid}-i002`)!.publicMedia).toBe(two)
+        // A corrected manifest without item 2.
+        const shorter = { ...m, items: [m.items[0]] }
+        expect((await post(shorter)).status).toBe(200)
+        const rec = db.read(`recordings/${sid}-i002`)!
+        expect(rec).toMatchObject({ status: "held", featured: false })
+        expect(rec.publicMedia).toBeUndefined()
+        expect(db.read(`recordings/${sid}-i002/private/media`)).toBeDefined()
+        expect(store.deleted).toContain(two)
+        // Zero items for a service that has items: refused, nothing changes.
+        const snapshot = recs(sid)
+        expect(await post({ ...m, items: [] })).toMatchObject({ status: 409, json: { error: "empty_manifest" } })
+        expect(recs(sid)).toEqual(snapshot)
+    })
+
+    it("the web feature route's write stamps the person, so a later manifest leaves it", async () => {
+        const { id } = await releasedCrc()
+        const { setFeaturedRecording } = await import("@/lib/recordings/featured-server")
+        db.seed(`recordings/${id}`, { ...db.read(`recordings/${id}`)!, featured: false })
+        await setFeaturedRecording(db as never, CRC, id, "leader-web")
+        const after = db.read(`recordings/${id}`)!
+        expect(after).toMatchObject({ featured: true, editedBy: "leader-web" })
+        expect(typeof after.editedAt).toBe("string")
+        const m = manifest(CRC)
+        m.items[0] = { ...m.items[0], status: "held" }
+        expect((await post(m)).status).toBe(200)
+        expect(db.read(`recordings/${id}`)).toMatchObject({ status: "live", featured: true, editedBy: "leader-web" })
+    })
+
+    async function processedWithLiveClip() {
+        const sid = seedService(CRC)
+        expect((await post(manifest(CRC))).status).toBe(200) // switch off: processed, all held
+        db.seed(`recordings/${sid}-i001`, { ...db.read(`recordings/${sid}-i001`)!, status: "live" })
+        flags.ruleOn.add(CRC)
+        const { releaseServiceRecording } = await import("@/lib/service-recordings/release")
+        return { sid, release: () => releaseServiceRecording(db as never, sid) }
+    }
+
+    it("race: a superseded run links nothing and deletes the copies it made that no plan names", async () => {
+        const { sid, release } = await processedWithLiveClip()
+        store.onCopy = (n) => {
+            // Another run claimed the plan and pruned it while this one copied.
+            if (n === 0) db.seed(`service_recordings/${sid}/private/release`, { orgId: CRC, items: {}, orphans: [], runId: "newer", updatedAt: "x" })
+        }
+        expect(await release()).toEqual({ ok: false, error: "superseded" })
+        expect(db.read(`service_recordings/${sid}`)!.publicMix).toBeUndefined()
+        expect(db.read(`recordings/${sid}-i001`)!.publicMedia).toBeUndefined()
+        expect(store.deleted.sort()).toEqual(store.copies.map((c) => c.name).sort())
+        expect(store.copies).toHaveLength(2)
+    })
+
+    it("race: names a newer run still plans are left to it, and the plan is merged in a transaction, not overwritten", async () => {
+        const { sid, release } = await processedWithLiveClip()
+        store.onCopy = (n) => {
+            if (n !== 0) return
+            const p = plan(sid)!
+            db.seed(`service_recordings/${sid}/private/release`, { ...p, runId: "newer" })
+        }
+        expect(await release()).toEqual({ ok: false, error: "superseded" })
+        expect(store.deleted).toEqual([])
+        // A name another writer adds while a run copies (an unpublish's orphan) is kept and then deleted by the run's prune.
+        store.published.clear() // the bucket lost them: this run copies again
+        store.onCopy = (n) => {
+            if (n !== 0) return
+            const p = plan(sid)!
+            db.seed(`service_recordings/${sid}/private/release`, { ...p, orphans: [...(p.orphans ?? []), "aaaaaaaaaaaaaaaa.mp3"] })
+        }
+        store.copies.length = 0
+        store.calls = 0
+        expect(await release()).toMatchObject({ ok: true, released: true })
+        expect(store.deleted).toContain("aaaaaaaaaaaaaaaa.mp3")
+        expect(plan(sid)!.orphans).toEqual([])
+        // No public copy is left that no doc links.
+        const linked = new Set([db.read(`service_recordings/${sid}`)!.publicMix, ...recs(sid).map(([, d]) => d.publicMedia)].filter(Boolean))
+        const alive = [...new Set(store.copies.map((c) => c.name))].filter((n) => !store.deleted.includes(n))
+        for (const n of alive) expect(linked.has(n)).toBe(true)
+    })
+
+    it("a clip or mix that is not the audio it claims is never published; the clip is held", async () => {
+        flags.ruleOn.add(CRC)
+        const sid = seedService(CRC)
+        store.badHeads.add(objectsOf(CRC).clip1.object)
+        store.badHeads.add(objectsOf(CRC).mix.object)
+        expect((await post(manifest(CRC))).status).toBe(200)
+        expect(store.copies).toHaveLength(0)
+        const rec = db.read(`recordings/${sid}-i001`)!
+        expect(rec.status).toBe("held")
+        expect(rec.publicMedia).toBeUndefined()
+        expect(db.read(`service_recordings/${sid}`)!.publicMix).toBeUndefined()
+    })
+
+    it("a body with no Content-Length is read only up to the cap", async () => {
+        const { readCappedJson } = await import("@/lib/service-recordings/device-auth")
+        let pulled = 0
+        const chunk = new Uint8Array(64 * 1024).fill(0x20)
+        const body = new ReadableStream<Uint8Array>({
+            pull(c) {
+                pulled++
+                if (pulled > 320) c.close()
+                else c.enqueue(chunk)
+            },
+        })
+        const r = new NextRequest("https://centralreform.live/api/recorder/manifest", { method: "POST", body, duplex: "half" } as never)
+        expect(r.headers.get("content-length")).toBeNull()
+        const out = await readCappedJson(r, 256 * 1024)
+        expect((out as Response).status).toBe(413)
+        expect(pulled).toBeLessThan(10)
     })
 })

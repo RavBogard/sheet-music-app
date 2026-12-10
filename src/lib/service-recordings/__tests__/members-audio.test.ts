@@ -16,6 +16,7 @@ const who = vi.hoisted(() => ({
     user: null as null | { uid: string; isMember: boolean; orgId: string },
     off: new Set<string>(),
     signed: [] as Array<{ bucket: string; object: string; ttlMs: number }>,
+    signFails: false,
 }))
 
 vi.mock("@/lib/firebase-admin", () => ({ initAdmin: () => true, getFirestore: () => db }))
@@ -37,6 +38,7 @@ vi.mock("@/lib/service-recordings/storage", () => ({
     privateMediaBucket: () => "media-private",
     publicMediaBucket: () => "media-public",
     signedReadUrl: async (bucket: string, object: string, ttlMs: number) => {
+        if (who.signFails) throw new Error(`signing failed for ${bucket}/${object}`)
         who.signed.push({ bucket, object, ttlMs })
         return `https://storage.googleapis.com/${bucket}/${object}?X-Goog-Signature=abc`
     },
@@ -165,5 +167,34 @@ describe("the Rehearse featured lookup (featured-server)", () => {
         // The same clip on a members-visibility service: gone.
         db.seed(`service_recordings/${SID[CRC]}`, { ...db.read(`service_recordings/${SID[CRC]}`)!, visibility: "members" })
         expect(await getFeaturedForSongs(db as never, CRC, [`song-${CRC}`])).toEqual({})
+    })
+})
+
+describe("C2 fix round", () => {
+    it("a failed lookup is logged by a short code, never the error text (it can hold a storage path)", async () => {
+        const { logger } = await import("@/lib/logger")
+        const warn = vi.mocked(logger.warn)
+        warn.mockClear()
+        who.host = BL
+        who.user = member(BL)
+        who.signFails = true
+        try {
+            expect((await get(`${BL}-live`)).status).toBe(404)
+        } finally {
+            who.signFails = false
+        }
+        expect(warn).toHaveBeenCalled()
+        const logged = JSON.stringify(warn.mock.calls)
+        expect(logged).toContain("members_audio_lookup_failed")
+        expect(logged).not.toMatch(/\/service\/|signing failed/)
+    })
+
+    it("the featured lookup reads every service it needs in one batch", async () => {
+        const { getFeaturedForSongs } = await import("@/lib/recordings/featured-server")
+        db.seed(`recordings/${CRC}-live`, { ...db.read(`recordings/${CRC}-live`)!, publicMedia: "fedcba9876543210.mp3" })
+        db.seed(`recordings/${CRC}-unrel`, { ...db.read(`recordings/${CRC}-unrel`)!, publicMedia: "0123456789abcdef.mp3" })
+        const before = db.getAllCalls
+        expect(await getFeaturedForSongs(db as never, CRC, [`song-${CRC}`])).toEqual({ [`song-${CRC}`]: { id: `${CRC}-live`, title: "Lecha Dodi", url: "/media/fedcba9876543210.mp3" } })
+        expect(db.getAllCalls - before).toBe(1)
     })
 })

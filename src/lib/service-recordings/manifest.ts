@@ -3,10 +3,12 @@ import "server-only"
 import type { Firestore } from "firebase-admin/firestore"
 import { z } from "zod"
 
+import { S as ARCHIVE_WORDS } from "@/lib/archive/ui-strings"
 import { releaseRuleOnFor } from "@/lib/org/config-code"
 import { cleanTitle, loadServiceSetlist, type ServiceSetlist } from "@/lib/service-recordings/brief"
 import { MAX_CHANNEL, SERVICE_RECORDING_ID_RE } from "@/lib/service-recordings/media"
-import { SERVICE_RECORDINGS, STEMS, nowIso } from "@/lib/service-recordings/store"
+import { unpublishItem } from "@/lib/service-recordings/release"
+import { SERVICE_RECORDINGS, STEMS, humanEdited, nowIso, recordingPrivateRef } from "@/lib/service-recordings/store"
 import { CRC32C_RE, SHA256_RE } from "@/lib/service-recordings/upload"
 import type {
     Recorder,
@@ -165,13 +167,29 @@ export function serviceItemIngestKey(serviceRecordingId: string, index: number):
     return `svc:${serviceRecordingId}:${index + 1}`
 }
 
-export function recordingPrivateRef(db: Firestore, recordingId: string) {
-    return db.collection("recordings").doc(recordingId).collection("private").doc("media")
-}
+export { humanEdited, recordingPrivateRef }
 
-/** A person changed this item (status, song, featured): no manifest may overwrite it. */
-export function humanEdited(d: Record<string, unknown> | undefined): boolean {
-    return !!d && ((typeof d.editedBy === "string" && d.editedBy !== "") || (d.editedAt !== undefined && d.editedAt !== null))
+/**
+ * Words the box may write itself. Free text from the box is never stored: an
+ * item or chapter that matches no setlist row gets a fixed word, unless its
+ * title is one of the box's own fixed patterns (a teaching: its kind word and
+ * the service date, as recorder/src/process/analysis.ts writes it; a gap
+ * chapter: "Music" or "Spoken").
+ */
+const TEACHING_WORD: Record<string, string> = { sermon: "Sermon", bnei_mitzvah: "B'nei Mitzvah speech", short: "Short teaching" }
+const GAP_CHAPTER_TITLES: ReadonlySet<string> = new Set(["Music", "Spoken"])
+const CHAPTER_WORD: Record<string, string> = { song: ARCHIVE_WORDS.untitledTake, teaching: ARCHIVE_WORDS.untitledTeaching, other: "Chapter" }
+
+/** The box's teaching title when it is exactly `<kind word> <service date>` (optionally ` (n)`), else null. */
+function boxTeachingTitle(title: string, eventDate: string, teachingKind?: string): string | null {
+    const t = cleanTitle(title)
+    const words = teachingKind ? [TEACHING_WORD[teachingKind]] : Object.values(TEACHING_WORD)
+    for (const w of words) {
+        if (!w) continue
+        const rest = t.startsWith(`${w} `) ? t.slice(w.length + 1) : null
+        if (rest !== null && /^\d{4}-\d{2}-\d{2}(?: \([1-9]\d?\))?$/.test(rest) && rest.slice(0, 10) === eventDate) return t
+    }
+    return null
 }
 
 function sameObject(stored: ServiceMediaObject | undefined, m: ManifestObject): boolean {
@@ -207,17 +225,19 @@ function planRecords(svc: ServiceRecording, m: ParsedManifest, setlist: ServiceS
         let songId: string | undefined
         if (it.songId) songId = row ? (row.songId === it.songId ? it.songId : undefined) : songIds.has(it.songId) ? it.songId : undefined
         const speaker = it.kind === "teaching" && it.speaker && setlist.rabbi && cleanTitle(it.speaker, 80) === setlist.rabbi ? setlist.rabbi : undefined
-        const fallback = it.kind === "teaching" ? "Teaching" : "Song"
+        // No setlist row: the box's title is never kept (a teaching keeps only its fixed pattern), and the item is held.
+        const boxTitle = row ? null : it.kind === "teaching" ? boxTeachingTitle(it.title, svc.eventDate, it.teachingKind) : null
+        const unmatched = !row && boxTitle === null
         const clip = clips[i]
         const id = serviceItemId(svc.id, i)
         const doc: Record<string, unknown> = {
             orgId: svc.orgId,
             kind: it.kind,
-            title: row?.title ?? (cleanTitle(it.title) || fallback),
+            title: row?.title ?? boxTitle ?? (it.kind === "teaching" ? ARCHIVE_WORDS.untitledTeaching : ARCHIVE_WORDS.untitledTake),
             serviceRecordingId: svc.id,
             ...(row ? { trackId: row.trackId } : {}),
             ...(songId ? { songId } : {}),
-            status: forceHeld ? "held" : it.status,
+            status: forceHeld || unmatched ? "held" : it.status,
             featured: false,
             source: { startSec: it.startSec, endSec: it.endSec, serviceDate: svc.eventDate, confidence: it.confidence },
             ingestKey: serviceItemIngestKey(svc.id, i),
@@ -238,7 +258,9 @@ function planRecords(svc: ServiceRecording, m: ParsedManifest, setlist: ServiceS
     })
     const chapters: ServiceRecordingChapter[] = m.chapters.map((c) => {
         const row = c.trackId ? setlist.byTrack.get(c.trackId) : undefined
-        const t = row?.title ?? (cleanTitle(c.title) || c.kind)
+        const own = cleanTitle(c.title)
+        const boxWord = c.kind === "teaching" ? boxTeachingTitle(own, svc.eventDate) : c.kind === "other" && GAP_CHAPTER_TITLES.has(own) ? own : null
+        const t = row?.title ?? boxWord ?? CHAPTER_WORD[c.kind]
         return { atSec: c.atSec, title: t, kind: c.kind, ...(row ? { trackId: row.trackId } : {}) }
     })
     const frozen = new Map((svc.channels ?? []).map((c) => [c.number, c]))
@@ -246,7 +268,8 @@ function planRecords(svc: ServiceRecording, m: ParsedManifest, setlist: ServiceS
         const was = frozen.get(c.number)
         return {
             number: c.number,
-            name: was?.name || cleanTitle(c.name, 40) || `Channel ${c.number}`,
+            // The frozen name, else a fixed word: the box's own name is never stored.
+            name: was?.name || `Channel ${c.number}`,
             ...(was?.inputId ? { inputId: was.inputId } : {}),
             kept: c.kept,
             ...(c.peakDb !== null ? { peak: c.peakDb } : {}),
@@ -294,15 +317,19 @@ export async function acceptManifest(db: Firestore, recorder: Recorder, m: Parse
     const newIds = new Set(plan.items.map((p) => p.id))
     const at = nowIso()
 
-    return db.runTransaction(async (tx) => {
+    const outcome = await db.runTransaction(async (tx) => {
         const freshSnap = await tx.get(ref)
         const fresh = freshSnap.exists ? (freshSnap.data() as ServiceRecording) : null
-        if (!fresh || fresh.recorderId !== recorder.id || fresh.orgId !== m.tenant) return refuse("not_found", 404)
-        if (!MANIFEST_STATES.has(fresh.state)) return refuse("state_locked", 409)
+        if (!fresh || fresh.recorderId !== recorder.id || fresh.orgId !== m.tenant) return { outcome: refuse("not_found", 404), unpublish: [] as string[] }
+        if (!MANIFEST_STATES.has(fresh.state)) return { outcome: refuse("state_locked", 409), unpublish: [] as string[] }
         const existingSnap = await tx.get(db.collection("recordings").where("serviceRecordingId", "==", svc.id))
         const existing = new Map<string, Record<string, unknown>>()
         for (const d of existingSnap.docs) existing.set(d.id, d.data() as Record<string, unknown>)
+        // A manifest with no items for a service that already has items is refused, never applied.
+        const ours = [...existing.values()].some((d) => d.orgId === svc.orgId)
+        if (plan.items.length === 0 && ours) return { outcome: refuse("empty_manifest", 409), unpublish: [] as string[] }
 
+        const unpublish: string[] = []
         let written = 0
         let keptEdited = 0
         let removed = 0
@@ -319,17 +346,22 @@ export async function acceptManifest(db: Firestore, recorder: Recorder, m: Parse
             }
             tx.set(db.collection("recordings").doc(p.id), { ...p.doc, createdAt: typeof prev?.createdAt === "string" ? prev.createdAt : at, updatedAt: at })
             tx.set(recordingPrivateRef(db, p.id), p.media)
+            if (typeof prev?.publicMedia === "string" && p.doc.status !== "live") unpublish.push(p.id)
             written++
             if (p.doc.status === "live") live++
             else held++
         }
-        // Items of an earlier manifest that this one no longer names: removed unless a person edited them.
+        // Items of an earlier manifest that this one no longer names: never deleted. They are held (and
+        // unpublished below) unless a person edited them; then they are left as they are.
         for (const [id, prev] of existing) {
             if (newIds.has(id) || prev.orgId !== svc.orgId || humanEdited(prev)) continue
             if (typeof prev.ingestKey !== "string" || !prev.ingestKey.startsWith(`svc:${svc.id}:`)) continue
-            tx.delete(db.collection("recordings").doc(id))
-            tx.delete(recordingPrivateRef(db, id))
+            if (prev.status !== "held" || prev.featured === true) {
+                tx.set(db.collection("recordings").doc(id), { ...prev, status: "held", featured: false, updatedAt: at })
+            }
+            if (typeof prev.publicMedia === "string") unpublish.push(id)
             removed++
+            held++
         }
         const seq = (typeof fresh.manifestSeq === "number" ? fresh.manifestSeq : 0) + 1
         const counts = fresh.counts ?? { stems: 0, bytes: 0 }
@@ -343,6 +375,9 @@ export async function acceptManifest(db: Firestore, recorder: Recorder, m: Parse
             manifestAt: at,
             updatedAt: at,
         })
-        return { ok: true as const, serviceRecordingId: svc.id, seq, written, keptEdited, removed }
+        return { outcome: { ok: true as const, serviceRecordingId: svc.id, seq, written, keptEdited, removed }, unpublish }
     })
+    // Every item this manifest took off `live`: its public copy goes (publicMedia, plan, object).
+    for (const id of outcome.unpublish) await unpublishItem(db, svc.orgId, id)
+    return outcome.outcome
 }

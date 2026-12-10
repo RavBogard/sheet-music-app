@@ -19,6 +19,7 @@ import {
     recordingFromDoc,
     setFeaturedRecording,
 } from "@/lib/recordings/featured-server"
+import { releaseAfterRelive, unpublishItem } from "@/lib/service-recordings/release"
 
 /**
  * Recordings 2026-11: `list_recordings` (read, any member) and
@@ -335,8 +336,13 @@ export async function updateRecordingTool(
             patch.editedAt = new Date().toISOString()
         }
         if (Object.keys(patch).length > 0) await ref.update(patch)
+        // Service recording C2: a service clip moved off live loses its public copy; one moved back to live
+        // is released again (auto tenant, switch on; nothing is copied on a members tenant).
+        const serviceClip = typeof data.serviceRecordingId === "string" && data.orgId === org
+        if (serviceClip && after.status !== "live") await unpublishItem(db, org, recordingId)
+        if (serviceClip && after.status === "live" && before.status !== "live") await releaseAfterRelive(db, org, data.serviceRecordingId)
         let unset: string[] | undefined
-        if (args.featured === true) unset = (await setFeaturedRecording(db, org, recordingId)).unset
+        if (args.featured === true) unset = (await setFeaturedRecording(db, org, recordingId, uid)).unset
         logger.info("[mcp] update_recording committed", { uid, org, recordingId, patch, featured: args.featured === true })
         return { ok: true, dryRun: false, applied: true, recordingId, before, after, ...(unset ? { unset } : {}) }
     } catch (err) {
