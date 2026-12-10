@@ -205,7 +205,7 @@ footer{padding:36px 0 60px;color:var(--muted);font-size:.88rem}
 
 <section id="to-do">
   <h2>Your to-do list</h2>
-  <p class="sub">Seven things, in order. Steps 1, 5, 6 and 7 can start today and cost nothing.</p>
+  <p class="sub">Seven things. Step 7 is done and building has started. Steps 5 and 6 cost nothing and are worth doing now; steps 1 to 4 are for the laptop, which comes last.</p>
   <div class="card">
     <div class="step"><div class="tag">1</div><div>
       <h3>Pick the laptop and send me its make and model <span class="pill you">You</span></h3>
@@ -237,8 +237,8 @@ footer{padding:36px 0 60px;color:var(--muted);font-size:.88rem}
       <p>They are in <a href="#two-places">Two places</a>. His answers decide what his recorder is and whether it costs anything.</p>
     </div></div>
     <div class="step"><div class="tag">7</div><div>
-      <h3>Tell me to start building <span class="pill you">You</span></h3>
-      <p>The app's side needs no hardware, so it can start the day you say go.</p>
+      <h3>Tell me to start building <span class="pill you">You</span> <span class="pill cl">Done</span></h3>
+      <p>You approved this on 10 December and building has started. Everything that needs no hardware is built first, so the laptop comes last and steps 1 to 4 are not holding anything up yet.</p>
     </div></div>
     <div class="step"><div class="tag">Then</div><div>
       <h3>One setup session on the laptop <span class="pill cl">Claude</span> <span class="pill booth">Booth</span></h3>
@@ -513,31 +513,39 @@ footer{padding:36px 0 60px;color:var(--muted);font-size:.88rem}
 
 <section id="build-order">
   <h2>Build order</h2>
-  <p class="sub">Every week not recorded is lost, so recording and storing come first. Publishing is then built on real recordings. Every step covers both the synagogue and Brothers Lazaroff.</p>
+  <p class="sub">As approved on 10 December: everything that needs no hardware is built first, and the laptop comes last. Every step covers both the synagogue and Brothers Lazaroff.</p>
   <div class="card">
-    <div class="step"><div class="tag">Step 0</div><div>
-      <h3>Your to-do list <span class="pill you">You</span> <span class="pill booth">Booth</span></h3>
-      <p>The laptop, the licences, the Tailscale account, the first booth checks and David's answers.</p>
+    <div class="step"><div class="tag">1</div><div>
+      <h3>The app's side: identity, records and uploads <span class="pill cl">Claude</span> <span class="pill cl">Done</span></h3>
+      <p>Each recorder's own key, the records, the storage rules and the upload path. Security-reviewed and merged. It stays switched off in production until the rest is ready.</p>
     </div></div>
-    <div class="step"><div class="tag">Slice A</div><div>
-      <h3>The app's side <span class="pill cl">Claude</span></h3>
-      <p>Records, storage, the recorder's upload token, the Record button, the status page, the badge, and the Claude tools for fixing a recorder. Needs no hardware. It gets a security review.</p>
+    <div class="step"><div class="tag">2</div><div>
+      <h3>The app's side: running a recorder <span class="pill cl">Claude</span></h3>
+      <p>Start and stop requests, the fixed list of repair actions, logs, the offline alarm and the Claude tools. In security review now. Then the status page, the warning badge and the Record button.</p>
     </div></div>
-    <div class="step"><div class="tag">Slice B</div><div>
-      <h3>The recorder's software, then the real laptop <span class="pill cl">Claude</span> <span class="pill booth">Booth</span></h3>
-      <p>Set up in the booth and tested, including ten cold starts in a row. That test decides whether this laptop stands. David's studio is set up after the synagogue's.</p>
+    <div class="step"><div class="tag">3</div><div>
+      <h3>The recorder's software <span class="pill cl">Claude</span></h3>
+      <p>Built and tested against a pretend sound source, so it is ready to install the day the laptop is.</p>
+    </div></div>
+    <div class="step"><div class="tag">4</div><div>
+      <h3>The pages <span class="pill cl">Claude</span> <span class="pill you">You</span></h3>
+      <p>Archive, service page, song takes, review screen, the separate-channel downloads, built on sample data. I ask you about wording once before and once after.</p>
+    </div></div>
+    <div class="step"><div class="tag">5</div><div>
+      <h3>Cutting and mixing <span class="pill cl">Claude</span></h3>
+      <p>Built on sample recordings first. A multitrack recording of one past service would help here, if one exists.</p>
+    </div></div>
+    <div class="step"><div class="tag">6</div><div>
+      <h3>The laptop <span class="pill you">You</span> <span class="pill cl">Claude</span> <span class="pill booth">Booth</span></h3>
+      <p>Your to-do steps 1 to 4, the booth checks, then one setup session and ten cold starts in a row. That test decides whether this laptop stands. Remote access gets its own security review before the laptop goes into service. David's studio is set up after the synagogue's.</p>
       <div class="mile">Milestone 1: services are being recorded and stored. Nothing is public yet.</div>
     </div></div>
-    <div class="step"><div class="tag">Slice C</div><div>
-      <h3>Cutting and mixing on the laptop <span class="pill cl">Claude</span></h3>
-      <p>Tuned on the first three or four real services. Until then every clip is held, and I check the results against your ear.</p>
-    </div></div>
-    <div class="step"><div class="tag">Slice D</div><div>
-      <h3>The pages <span class="pill cl">Claude</span> <span class="pill you">You</span></h3>
-      <p>Archive, service page, song takes, review screen, the separate-channel downloads. I ask you about wording once before and once after.</p>
+    <div class="step"><div class="tag">7</div><div>
+      <h3>Tuning on real services <span class="pill cl">Claude</span> <span class="pill you">You</span></h3>
+      <p>The cutting and the mix are tuned on the first three or four real services. Until then every clip is held, and I check the results against your ear.</p>
       <div class="mile">Milestone 2: the first service publishes itself the same night.</div>
     </div></div>
-    <div class="step"><div class="tag">Slice E</div><div>
+    <div class="step"><div class="tag">8</div><div>
       <h3>Podcast feeds and the website player <span class="pill cl">Claude</span> <span class="pill you">You</span></h3>
       <p>For the synagogue only. You choose show names and artwork and submit the feeds to Apple and Spotify.</p>
     </div></div>
