@@ -18,6 +18,9 @@ const FORBIDDEN_DIRS = [
     // Service recording A2b: the recorders page, Record button and nav badge never reach Perform.
     path.join(SRC, 'components', 'service-recordings'),
     path.join(SRC, 'lib', 'service-recordings'),
+    // Service recording D1: the Archive (player, pages, readers) never reaches Perform.
+    path.join(SRC, 'components', 'archive'),
+    path.join(SRC, 'lib', 'archive'),
 ]
 /**
  * Service recording A2b: the app shell (which Perform renders inside) carries a

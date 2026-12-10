@@ -100,6 +100,9 @@ const publicExactRoutes = [
     // 307 to /login (it fell back to favicon.ico).
     '/icon',
     '/apple-icon',
+    // The Archive's list (service recording D1). Its pages answer 404 themselves
+    // unless the host's tenant has the feature on and the visitor may see them.
+    '/archive',
 ]
 
 // Prefix-match public routes — these serve public/unauthenticated content
@@ -116,9 +119,14 @@ const publicExactRoutes = [
 //                  exact match missed them and link previews got a 307 to /login.
 // /stage/s/*     — a stage plan's share link (stage maps): read-only, the link is
 //                  the key, looked up server-side by its share id.
+// /archive/*     — the Archive (service recording D1): public on a tenant that releases
+//                  automatically (CRC); every page, and the search index, answers 404 on a
+//                  members-only tenant (Brothers Lazaroff) unless a member is signed in,
+//                  so a signed-out visit is never redirected to /login (that would confirm
+//                  the page exists). Public here only means "reaches the page".
 // /media/*      — released service-recording audio: a redirect to the public
 //                  bucket (podcast apps and embeds carry no session).
-const publicPrefixes = ['/perform', '/qr', '/.well-known', '/invite', '/listen/', '/rehearse/', '/opengraph-image', '/twitter-image', '/stage/s/', '/media/']
+const publicPrefixes = ['/perform', '/qr', '/.well-known', '/invite', '/listen/', '/rehearse/', '/opengraph-image', '/twitter-image', '/stage/s/', '/media/', '/archive/']
 
 // Vestigial paths — these used to be the catch-all defaults the proxy
 // matcher couldn't avoid, and Next.js answered them with either a 307→/login

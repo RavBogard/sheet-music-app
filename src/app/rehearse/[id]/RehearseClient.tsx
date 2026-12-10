@@ -25,6 +25,7 @@ import { SetlistModeSwitch } from "@/components/setlist/SetlistModeSwitch"
 import { useT } from "@/i18n/client"
 import { useFormat } from "@/i18n/format-client"
 import { useAuth } from "@/lib/auth-context"
+import { S as ArchiveStrings } from "@/lib/archive/ui-strings"
 import { cn } from "@/lib/utils"
 
 import type { RehearseRow, RehearseSongRow } from "./rows"
@@ -37,6 +38,8 @@ export interface RehearseClientProps {
     /** ISO date string, or null. */
     eventDate: string | null
     rows: RehearseRow[]
+    /** Service recording D1: the released service this past setlist was recorded at, when the visitor may see it. */
+    service?: { id: string; name: string } | null
 }
 
 /**
@@ -44,7 +47,7 @@ export interface RehearseClientProps {
  * section labels, numbered rows with key tag and page call, plus each song's
  * recording and a Chart button.
  */
-export function RehearseClient({ setlistId, chartsEnabled = true, name, eventDate, rows }: RehearseClientProps) {
+export function RehearseClient({ setlistId, chartsEnabled = true, name, eventDate, rows, service = null }: RehearseClientProps) {
     const t = useT()
     const fmt = useFormat()
     const { user } = useAuth()
@@ -87,6 +90,15 @@ export function RehearseClient({ setlistId, chartsEnabled = true, name, eventDat
                                     </>
                                 ) : null}
                             </p>
+                            {service ? (
+                                <Link
+                                    href={`/archive/s/${service.id}`}
+                                    data-testid="rehearse-service-link"
+                                    className="inline-flex min-h-11 items-center text-xs font-semibold text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                    {ArchiveStrings.serviceLink}
+                                </Link>
+                            ) : null}
                         </div>
                     </div>
                     <SetlistModeSwitch setlistId={setlistId} current="rehearse" eventDate={eventDate} />
@@ -188,7 +200,7 @@ function RehearseSongRowView({ row, position, chartHref }: { row: RehearseSongRo
                                 <p data-testid="rehearse-take" className="truncate text-xs text-muted-foreground">
                                     {row.take.title}
                                 </p>
-                                <RecordingPlayer recordingId={row.take.id} title={row.take.title} compact />
+                                <RecordingPlayer recordingId={row.take.id} title={row.take.title} src={row.take.src} compact />
                             </div>
                         ) : (
                             <p className="flex h-11 min-w-0 flex-1 items-center text-xs text-muted-foreground sm:max-w-md">

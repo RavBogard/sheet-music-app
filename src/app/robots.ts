@@ -1,6 +1,7 @@
 import { MetadataRoute } from 'next'
 import { requestOrg } from '@/lib/org/request-org'
 import { orgString } from '@/lib/org/strings'
+import { archivePublicOn } from '@/lib/archive/public-seo'
 
 // C5D-007: the prior `disallow: '/'` blanket-blocked every URL, including
 // the 5 legal/marketing pages we explicitly list in sitemap.ts and which
@@ -14,7 +15,10 @@ import { orgString } from '@/lib/org/strings'
 // (https://{host}). Brothers Lazaroff is frozen to https://centralreform.live,
 // which is what both hosts served before.
 export default async function robots(): Promise<MetadataRoute.Robots> {
-    const BASE_URL = orgString((await requestOrg()).orgId, 'seo.baseUrl')
+    const { orgId } = await requestOrg()
+    const BASE_URL = orgString(orgId, 'seo.baseUrl')
+    // Service recording D1: open the Archive to search engines only where it is public.
+    const archive = (await archivePublicOn(orgId).catch(() => false)) ? ['/archive'] : []
     return {
         rules: {
             userAgent: '*',
@@ -25,6 +29,7 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
                 '/terms',
                 '/sms-consent',
                 '/changelog',
+                ...archive,
             ],
             disallow: '/',
         },

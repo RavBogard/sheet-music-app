@@ -11,6 +11,8 @@ import { cn } from '@/lib/utils'
 export interface RecordingPlayerProps {
     recordingId: string
     title: string
+    /** Audio address when the recordings file route does not serve this take (a service's own clip: `/media/<name>`). */
+    src?: string
     /** Drops the take title, for a row that already says what it is. */
     compact?: boolean
     className?: string
@@ -28,7 +30,7 @@ function clock(sec: number): string {
  * taps play. Starting one player pauses any other (now-playing). Ink chrome,
  * 44px targets; the blue stays with the page's one action.
  */
-export function RecordingPlayer({ recordingId, title, compact, className }: RecordingPlayerProps) {
+export function RecordingPlayer({ recordingId, title, src, compact, className }: RecordingPlayerProps) {
     const t = useT()
     const audioRef = useRef<HTMLAudioElement>(null)
     const [playing, setPlaying] = useState(false)
@@ -63,7 +65,7 @@ export function RecordingPlayer({ recordingId, title, compact, className }: Reco
             <audio
                 ref={audioRef}
                 preload="none"
-                src={recordingFileUrl(recordingId)}
+                src={src ?? recordingFileUrl(recordingId)}
                 onPlay={(e) => {
                     // Claim on the element's own play event, so a lock-screen or
                     // hardware play key pauses the others too, not just our button.

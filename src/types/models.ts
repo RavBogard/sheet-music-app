@@ -306,6 +306,8 @@ export interface Recording {
     /** Who spoke, for a teaching. */
     speaker?: string
     teachingKind?: TeachingKind
+    /** The clip's public name (`<id>.<ext>`) once the release step copied it to the public bucket; the archive links `/media/<name>`. */
+    publicMedia?: string
 }
 
 /** Service recording (2026-12-10): a sung piece or a spoken teaching. */

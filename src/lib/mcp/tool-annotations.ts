@@ -247,6 +247,8 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolHints>> = {
     list_recorders: read("List recorders"),
     get_recorder_status: read("Get a recorder's status"),
     get_recorder_logs: read("Read a recorder's logs"),
+    list_service_recordings: read("List released service recordings"),
+    get_service_recording: read("Get a released service recording"),
     // A reboot or restart can interrupt a recording (refused near one without override).
     run_recorder_action: write("Ask a recorder to do something", "D"),
     list_musicians: read("List musicians"),

@@ -38,6 +38,15 @@ describe('Edge Middleware (proxy.ts) Auth Routing', () => {
         expect(rehearse.headers.get('location')).toBeNull()
     })
 
+    // Service recording D1: the Archive reaches its page signed out (the page itself answers 404 on a
+    // members-only tenant, so a signed-out visit is never redirected to /login).
+    it('lets the Archive pages and index through the proxy without a session, but not lookalikes', async () => {
+        for (const p of ['/archive', '/archive/s/srec-1', '/archive/song/x', '/archive/index.json']) {
+            expect((await proxy(makeReq(p))).headers.get('location'), p).toBeNull()
+        }
+        expect((await proxy(makeReq('/archives'))).headers.get('location')).not.toBeNull()
+    })
+
     it('does not open lookalike paths such as /listening', async () => {
         const res = await proxy(makeReq('/listening'))
         expect(res.headers.get('location')).not.toBeNull()

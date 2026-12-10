@@ -66,6 +66,9 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
     "list_recorders",
     "get_recorder_status",
     "get_recorder_logs",
+    // service recording archive (reads)
+    "list_service_recordings",
+    "get_service_recording",
     // monitor (reads)
     "list_monitor_buses",
     "get_mix",
