@@ -50,7 +50,12 @@ Auth, data access and storage, so it gets the top model and a named-attack revie
 - `recorder-watch` cron and the leaders' badge; a plain recorder status page.
 - The overlay cue fetch at service end, stored with the service record (times and ids only).
 
-Review attacks to name: a stolen token (what can it read, write, overwrite); a session link
+- MCP tools for fixing a recorder from Claude (admin only): status, logs, and the fixed list
+  of actions in `DESIGN.md` "Fixing it from Claude". The agent's side of them is in slice B.
+
+Review attacks to name: a recorder action asked by a non-admin or for another tenant's
+recorder; an action smuggling a command or a path; a reboot during a recording; logs that
+leak a token; a stolen token (what can it read, write, overwrite); a session link
 replayed or pointed at another path; a manifest that claims another tenant's setlist or
 releases a clip; a held clip reachable at a public address; stems reachable without the
 leader or engineer check; the cron double-firing; a recorder that lists both tenants filing

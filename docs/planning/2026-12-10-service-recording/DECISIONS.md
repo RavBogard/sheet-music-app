@@ -54,6 +54,8 @@ and easily reached archive and the main mixes published.
 | Where it records | Two sites for now: the synagogue booth and David's home studio. Recording at gigs is not in scope yet. |
 | Brothers Lazaroff audience | Band only by default. A leader can release a show or a song; nothing of theirs is public until then. |
 | Tone | "Of course it's not going to be perfect." No need to hedge the pitch. |
+| Fixing it | "I will want to be able to fix it from my Claude." |
+| The machine | He is weighing a spare machine (an old gaming PC, or a business laptop at the synagogue) in place of a new PC. Not settled; needs a make and model. |
 
 ## Follows from these (lead's reading)
 

@@ -80,6 +80,25 @@ BitLocker on; the built-in Administrator disabled. Never on the box: the project
 service-account key, any admin sign-in, a browser signed in to a Google account, Dropbox or
 Drive sync. This part is reviewed as security work before the box goes in the rack.
 
+### Fixing it from Claude (added 2026-12-10)
+
+Daniel wants to diagnose and fix a recorder from his own Claude. Two layers:
+
+- **MCP tools, admin only, for the usual faults.** Read: `get_recorder_status` (heartbeat,
+  last self-check, disk, upload queue, next recording, versions) and `get_recorder_logs`
+  (the last lines of the agent, Reaper and upload logs; never audio or transcripts). Act: a
+  fixed list the box collects on its next poll and reports back on: run the self-check,
+  restart the audio half, restart the agent, reboot, retry uploads, reprocess a service,
+  update the agent, start or stop a recording. No free-form command. Reboot and restart are
+  refused during a recording and in the 30 minutes before one unless he says to override.
+  Every action is logged with who asked. The box still only makes outbound calls.
+- **A shell for everything else:** Claude Code on Daniel's own computer, over Tailscale, into
+  the Windows OpenSSH server on the box (key sign-in only, reachable from the tailnet only).
+  This is full control of the box, so it is part of the lock-down review.
+
+The MCP layer never runs arbitrary commands, so a leaked MCP sign-in cannot become a way
+into the building's network.
+
 ## 3a. Two sites, two tenants (added 2026-12-10)
 
 David Lazaroff is the main user, and Brothers Lazaroff is built together with CRC. For now
