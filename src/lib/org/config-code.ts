@@ -137,7 +137,7 @@ const CRC: OrgConfigInput = {
     locale: { language: "en", direction: "ltr", timeZone: "America/Chicago", calendar: "diaspora", reminderLocalHour: 5, reminderUtcHour: 10 },
     email: { ...crcEmail, fromAddress: "", replyTo: "" },
     legal: { operatorName: "Central Reform Congregation", contactEmail: "music@centralreform.live", useCrcText: true },
-    features: { mixer: true, driveInbox: true, schedulingEmails: true, todayFeed: true, notifyBand: true, perform: true, stageMaps: true },
+    features: { mixer: true, driveInbox: true, schedulingEmails: true, todayFeed: true, notifyBand: true, perform: true, stageMaps: true, serviceRecordings: true },
     // "" means CHART_INBOX_DRIVE_FOLDER_ID, CRC's inbox since before phase 6.
     driveInbox: { folderId: "" },
     library: {
@@ -215,7 +215,7 @@ const BL: OrgConfigInput = {
     // cannot be ruled out (when in doubt, on). mixer: CRC's console (and
     // CRC-only regardless). driveInbox, schedulingEmails: never used by BL (no
     // inbox folder, no Drive-synced rows, no assignment ever made).
-    features: { mixer: false, driveInbox: false, schedulingEmails: false, todayFeed: true, notifyBand: true, perform: true, stageMaps: true },
+    features: { mixer: false, driveInbox: false, schedulingEmails: false, todayFeed: true, notifyBand: true, perform: true, stageMaps: true, serviceRecordings: true },
     driveInbox: { folderId: "" },
     library: {
         collections: [
@@ -245,3 +245,22 @@ export function codeOrgConfig(orgId: OrgId): OrgConfig | null {
 }
 
 export const CODE_ORG_IDS = Object.keys(CODE_CONFIGS) as OrgId[]
+
+/**
+ * Service recording (2026-12-10): what happens to a tenant's service recording
+ * when it is released. `auto`: it becomes public (CRC). `members`: only the
+ * tenant's signed-in members hear it (Brothers Lazaroff). Kept here, beside the
+ * code configs, rather than on `orgs/{id}`: the seed and drift check stay as
+ * they are until a tenant needs to change it.
+ */
+export type RecordingRelease = "auto" | "members"
+
+const RECORDING_RELEASE: Record<OrgId, RecordingRelease> = {
+    crc: "auto",
+    brotherslazaroff: "members",
+}
+
+/** The tenant's release rule. A tenant with no entry is `members`, the closed side. */
+export function recordingReleaseFor(orgId: OrgId): RecordingRelease {
+    return Object.prototype.hasOwnProperty.call(RECORDING_RELEASE, orgId) ? RECORDING_RELEASE[orgId] : "members"
+}

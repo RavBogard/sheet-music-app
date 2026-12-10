@@ -42,6 +42,12 @@ export const env = createEnv({
         SUPER_ADMIN_UID: z.string().optional(),
         SESSION_ROLE_SECRET: prodRequired("SESSION_ROLE_SECRET"),
         BACKUP_BUCKET: z.string().optional(),
+        // Service recording (2026-12-10): the media buckets a recorder uploads
+        // into (private: stems, masters, unreleased media; public: released
+        // public media). Optional so builds pass without them; the
+        // /api/recorder upload routes answer 503 while unset.
+        SERVICE_MEDIA_PRIVATE_BUCKET: z.string().optional(),
+        SERVICE_MEDIA_PUBLIC_BUCKET: z.string().optional(),
         GOOGLE_DRIVE_ROOT_FOLDER_ID: z.string().optional(),
         // Cycle-3 NEW-1 (drive-sync importer). Parent folder David Lazaroff
         // drops chart files into; the /api/cron/drive-sync cron watches this
@@ -189,6 +195,8 @@ export const env = createEnv({
         SESSION_ROLE_SECRET: process.env.SESSION_ROLE_SECRET,
         RESEND_WEBHOOK_SECRET: process.env.RESEND_WEBHOOK_SECRET,
         BACKUP_BUCKET: process.env.BACKUP_BUCKET,
+        SERVICE_MEDIA_PRIVATE_BUCKET: process.env.SERVICE_MEDIA_PRIVATE_BUCKET,
+        SERVICE_MEDIA_PUBLIC_BUCKET: process.env.SERVICE_MEDIA_PUBLIC_BUCKET,
         GOOGLE_DRIVE_ROOT_FOLDER_ID: process.env.GOOGLE_DRIVE_ROOT_FOLDER_ID,
         DAVID_DRIVE_DROP_FOLDER_ID: process.env.DAVID_DRIVE_DROP_FOLDER_ID,
         CHART_INBOX_DRIVE_FOLDER_ID: process.env.CHART_INBOX_DRIVE_FOLDER_ID,

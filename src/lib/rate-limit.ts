@@ -84,6 +84,9 @@ const limiterConfigs = {
     perform: { max: 300, window: 60 },
     telemetry: { max: 300, window: 60 },
     printAnon: { max: 15, window: 60 },
+    recorderPair: { max: 5, window: 60 },
+    recorderDevice: { max: 240, window: 60 },
+    recorderHeartbeat: { max: 6, window: 60 },
 } as const
 
 const limiters = {
@@ -159,6 +162,26 @@ const limiters = {
      * print-pipeline.ts serves them from the content-hash result cache.
      */
     printAnon: createLimiter(15, 60),
+    /**
+     * Service recording pairing: 5 req/min — `POST /api/recorder/pair`, the
+     * unauthenticated code redemption. Applied twice: per client IP, and per
+     * code prefix (checkUserRateLimit with `pair:<prefix>`), so guessing at one
+     * code from many addresses is capped too.
+     */
+    recorderPair: createLimiter(5, 60),
+    /**
+     * Service recording device calls: 240 req/min — the recorder's heartbeat,
+     * config poll, session and upload calls. Applied per client IP before the
+     * token is looked up, then per recorder id. A 32-channel service makes
+     * about 70 upload calls, spread over the upload.
+     */
+    recorderDevice: createLimiter(240, 60),
+    /**
+     * Service recording heartbeat: 6 req/min per recorder (checkUserRateLimit
+     * with `heartbeat:<recorderId>`), on top of `recorderDevice`. A heartbeat
+     * is one doc write; an agent sends one a minute.
+     */
+    recorderHeartbeat: createLimiter(6, 60),
 }
 
 // In-memory fallbacks used when Redis is unavailable (fail-closed)

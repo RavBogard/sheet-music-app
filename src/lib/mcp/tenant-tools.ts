@@ -63,6 +63,8 @@ export const FEATURE_TOOLS: Readonly<Record<keyof OrgFeatures, readonly string[]
     schedulingEmails: [],
     todayFeed: [],
     perform: [],
+    // Service recording slice A1 adds device and admin routes only; its MCP tools come later.
+    serviceRecordings: [],
     stageMaps: [
         "list_stage_rooms",
         "get_stage_room",
@@ -117,6 +119,7 @@ const FEATURE_OFF_TEXT: Record<FeatureKey, string> = {
     todayFeed: "The today feed is switched off for this organization.",
     perform: "Perform mode is switched off for this organization.",
     stageMaps: "Stage maps are switched off for this organization.",
+    serviceRecordings: "Service recording is switched off for this organization.",
 }
 
 /** The refusal a gated handler returns: isError with plain text, never a JSON-RPC error. */

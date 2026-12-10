@@ -297,7 +297,20 @@ export interface Recording {
     ingestKey?: string
     /** 2026-11-03: the clip's detected tempo (scripts/recordings/tempo.py), stored either way for audit. */
     tempo?: RecordingTempo
+    /** Service recording (2026-12-10): absent ⇒ 'song' (every recording before it). */
+    kind?: RecordingKind
+    /** The service_recordings/{id} this clip was cut from. */
+    serviceRecordingId?: string
+    /** The setlist row (tracks/{id}) this clip is. */
+    trackId?: string
+    /** Who spoke, for a teaching. */
+    speaker?: string
+    teachingKind?: TeachingKind
 }
+
+/** Service recording (2026-12-10): a sung piece or a spoken teaching. */
+export type RecordingKind = 'song' | 'teaching'
+export type TeachingKind = 'sermon' | 'bnei_mitzvah' | 'short'
 
 /**
  * A clip's detected tempo. Only `confident` tempos are written into empty bpm

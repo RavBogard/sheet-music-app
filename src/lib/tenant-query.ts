@@ -47,6 +47,7 @@ export const TENANT_COLLECTIONS = [
     "recordings",
     "scheduling_assignments",
     "scheduling_history",
+    "service_recordings",
     "setlistTemplates",
     "setlists",
     "songUsage",

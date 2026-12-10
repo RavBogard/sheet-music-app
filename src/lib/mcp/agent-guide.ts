@@ -169,7 +169,9 @@ layout, with the people in it.
 4. Never finalize unasked. \`finalize_stage_plan\` takes two calls like the
    actions above, and only when the author says the plan is done.`
 
-const FEATURE_LABELS: Record<keyof OrgFeatures, string> = {
+// Only features with MCP tools or guide text are named. serviceRecordings has
+// none yet (slice A1 is server routes only), so the guides stay as they were.
+const FEATURE_LABELS: Partial<Record<keyof OrgFeatures, string>> = {
     perform: "Perform mode",
     mixer: "monitor mixer",
     driveInbox: "chart inbox",
@@ -228,7 +230,7 @@ export function renderTenantGuide({ config, authors }: TenantGuideFacts): string
     // Phase 6: the effective flags (the mixer is crc-only whatever the flag says).
     const features = featuresOf(config)
     const on = (Object.keys(FEATURE_LABELS) as Array<keyof OrgFeatures>).filter((k) => features[k])
-    if (on.length > 0) facts.push(`- Switched on: ${on.map((k) => FEATURE_LABELS[k]).join(", ")}.`)
+    if (on.length > 0) facts.push(`- Switched on: ${on.map((k) => FEATURE_LABELS[k]!).join(", ")}.`)
 
     const intro = band
         ? `This connection serves ${name}, a band, and no one else. Everything you read or change here is ${name}'s: its ${setlistWord}s, charts and people.`
