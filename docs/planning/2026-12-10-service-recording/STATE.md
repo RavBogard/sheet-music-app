@@ -57,3 +57,17 @@ Not confirmed by the research (carried into the plan as checks)
 - That the sound card and Reaper record on their own after a cold boot (booth check 11).
 - Google's current traffic prices and free allowance; the pricing pages did not load.
 - That podcast apps follow a redirect on the audio link.
+
+## 2026-12-10, PR #110 (A2a) second security pass
+
+- The re-review of the fix round (`657add02`) and the automated commit check found no blocker and five should-fix gaps: the 30-minute rule and the unknown-owner rule were applied when an item was created but not when it was delivered; a heartbeat that named no owner left the last owner in place; log lines were redacted before being cut, which made a few patterns slow on a crafted 64 KB line.
+- GATE: fixed these myself in `10edbe31` rather than a second builder round — proceeded because each was a few lines, and each has a test that fails without the fix. The merge is left to CI.
+- Left as they are, and noted for later: an admin's `override: true` on a busy recorder writes no audit row for the refusal; the control doc and the recorder doc are two writes; short secrets (under 40 characters) with no key name are not redacted; a device token split over three lines is not caught; a recording name may be "." or start with "-".
+- Rules the recorder software (slice B) must follow: send `recording`, `recordingOrgId` and `nextRecordingOrgId` in every heartbeat, at least once a minute (a heartbeat that says recording without an owner now clears the owner); open a session before reporting recording; act only on delivered, unexpired items, and treat the same id as the same item; never re-run reboot, restart_agent or update_agent; ack `started` at once, then `done` or `failed`; tag each log line about a session with its tenant; never use a recording's name as a file name or command argument without cleaning it.
+- Plan page republished with the laptop-last order (artifact version `1796933599-a7eb`).
+
+## 2026-12-10, PR #110 merged; A2b and B started
+
+- PR #110 merged as `d48facf9`. Its previews were killed four times by Vercel's 8 GB build machine (out of memory in the compile worker; all tests green). Fixed in the PR with `experimental.webpackMemoryOptimizations: true` in `next.config.ts`; the next preview built. The build was already near the limit (see `052006a8`, 2026-11-29), so later slices must watch build memory. A larger build machine costs money and is Daniel's call if this returns.
+- GATE: `serviceRecordings` goes to `false` in `config-code.ts` for both tenants in the A2b PR — proceeded because production stays off until there is hardware (Daniel was told so), and the "Tenant config drift" check on master fails while code says on and production says off. Switching it on later is one code change plus `set-tenant-features.ts --apply`.
+- A2b (recorders page, badge, Record button, `/media` redirect) and B (recorder agent against fakes, in `recorder/`) are building in parallel; they share no files. Wording for A2b is provisional in one strings module and goes to Daniel in one round with the PR.
