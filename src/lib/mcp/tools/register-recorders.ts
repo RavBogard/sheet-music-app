@@ -15,6 +15,7 @@ import {
     listRecordersTool,
     runRecorderActionTool,
 } from "./recorders"
+import { getServiceRecordingTool, listServiceRecordingsTool } from "./service-recordings"
 import { isErrorEnvelope } from "./result-iserror"
 
 /**
@@ -102,6 +103,36 @@ export function registerRecorderTools(server: McpServer): void {
         async (args, extra) => {
             const { uid, org } = ctx(extra)
             return jsonResult(await runRecorderActionTool(uid, args, org))
+        },
+    )
+
+    server.registerTool(
+        "list_service_recordings",
+        {
+            description:
+                "List this organization's released service recordings, newest first: id, name, date, service type and the titles of the songs recorded. Only released services appear; held or hidden items never do. Optional year and a search query (a song, a service name or a date; spelling variants such as Lecha, L'cha and Lekha match). For members of the organization.",
+            inputSchema: {
+                year: z.number().int().min(2000).max(2100).optional().describe("Only services of this year."),
+                query: z.string().max(100).optional().describe("Service name, date or song title."),
+                limit: z.number().int().min(1).max(200).optional().describe("At most this many (default 50, newest first)."),
+            },
+        },
+        async (args, extra) => {
+            const { uid, org } = ctx(extra)
+            return jsonResult(await listServiceRecordingsTool(uid, args, org))
+        },
+    )
+
+    server.registerTool(
+        "get_service_recording",
+        {
+            description:
+                "Get one released service recording: its name, date, who led, chapters, the songs in setlist order (each take with its song id and audio address) and the teachings. Audio addresses are site-relative /media/ links. Only released, playable items are returned. For members of the organization.",
+            inputSchema: { serviceRecordingId: z.string().min(1).max(64).describe("The service recording's id (srec-…), from list_service_recordings.") },
+        },
+        async (args, extra) => {
+            const { uid, org } = ctx(extra)
+            return jsonResult(await getServiceRecordingTool(uid, args, org))
         },
     )
 }

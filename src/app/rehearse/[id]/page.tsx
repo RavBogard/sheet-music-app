@@ -25,5 +25,5 @@ export default async function RehearsePage({ params }: { params: Promise<{ id: s
     const data = await loadRehearse(id)
     if (!data) notFound()
     const chartsEnabled = await hasFeature((await requestOrg()).orgId, "perform")
-    return <RehearseClient setlistId={id} chartsEnabled={chartsEnabled} name={data.name} eventDate={data.eventDate} rows={data.rows} />
+    return <RehearseClient setlistId={id} chartsEnabled={chartsEnabled} name={data.name} eventDate={data.eventDate} rows={data.rows} service={data.service} />
 }

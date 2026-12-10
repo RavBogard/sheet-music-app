@@ -25,6 +25,8 @@ export interface RehearseTrackInput {
 export interface RehearseTake {
     id: string
     title: string
+    /** Set for a take whose audio is not served by the recordings file route (a service's own clip): its media address. */
+    src?: string
 }
 
 export type RehearseRow =
@@ -61,6 +63,8 @@ const folioOf = (ref: unknown): number | null => {
 export function buildRehearseRows(
     tracks: RehearseTrackInput[],
     featured: Record<string, RehearseTake>,
+    /** Service recording D1: a past setlist's own take per row (tracks/{id}), which wins over the song's featured take. */
+    own: Record<string, RehearseTake> = {},
 ): RehearseRow[] {
     const rows: RehearseRow[] = []
     // Bands read every row (readings too), so a section's pages match Perform's.
@@ -83,7 +87,7 @@ export function buildRehearseRows(
         const isSong = t.type === undefined || t.type === null || t.type === "song"
         if (!isSong && !songId) continue
         if (!title) continue
-        const take = songId ? featured[songId] ?? null : null
+        const take = own[t.id] ?? (songId ? featured[songId] ?? null : null)
         rows.push({
             kind: "song",
             id: t.id,
@@ -93,7 +97,7 @@ export function buildRehearseRows(
             notes: text(t.notes),
             folio: folioOf(t.liturgyRef),
             fileId: text(t.fileId),
-            take: take ? { id: take.id, title: take.title } : null,
+            take: take ? { id: take.id, title: take.title, ...(take.src ? { src: take.src } : {}) } : null,
         })
     }
     return rows

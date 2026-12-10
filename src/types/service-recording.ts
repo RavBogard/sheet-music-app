@@ -111,6 +111,10 @@ export interface ServiceRecordingChannel {
 export interface ServiceRecordingChapter {
     atSec: number
     title: string
+    /** What the chapter is; absent reads as a song. */
+    kind?: "song" | "teaching" | "other"
+    /** The setlist row (tracks/{id}) this chapter is. */
+    trackId?: string
 }
 
 /** A stored object attached to the service record (mix, master, clip, peaks, chapters). */
@@ -148,6 +152,12 @@ export interface ServiceRecording {
     chapters: ServiceRecordingChapter[]
     mix?: ServiceMediaObject
     master?: ServiceMediaObject
+    /**
+     * The released mix's public name (`<id>.<ext>`, see media.ts), set by the
+     * release step when it copies the mix to the public bucket. The archive
+     * links it as `/media/<name>`; absent means no audio is public yet.
+     */
+    publicMix?: string
     /** Clips, peaks and chapter files. */
     extras?: ServiceMediaObject[]
     counts: { stems: number; bytes: number }
