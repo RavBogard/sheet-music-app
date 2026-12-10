@@ -586,6 +586,11 @@ export class Agent {
         if (!captureOk && files.length) this.d.log.machine("error: the capture folder is not a plain folder (a link or junction?); not moving or deleting anything in it")
         for (const f of captureOk ? files : []) {
             if (resolve(dirname(f.path)) !== capture) continue
+            // Checked again for every file, right before touching it: the folder could be swapped for a junction mid-loop.
+            if (!isRealDir(capture)) {
+                this.d.log.machine("error: the capture folder stopped being a plain folder while collecting; stopped")
+                break
+            }
             // Only plain files: never follow or move a link Reaper's folder might hold.
             if (!isPlainFile(f.path)) {
                 this.d.log.session(rec.tenant, `skipped a capture file that is not a plain file (channel ${f.channel})`)
