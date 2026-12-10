@@ -12,7 +12,10 @@ before anything is published, and publishing is built on real recordings.
   whether the Dante network reaches the internet, card outputs, inputs in use, rack space,
   the router's rules. About an hour. Their answers can change the PC choice (a second network
   port) and save the Dante licence.
-- Buy the items in `BUDGET.md` section 1. GATE: money, so Daniel buys.
+- The laptop (working assumption, 2026-12-10): Daniel picks a spare business laptop and sends
+  its make and model; whoever manages the congregation's computers releases and wipes it.
+- Buy the items in `BUDGET.md` section 0 (section 1 if no laptop passes). GATE: money, so
+  Daniel buys.
 - A Tailscale account under an organisation Google account. GATE: a new account in the
   congregation's name, so Daniel creates it or says who does.
 

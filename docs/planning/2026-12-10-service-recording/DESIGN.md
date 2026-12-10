@@ -38,6 +38,13 @@ release rule and serves pages.
 - **Hardware:** a small business PC (Lenovo ThinkCentre M70q Gen 5 Tiny or equal: Intel i5,
   16 GB, 512 GB, Windows 11 Pro, Intel wired network port) by cable on the Dante switch, on a
   small UPS, set to power on after a power cut.
+- **Working assumption (Daniel, 2026-12-10): a repurposed business laptop** in place of the
+  bought PC. It needs a built-in wired network port, Windows 11 Pro (so about 2018 or
+  newer), 8 GB or more, an SSD (500 GB, or smaller with an external SSD for older files; it
+  always records to the internal drive), and a vendor battery charge cap (set to 60 to 80%).
+  Set to never sleep, lid close does nothing, power on when AC returns. It sits in open air
+  near the Dante switch. Its battery replaces the UPS. If the Dante network has no internet,
+  Wi-Fi carries uploads and the cable carries Dante. The make and model are not known yet.
 - **Audio path:** Dante Virtual Soundcard (Standard, 32x32 at 48 kHz) into Reaper, 32 mono
   24-bit WAV tracks. If two card outputs are free, the console's main mix is recorded on 31-32
   as the board mix; if not, the board mix is rendered from the channels the console sends to

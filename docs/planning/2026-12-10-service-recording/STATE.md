@@ -23,7 +23,15 @@
 - GATE: a recorder is a site that lists its tenants, a Record button for leaders, and no feed
   or public pages for Brothers Lazaroff: decided by the lead as following from his answers.
 
+- Daniel asked to fix a recorder from his Claude (design: admin MCP tools with a fixed action
+  list, plus a shell over Tailscale) and for the plan to assume a repurposed laptop. The
+  page (`proposal.html`, now titled "Service recording plan") is rewritten as a plan with a
+  to-do list and links; budget section 0 is the laptop version, about $135.
+- Links to getdante.com could not be checked by script (the site refuses automated requests).
+
 Open for Daniel
+
+- The laptop's make and model.
 
 - Five facts about David's studio (plan step 0); they decide that recorder and its cost.
 

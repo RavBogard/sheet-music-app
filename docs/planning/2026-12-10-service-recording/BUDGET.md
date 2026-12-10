@@ -8,7 +8,26 @@ check each price on the day of purchase.
 Assumptions: 130 recorded services a year (2.5 a week), 90 minutes to 2 hours each, about 20
 channels carrying signal, stems kept for good.
 
-## 1. One-time
+## 0. Working assumption: a repurposed laptop (Daniel, 2026-12-10)
+
+Daniel asked for the plan to assume a spare business laptop from the synagogue in place of a
+new PC. Section 1 below is the bought-PC version, kept as the fallback.
+
+| Item | Price | Note |
+|---|---|---|
+| The laptop | $0 | Must pass the list in `DESIGN.md` section 3. |
+| Dante Virtual Soundcard | $50 | $0 if the booth computer's licence transfers (booth check 3). |
+| Reaper, discounted licence | $60 | |
+| Two network cables, one USB stick | $25 | |
+| **Total** | **about $135** | |
+| Only if the drive is under 500 GB: 1 TB external SSD | about $80 | Estimate, not a checked price. |
+| Only if it has Windows Home: upgrade to Pro | about $100 | Estimate. |
+
+No UPS: the laptop's battery carries it through a cut. No replacement reserve while spare
+laptops exist; a new mini PC when one is needed is about $865. Yearly costs in section 2 are
+unchanged.
+
+## 1. One-time (bought-PC fallback)
 
 | Item | Price | Note |
 |---|---|---|
