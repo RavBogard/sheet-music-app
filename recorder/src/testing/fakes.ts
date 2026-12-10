@@ -3,6 +3,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { Agent } from "../agent"
+import { Processor } from "../process/processor"
+import type { ProcessRunner } from "../process/runner"
+import { NoneTranscriber, type Transcriber } from "../process/transcript"
 import { parseConfig, type LocalConfig } from "../config"
 import { Logger } from "../logger"
 import type { Platform } from "../platform"
@@ -17,9 +20,11 @@ import type {
     AckBody,
     HeartbeatBody,
     LogsBody,
+    ManifestAnswer,
     RecorderAction,
     RecorderConfigResponse,
     RecorderRequest,
+    ServiceManifest,
     SessionStartBody,
     SessionUpdateBody,
     UploadSessionBody,
@@ -149,6 +154,33 @@ export class FakeServer implements ServerApi {
         if (body.tenant !== undefined && !listed.includes(body.tenant)) return err<{ ok: true; stored: number; kept: number }>(400, "tenant_not_allowed")
         this.logCalls.push(JSON.parse(JSON.stringify(body)))
         return ok({ ok: true as const, stored: body.lines.length, kept: body.lines.length })
+    }
+
+    /** What GET /brief answers: null = 404 (no brief), a number = that HTTP status, anything else = the body. */
+    briefAnswer: unknown = null
+    briefCalls: string[] = []
+    async brief(serviceRecordingId: string): Promise<ApiResult<unknown>> {
+        const g = this.gate<unknown>()
+        if (g) return g
+        this.briefCalls.push(serviceRecordingId)
+        if (this.briefAnswer === null) return err<unknown>(404, "not_found")
+        if (typeof this.briefAnswer === "number") return err<unknown>(this.briefAnswer, `http_${this.briefAnswer}`)
+        return ok(JSON.parse(JSON.stringify(this.briefAnswer)))
+    }
+
+    /** What POST /manifest answers: a status (404 = route not built yet; retryable) or 200. */
+    manifestStatus = 200
+    manifests: ServiceManifest[] = []
+    async postManifest(body: ServiceManifest): Promise<ApiResult<ManifestAnswer>> {
+        const g = this.gate<ManifestAnswer>()
+        if (g) return g
+        if (this.manifestStatus !== 200) {
+            const r = err<ManifestAnswer>(this.manifestStatus, `http_${this.manifestStatus}`)
+            return !r.ok && r.status === 404 ? { ...r, retryable: true } : r
+        }
+        this.manifests.push(JSON.parse(JSON.stringify(body)))
+        this.events.push("manifest")
+        return ok({ ok: true as const, state: "processed" })
     }
 
     async today(url: string) {
@@ -312,13 +344,14 @@ export interface Rig {
     transport: FakeTransport
     log: Logger
     uploader: Uploader
+    processor: Processor | null
     agent: Agent
     config: LocalConfig
     /** A fresh agent on the same disk (a restart). */
     restart(): Rig
 }
 
-export function makeRig(opts: { start?: number; dataDir?: string; config?: Record<string, unknown>; server?: FakeServer; version?: string } = {}): Rig {
+export function makeRig(opts: { start?: number; dataDir?: string; config?: Record<string, unknown>; server?: FakeServer; version?: string; runner?: ProcessRunner; transcriber?: Transcriber } = {}): Rig {
     const dataDir = opts.dataDir ?? tempDir()
     const clock = new FakeClock(opts.start ?? Date.parse("2026-12-11T20:00:00Z"))
     const server = opts.server ?? new FakeServer()
@@ -340,7 +373,8 @@ export function makeRig(opts: { start?: number; dataDir?: string; config?: Recor
         mayUpload: (item, now) => agent?.mayUpload(item.kind, now) ?? false,
         shouldPause: () => !!agent?.active(),
     })
-    agent = new Agent({ config, clock, api: server, reaper, sound, platform, log, uploader, updater: null, version: opts.version ?? "1.0.0", installDir: null })
+    const processor = opts.runner && config.process ? new Processor({ config, clock, api: server, runner: opts.runner, platform, log, uploader, transcriber: opts.transcriber ?? new NoneTranscriber(), mayRun: () => agent?.mayProcess() ?? false }) : null
+    agent = new Agent({ config, clock, api: server, reaper, sound, platform, log, uploader, processor, updater: null, version: opts.version ?? "1.0.0", installDir: null })
     const rig: Rig = {
         clock,
         server,
@@ -350,6 +384,7 @@ export function makeRig(opts: { start?: number; dataDir?: string; config?: Recor
         transport,
         log,
         uploader,
+        processor,
         agent,
         config,
         restart: () => makeRig({ ...opts, start: clock.now(), dataDir, server }),

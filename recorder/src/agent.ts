@@ -12,6 +12,7 @@ import { mergeSchedule, parseToday, type ScheduleCacheEntry, type ScheduledServi
 import { diskNeeded, runSelfCheck } from "./self-check"
 import type { ServerApi } from "./server-api"
 import { SILENCE_PEAK, type SoundSource } from "./sound"
+import type { ProcessJob, Processor } from "./process/processor"
 import { mayUploadNow } from "./upload-policy"
 import type { Uploader } from "./uploader"
 import type { Updater } from "./updater"
@@ -47,6 +48,7 @@ export const UPDATE_QUIET_BEFORE_MS = 2 * HOUR
 /** Disruptive admin actions are refused this close to the next recording (the app's own busy window). */
 export const ACTION_QUIET_BEFORE_MS = 30 * MINUTE
 export const PENDING_CHECK_EVERY_MS = 60 * SECOND
+export const PROCESS_EVERY_MS = 30 * SECOND
 export const KEEP_UNKEPT_RECORDINGS_MS = 28 * DAY
 
 export interface LocalRecording {
@@ -74,6 +76,8 @@ export interface LocalRecording {
     outcome?: "kept" | "console_off" | "abandoned"
     endSent?: boolean
     uploadedSent?: boolean
+    /** After-the-service processing finished: manifest sent, stems only (no board mix), or given up. */
+    processed?: "posted" | "stems_only" | "failed"
     /** The disk guard removed this (discarded or abandoned) recording's folder. */
     pruned?: boolean
 }
@@ -127,6 +131,8 @@ export interface AgentDeps {
     platform: Platform
     log: Logger
     uploader: Uploader
+    /** After-the-service processing; absent or null when the site has no `process` config. */
+    processor?: Processor | null
     updater: Updater | null
     version: string
     installDir: string | null
@@ -358,6 +364,7 @@ export class Agent {
         if (this.due("logs", LOGS_EVERY_MS)) await this.d.log.flush(this.d.api)
         if (this.due("disk", DISK_EVERY_MS)) await this.diskGuard()
         this.kickUploader()
+        if (this.due("process", PROCESS_EVERY_MS)) this.kickProcessor()
         if (this.d.updater && cfg.autoUpdate && this.due("update", UPDATE_EVERY_MS)) await this.autoUpdate()
     }
 
@@ -460,6 +467,8 @@ export class Agent {
     }
 
     async beginRecording(dcs: StartDecision): Promise<void> {
+        // Processing never competes with a recording: stop its running child now; the step is redone later.
+        this.d.processor?.yield()
         const now = this.now()
         const cfg = this.d.config
         const eventDate = dcs.eventDate ?? localDate(now, cfg.timeZone)
@@ -841,6 +850,33 @@ export class Agent {
         const up = this.d.uploader
         if (up.busy || this.active()) return
         void up.runOnce().catch((err) => this.d.log.machine(`uploader stopped: ${(err as Error).message}`, "upload"))
+    }
+
+    /** Processing may run: no recording, and not in the quiet half hour before the next one (the upload rule). */
+    mayProcess = (): boolean => !this.active() && !this.rebooting && this.mayUpload("mix", this.now())
+
+    private kickProcessor(): void {
+        const p = this.d.processor
+        if (!p || p.busy || !this.mayProcess()) return
+        const rec = this.state.recordings.find((r) => r.outcome === "kept" && r.endSent && r.serviceRecordingId && r.endedAt !== undefined && !r.processed && !r.pruned)
+        if (!rec) return
+        const job: ProcessJob = {
+            localId: rec.localId,
+            tenant: rec.tenant,
+            serviceRecordingId: rec.serviceRecordingId!,
+            eventDate: rec.eventDate,
+            ...(rec.serviceType ? { serviceType: rec.serviceType } : {}),
+            startedAt: rec.startedAt,
+            endedAt: rec.endedAt!,
+        }
+        void p
+            .run(job)
+            .then((outcome) => {
+                if (!outcome) return
+                rec.processed = outcome
+                this.save()
+            })
+            .catch((err) => this.d.log.machine(`processing stopped: ${(err as Error).message.slice(0, 160)}`))
     }
 
     /** Recordings the app refused (never uploaded): held until the disk needs the space. */

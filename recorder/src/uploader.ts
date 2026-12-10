@@ -42,6 +42,8 @@ export interface UploadItem {
     attempts: number
     nextAttemptAt: number
     confirmedAt?: number
+    /** The object name the app gave the file, from upload-complete (the manifest names it). */
+    object?: string
     lastError?: string
 }
 
@@ -276,6 +278,7 @@ export class Uploader {
         if (done.ok) {
             item.state = "confirmed"
             item.confirmedAt = this.d.clock.now()
+            item.object = done.data.object
             item.lastError = undefined
             this.save()
             log.session(item.tenant, `upload ${item.id}: confirmed (${item.size} bytes)`, "upload")

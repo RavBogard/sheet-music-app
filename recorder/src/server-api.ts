@@ -1,10 +1,13 @@
 import { defaultFetch, httpRequest, TooLargeError, type FetchLike } from "./util/http"
+import { SERVICE_RECORDING_ID_RE } from "./util/safe"
 import type {
     AckBody,
     HeartbeatBody,
     LogsBody,
+    ManifestAnswer,
     PairResponse,
     RecorderConfigResponse,
+    ServiceManifest,
     SessionStartBody,
     SessionUpdateBody,
     UploadSessionBody,
@@ -44,6 +47,10 @@ export interface ServerApi {
     uploadComplete(body: UploadTargetBody): Promise<ApiResult<{ ok: true; object: string; already?: boolean }>>
     ack(body: AckBody): Promise<ApiResult<{ ok: true; status: string }>>
     logs(body: LogsBody): Promise<ApiResult<{ ok: true; stored: number; kept: number }>>
+    /** GET /api/recorder/brief?service=<id>. 404 = no brief (process without a setlist). The body is untrusted: `process/brief.ts` validates it. */
+    brief(serviceRecordingId: string): Promise<ApiResult<unknown>>
+    /** POST /api/recorder/manifest. 404 (route not deployed yet) is `retryable` here: try again later with backoff. */
+    postManifest(body: ServiceManifest): Promise<ApiResult<ManifestAnswer>>
     /** Public today.json of one tenant (no token sent). */
     today(url: string): Promise<ApiResult<unknown>>
 }
@@ -138,6 +145,16 @@ export class HttpServerApi implements ServerApi {
     }
     logs(body: LogsBody) {
         return this.call<{ ok: true; stored: number; kept: number }>("POST", "/api/recorder/logs", body)
+    }
+    brief(serviceRecordingId: string) {
+        if (!SERVICE_RECORDING_ID_RE.test(serviceRecordingId)) return Promise.resolve(failure<unknown>(400, "bad_id"))
+        return this.call<unknown>("GET", `/api/recorder/brief?service=${encodeURIComponent(serviceRecordingId)}`)
+    }
+    async postManifest(body: ServiceManifest) {
+        const res = await this.call<ManifestAnswer>("POST", "/api/recorder/manifest", body)
+        // The route may not be deployed yet: "not found" means try again later, not failed.
+        if (!res.ok && res.status === 404) return { ...res, retryable: true }
+        return res
     }
     today(url: string) {
         const safe = safeTodayUrl(url, this.allowLocalHttp)

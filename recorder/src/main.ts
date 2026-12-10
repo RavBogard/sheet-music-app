@@ -7,6 +7,9 @@ import { Agent } from "./agent"
 import { ConfigError, configPathFrom, loadConfig, type LocalConfig } from "./config"
 import { Logger } from "./logger"
 import { NodePlatform, RESTART_AUDIO_FLAG, RestartWatch, controlDir } from "./platform"
+import { Processor } from "./process/processor"
+import { ExecRunner } from "./process/runner"
+import { NoneTranscriber, WhisperCppTranscriber, type Transcriber } from "./process/transcript"
 import { OscReaperDriver } from "./reaper"
 import { HttpServerApi, allowLocalHttpForTests, redeemPairingCode } from "./server-api"
 import { UnavailableSoundSource } from "./sound"
@@ -116,7 +119,10 @@ async function build(c: LocalConfig) {
         mayUpload: (item, now) => agent?.mayUpload(item.kind, now) ?? false,
         shouldPause: () => !!agent?.active(),
     })
-    agent = new Agent({ config: c, clock, api, reaper, sound: new UnavailableSoundSource(), platform, log, uploader, updater, version: VERSION, installDir })
+    const runner = new ExecRunner()
+    const transcriber: Transcriber = c.process?.transcript.engine === "whisper" ? new WhisperCppTranscriber(c.process.transcript, runner) : new NoneTranscriber()
+    const processor = c.process ? new Processor({ config: c, clock, api, runner, platform, log, uploader, transcriber, mayRun: () => agent?.mayProcess() ?? false }) : null
+    agent = new Agent({ config: c, clock, api, reaper, sound: new UnavailableSoundSource(), platform, log, uploader, processor, updater, version: VERSION, installDir })
     return { agent, log, api, reaper, store, refreshToken: async () => (token = await store.read().catch(() => null)) }
 }
 
