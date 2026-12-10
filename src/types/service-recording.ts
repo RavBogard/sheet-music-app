@@ -106,6 +106,8 @@ export interface ServiceRecordingChannel {
     inputId?: string
     kept: boolean
     peak?: number
+    /** From the manifest: why a channel is not kept. */
+    droppedReason?: "silent" | "config"
 }
 
 export interface ServiceRecordingChapter {
@@ -160,7 +162,14 @@ export interface ServiceRecording {
     publicMix?: string
     /** Clips, peaks and chapter files. */
     extras?: ServiceMediaObject[]
-    counts: { stems: number; bytes: number }
+    /** `live` / `held`: items of the last manifest (slice C2). */
+    counts: { stems: number; bytes: number; live?: number; held?: number }
+    /** From the manifest (slice C2). */
+    loudness?: { masterLufs: number | null; targetLufs: number; mixGainDb: number; truePeakDb: number | null }
+    /** Bumped on every accepted manifest; the release step links only against the one it read. */
+    manifestSeq?: number
+    manifestAt?: string
+    releasedAt?: string
     /** Upload records (pending or complete) made for this session; capped per session. */
     uploadRecords?: number
     createdAt: string
@@ -380,4 +389,40 @@ export interface RecorderSummary {
     /** Whether the recording now / the next one is the caller's tenant's (null when unknown or none). */
     recordingIsYours: boolean | null
     nextRecordingIsYours: boolean | null
+}
+
+/**
+ * `recordings/{id}/private/media` (slice C2): the clip's private object. Server
+ * only (the rules' deny-all fallback covers every subcollection of a
+ * recording), so a member reading the recording never sees a storage name.
+ */
+export interface RecordingPrivateMedia {
+    orgId: string
+    serviceRecordingId: string
+    object: string
+    size: number
+    sha256: string
+    crc32c: string
+    ext: string
+}
+
+/**
+ * `service_recordings/{id}/private/release` (slice C2): the public names the
+ * release step chose, written BEFORE any copy so a retried copy reuses the
+ * same name. A name is linked (publicMix / publicMedia) only after every copy
+ * of that release succeeded. Server only.
+ */
+export interface ServiceRecordingReleasePlan {
+    orgId: string
+    mix?: { name: string; sha256: string }
+    items: Record<string, { name: string; sha256: string }>
+    /**
+     * Public names no doc links any more whose delete has not succeeded yet
+     * (an unpublish whose delete failed, a re-cut mix). The next release run
+     * deletes them.
+     */
+    orphans?: string[]
+    /** The release run that last claimed the plan; an older run that finds another id here is superseded. */
+    runId?: string
+    updatedAt: string
 }

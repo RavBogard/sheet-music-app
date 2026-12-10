@@ -19,6 +19,7 @@ import {
     recordingFromDoc,
     setFeaturedRecording,
 } from "@/lib/recordings/featured-server"
+import { releaseAfterRelive, unpublishItem } from "@/lib/service-recordings/release"
 
 /**
  * Recordings 2026-11: `list_recordings` (read, any member) and
@@ -66,7 +67,9 @@ export async function featuredLinksFor(db: DB, org: OrgId, songIds: string[]): P
     const rel = await getFeaturedForSongs(db, org, songIds)
     const base = baseUrlFor(org)
     const out: Record<string, FeaturedRecording> = {}
-    for (const [songId, f] of Object.entries(rel)) out[songId] = { ...f, url: recordingFileUrl(f.id, base) }
+    for (const [songId, f] of Object.entries(rel)) {
+        out[songId] = { ...f, url: f.url.startsWith("/media/") ? `${base.replace(/\/+$/, "")}${f.url}` : recordingFileUrl(f.id, base) }
+    }
     return out
 }
 
@@ -327,9 +330,22 @@ export async function updateRecordingTool(
         // A take that is not live, or just moved to another song, is never
         // featured: written in the same update, whatever `featured` read as.
         if (after.status !== "live" || reattach) patch.featured = false
+        // Service recording C2: a person's change is never overwritten by a later manifest from the recorder.
+        if (Object.keys(patch).length > 0 || args.featured === true) {
+            patch.editedBy = uid
+            patch.editedAt = new Date().toISOString()
+        }
         if (Object.keys(patch).length > 0) await ref.update(patch)
+        // Service recording C2: a service clip moved off live loses its public copy; one moved back to live
+        // is released again (auto tenant, switch on; nothing is copied on a members tenant).
+        const serviceClip = typeof data.serviceRecordingId === "string" && data.orgId === org
+        if (serviceClip && after.status !== "live") {
+            // Tried twice; if it still fails the call fails, and calling again finishes the job (the step is safe to repeat).
+            await unpublishItem(db, org, recordingId).catch(() => unpublishItem(db, org, recordingId))
+        }
+        if (serviceClip && after.status === "live" && before.status !== "live") await releaseAfterRelive(db, org, data.serviceRecordingId)
         let unset: string[] | undefined
-        if (args.featured === true) unset = (await setFeaturedRecording(db, org, recordingId)).unset
+        if (args.featured === true) unset = (await setFeaturedRecording(db, org, recordingId, uid)).unset
         logger.info("[mcp] update_recording committed", { uid, org, recordingId, patch, featured: args.featured === true })
         return { ok: true, dryRun: false, applied: true, recordingId, before, after, ...(unset ? { unset } : {}) }
     } catch (err) {

@@ -111,3 +111,26 @@ export function publicMediaUrl(bucket: string | null | undefined, file: string):
     const p = parsePublicMediaName(file)
     return p ? `${PUBLIC_MEDIA_HOST}/${b}/${p.id}.${p.ext}` : null
 }
+
+/** Bytes read from the start of an object to check what it is. */
+export const AUDIO_HEAD_BYTES = 12
+
+/**
+ * Whether `head` (the first bytes of an object) is what its extension says
+ * (slice C2, before anything is copied to the public bucket): an MP3 starts
+ * with an ID3 tag or an MPEG frame sync; an M4A has `ftyp` at offset 4.
+ */
+const M4A_BRANDS: ReadonlySet<string> = new Set(["M4A ", "M4B ", "isom", "iso2", "mp41", "mp42"])
+
+export function audioHeadMatches(ext: string, head: Uint8Array): boolean {
+    if (ext === "mp3") {
+        if (head.length >= 3 && head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) return true // "ID3"
+        return head.length >= 2 && head[0] === 0xff && (head[1] & 0xe0) === 0xe0
+    }
+    if (ext === "m4a") {
+        if (head.length < 12 || head[4] !== 0x66 || head[5] !== 0x74 || head[6] !== 0x79 || head[7] !== 0x70) return false // "ftyp"
+        const brand = String.fromCharCode(head[8], head[9], head[10], head[11])
+        return M4A_BRANDS.has(brand)
+    }
+    return false
+}

@@ -76,13 +76,29 @@ export async function requireRecorderTenant(recorder: Recorder, tenant: unknown)
 
 /**
  * Reads a JSON body of at most `maxBytes`. 413 when larger (by header or by
- * what arrived), 400 when it is not JSON.
+ * what arrived), 400 when it is not JSON. The body is read as a stream and
+ * reading stops as soon as it passes the cap, so a body with no (or a false)
+ * Content-Length is never buffered whole.
  */
 export async function readCappedJson(req: NextRequest, maxBytes: number): Promise<{ data: unknown } | NextResponse> {
     const declared = Number(req.headers.get("content-length") ?? "0")
     if (Number.isFinite(declared) && declared > maxBytes) return deviceError("body_too_large", 413)
-    const text = await req.text()
-    if (Buffer.byteLength(text, "utf8") > maxBytes) return deviceError("body_too_large", 413)
+    const chunks: Uint8Array[] = []
+    let total = 0
+    if (req.body) {
+        const reader = req.body.getReader()
+        for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            total += value.byteLength
+            if (total > maxBytes) {
+                await reader.cancel().catch(() => {})
+                return deviceError("body_too_large", 413)
+            }
+            chunks.push(value)
+        }
+    }
+    const text = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString("utf8")
     try {
         return { data: JSON.parse(text) as unknown }
     } catch {

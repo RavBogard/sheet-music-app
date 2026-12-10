@@ -62,12 +62,19 @@ describe("archive readers: what shows", () => {
         expect(bare.service.chapters).toEqual([])
     })
 
-    it("a members viewer sees an item with no public copy, without an audio address", async () => {
-        const { db, bl } = await world()
+    it("a members viewer hears an item with no public copy through the members' audio route; the public viewer never gets that address", async () => {
+        const { db, bl, crc } = await world()
         const page = (await getServicePage(db, "brotherslazaroff", "members", bl.service))!
         const nomedia = page.songs.find((s) => s.id === "brotherslazaroff-nomedia")!
-        expect(nomedia.mediaUrl).toBeNull()
+        expect(nomedia.mediaUrl).toBe("/api/archive/audio/brotherslazaroff-nomedia")
         expect(page.songs.find((s) => s.id === "brotherslazaroff-held")).toBeUndefined()
+        // A service with no public mix: the members' route for the whole mix, with its marks.
+        await db.collection("service_recordings").doc(bl.service).update({ publicMix: null })
+        const bare = (await getServicePage(db, "brotherslazaroff", "members", bl.service))!
+        expect(bare.service.mediaUrl).toBe(`/api/archive/audio/s-${bl.service}`)
+        expect(bare.service.chapters.length).toBeGreaterThan(0)
+        const pub = JSON.stringify(await getServicePage(db, "crc", "public", crc.service))
+        expect(pub).not.toContain("/api/archive/audio/")
     })
 
     it("a service page is not found for the other tenant, an unreleased service, a members-only service on the public viewer, or a malformed id", async () => {

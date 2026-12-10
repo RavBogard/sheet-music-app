@@ -12,6 +12,7 @@ const gcs = vi.hoisted(() => ({
     resumable: [] as Array<{ object: string; opts: Record<string, unknown> }>,
     objects: new Map<string, { size: number; crc32c: string; generation: number }>(),
     deletes: [] as Array<{ object: string; opts: Record<string, unknown> }>,
+    copies: [] as Array<{ object: string; opts: Record<string, unknown> }>,
 }))
 
 vi.mock("@/lib/firebase-admin", () => ({
@@ -34,6 +35,9 @@ vi.mock("@/lib/firebase-admin", () => ({
                 delete: async (opts: Record<string, unknown>) => {
                     gcs.deletes.push({ object, opts })
                     gcs.objects.delete(object)
+                },
+                copy: async (_to: unknown, opts: Record<string, unknown>) => {
+                    gcs.copies.push({ object, opts })
                 },
             }),
         }),
@@ -140,5 +144,15 @@ describe("sweepAbandonedUploads", () => {
     it("honours olderThanDays", async () => {
         const r = await sweepAbandonedUploads({ db: db as never, now: NOW, olderThanDays: 1 })
         expect(r.abandoned.map((a) => a.id).sort()).toEqual(["old-empty", "old-with-bytes", "recent"])
+    })
+})
+
+describe("copyToPublic", () => {
+    it("a public copy is cached for an hour, never a year or immutable (an unpublished copy must stop being served)", async () => {
+        const { copyToPublic } = await import("@/lib/service-recordings/storage")
+        await copyToPublic("media-private", "crc/service/srec-x/clip/a.mp3", "media-public", "0123456789abcdef.mp3", "audio/mpeg")
+        const last = gcs.copies[gcs.copies.length - 1]
+        expect(last.opts).toMatchObject({ contentType: "audio/mpeg", cacheControl: "public, max-age=3600" })
+        expect(String(last.opts.cacheControl)).not.toMatch(/immutable|31536000/)
     })
 })

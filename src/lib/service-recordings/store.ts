@@ -66,3 +66,18 @@ export function visibilityFor(orgId: string): ServiceRecordingVisibility {
 export function nowIso(): string {
     return new Date().toISOString()
 }
+
+/** `recordings/{id}/private/media`: a service clip's private object (server only). */
+export function recordingPrivateRef(db: Firestore, recordingId: string) {
+    return db.collection("recordings").doc(recordingId).collection("private").doc("media")
+}
+
+/** `service_recordings/{id}/private/release`: the release plan (server only). */
+export function releasePlanRef(db: Firestore, serviceRecordingId: string) {
+    return db.collection(SERVICE_RECORDINGS).doc(serviceRecordingId).collection("private").doc("release")
+}
+
+/** A person changed this item (status, song, featured): no manifest may overwrite it. */
+export function humanEdited(d: Record<string, unknown> | undefined | null): boolean {
+    return !!d && ((typeof d.editedBy === "string" && d.editedBy !== "") || (d.editedAt !== undefined && d.editedAt !== null))
+}

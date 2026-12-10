@@ -1,7 +1,7 @@
 /**
  * A path-keyed in-memory Firestore stand-in for the service-recording route
  * tests: nested collections, doc get / set (merge) / update / create / delete,
- * `where` (==, < and array-contains) + `orderBy` + `limit`, and transactions that buffer writes until the
+ * `where` (==, <, in and array-contains) + `orderBy` + `limit`, and transactions that buffer writes until the
  * callback returns (like the real one). Not a test file itself.
  */
 type Data = Record<string, unknown>
@@ -21,6 +21,13 @@ export class PathFirestore {
 
     collection(name: string) {
         return new FakeCollection(this, name)
+    }
+
+    /** Batch read, like Firestore's getAll; `getAllCalls` counts batches. */
+    getAllCalls = 0
+    async getAll(...refs: Array<{ get: () => Promise<unknown> }>) {
+        this.getAllCalls++
+        return Promise.all(refs.map((r) => r.get())) as Promise<never[]>
     }
 
     async runTransaction<T>(fn: (tx: FakeTx) => Promise<T>): Promise<T> {
@@ -43,7 +50,7 @@ class FakeCollection {
         return new FakeDoc(this.db, `${this.path}/${id}`)
     }
     where(field: string, op: string, value: unknown) {
-        if (op !== "==" && op !== "<" && op !== "array-contains") throw new Error(`fake: op ${op}`)
+        if (op !== "==" && op !== "<" && op !== "array-contains" && op !== "in") throw new Error(`fake: op ${op}`)
         return new FakeCollection(this.db, this.path, [...this.filters, [field, op, value]], this.lim, this.order)
     }
     limit(n: number) {
@@ -59,7 +66,7 @@ class FakeCollection {
                 p.startsWith(`${this.path}/`) &&
                 p.split("/").length === depth &&
                 this.filters.every(([f, op, v]) =>
-                    op === "==" ? d[f] === v : op === "array-contains" ? Array.isArray(d[f]) && (d[f] as unknown[]).includes(v) : (d[f] as string) < (v as string),
+                    op === "==" ? d[f] === v : op === "in" ? Array.isArray(v) && v.includes(d[f]) : op === "array-contains" ? Array.isArray(d[f]) && (d[f] as unknown[]).includes(v) : (d[f] as string) < (v as string),
                 ),
         )
         if (this.order) {
