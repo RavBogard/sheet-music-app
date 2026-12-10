@@ -8,10 +8,18 @@ import { DELIVER_ONCE, DISRUPTIVE_ACTIONS, RECORDER_ACTIONS, type RecorderAckSta
  * Admin actions from the config poll. A CLOSED list: the action word picks one
  * of the functions below; no action runs a command or takes a path or an
  * argument from the server. Each id is handled once, ever (ids are kept on
- * disk across restarts). Disruptive actions are refused while recording.
- * reboot, restart_agent and update_agent are acked `started` BEFORE the
- * disruptive step and `done`/`failed` after the agent comes back.
+ * disk across restarts). Disruptive actions are refused while recording and
+ * in the 30 minutes before a scheduled recording. reboot, restart_agent and
+ * update_agent are acked `started` BEFORE the disruptive step and
+ * `done`/`failed` after the agent comes back. After asking Windows to reboot
+ * the agent stays up (and starts nothing) until Windows takes it down; the
+ * next start decides done/failed from the saved marker and the boot time.
  */
+
+/** A reboot that has not happened this long after it was asked for is reported failed. */
+export const REBOOT_GRACE_MS = 15 * 60_000
+/** The boot time must move by more than this to count as a restart (clock jitter). */
+const BOOT_TIME_SLACK_MS = 60_000
 
 export type DisruptiveOnce = "reboot" | "restart_agent" | "update_agent"
 
@@ -27,9 +35,12 @@ export type AckOutcome = "ok" | "retry" | "refused"
 
 export interface ActionContext {
     now(): number
+    /** Our clock plus the measured offset to the server's: judges item expiry. */
+    serverNow(): number
     log: Logger
     version: string
-    isRecording(): boolean
+    /** Why disruptive actions are refused now (recording, or a recording within 30 minutes), or null. */
+    busy(): string | null
     tenants(): readonly string[]
     /** Already handled (or being handled) ids. */
     isHandled(id: string): boolean
@@ -46,6 +57,8 @@ export interface ActionContext {
     removePendingFinish(id: string): void
     bootTime(): number
     reboot(): Promise<void>
+    /** After asking for a reboot: stay up, start nothing new. */
+    markRebooting(): void
     exitForRestart(): void
 }
 
@@ -56,7 +69,10 @@ export async function handleAction(a: RecorderAction, ctx: ActionContext): Promi
     if (typeof a.id !== "string" || !ITEM_ID_RE.test(a.id)) return "ignored: bad id"
     if (ctx.isHandled(a.id)) return "ignored: already handled"
     ctx.markHandled(a.id)
-    if (!(a.expiresAt > ctx.now())) return "ignored: expired"
+    if (!(a.expiresAt > ctx.serverNow())) {
+        await ctx.ack(a.id, "failed", "The action expired before the recorder could act on it.")
+        return "failed: expired"
+    }
     if (!ctx.tenants().includes(a.tenant)) {
         await ctx.ack(a.id, "failed", "This recorder does not serve that organization.")
         return "failed: tenant"
@@ -67,10 +83,11 @@ export async function handleAction(a: RecorderAction, ctx: ActionContext): Promi
     }
     const name = a.action
     ctx.log.machine(`action ${name} (${a.id}) received`)
-    if (DISRUPTIVE_ACTIONS.has(name) && ctx.isRecording()) {
-        await ctx.ack(a.id, "refused", "Refused: recording in progress.")
-        ctx.log.machine(`action ${name} (${a.id}) refused: recording`)
-        return "refused: recording"
+    const busy = DISRUPTIVE_ACTIONS.has(name) ? ctx.busy() : null
+    if (busy) {
+        await ctx.ack(a.id, "refused", `Refused: ${busy}.`)
+        ctx.log.machine(`action ${name} (${a.id}) refused: ${busy}`)
+        return "refused: busy"
     }
 
     switch (name) {
@@ -102,8 +119,11 @@ export async function handleAction(a: RecorderAction, ctx: ActionContext): Promi
         case "restart_agent":
         case "reboot":
             return disruptiveOnce(name, a, ctx, async () => {
-                if (name === "reboot") await ctx.reboot()
-                ctx.exitForRestart()
+                if (name === "reboot") {
+                    // Windows takes the process down; exiting ourselves would restart us on the same boot.
+                    await ctx.reboot()
+                    ctx.markRebooting()
+                } else ctx.exitForRestart()
             })
         case "update_agent": {
             const p = await ctx.prepareUpdate()
@@ -155,7 +175,11 @@ export async function finishPending(pending: readonly PendingFinish[], ctx: Pick
         let message = ""
         if (p.action === "restart_agent") message = "Agent restarted."
         else if (p.action === "reboot") {
-            const rebooted = ctx.bootTime() > p.bootTime + 1000
+            const rebooted = ctx.bootTime() > p.bootTime + BOOT_TIME_SLACK_MS
+            if (!rebooted && ctx.now() - p.at < REBOOT_GRACE_MS) {
+                left.push(p) // the same boot: Windows has not restarted yet; decide on a later start
+                continue
+            }
             status = rebooted ? "done" : "failed"
             message = rebooted ? "Machine restarted." : "The machine did not restart."
         } else {

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, linkSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -78,6 +78,7 @@ describe("heartbeat contract", () => {
             services: [{ setlistId: "set-1", name: "Gig night", eventDate: "2026-12-11", startsAt: new Date(startsAt).toISOString() }],
         }
         await rig.agent.tick()
+        await run(rig, 30_000)
         expect(rig.server.heartbeats.at(-1)).toMatchObject({ nextRecordingAt: new Date(startsAt - 20 * MIN).toISOString(), nextRecordingOrgId: "bl" })
         await run(rig, 11 * MIN, 30_000)
         expect(rig.server.sessionsStarted).toHaveLength(1)
@@ -126,19 +127,31 @@ describe("requests and handled ids", () => {
 })
 
 describe("admin actions", () => {
-    it("reboot: acks started before the reboot, never runs twice, and reports done after coming back", async () => {
+    it("reboot: acks started first, stays up (starting nothing) until Windows restarts, then reports done; never runs twice", async () => {
         const rig = makeRig()
-        const a = action(ra(1), "reboot", rig.clock.now())
-        rig.server.actions = [a]
-        rig.server.events = []
         await rig.agent.tick()
+        rig.server.actions = [action(ra(1), "reboot", rig.clock.now())]
+        rig.server.events = []
+        await run(rig, 15_000)
         expect(rig.server.ackStatuses(ra(1))).toEqual(["started"])
         expect(rig.platform.reboots).toBe(1)
-        // started was acked before the reboot was asked for
         expect(rig.server.events.indexOf(`ack:${ra(1)}:started`)).toBeGreaterThanOrEqual(0)
-        expect(rig.platform.events).toEqual(["reboot", "exit"])
+        // It does not exit: exiting would restart it on the same boot and report "did not restart".
+        expect(rig.platform.exits).toBe(0)
+        expect(rig.agent.rebooting).toBe(true)
+        // While Windows shuts down, a Record press is refused and nothing starts.
+        rig.server.requests = [startRequest(rq(1), "crc", rig.clock.now())]
+        await run(rig, 15_000)
+        expect(rig.server.ackStatuses(rq(1))).toEqual(["failed"])
+        expect(rig.server.sessionsStarted).toHaveLength(0)
 
-        const back = rig.restart()
+        // The service restarted on the SAME boot (a crash): no verdict yet.
+        const same = rig.restart()
+        await same.agent.tick()
+        expect(same.server.ackStatuses(ra(1))).toEqual(["started"])
+
+        // After the real restart: done, and the re-delivered id is not run again.
+        const back = same.restart()
         back.platform.boot = back.clock.now() // the machine did restart
         back.clock.advance(MIN)
         await back.agent.tick()
@@ -156,6 +169,19 @@ describe("admin actions", () => {
         expect(rig.server.ackStatuses(ra(3))).toEqual(["refused"])
         expect(rig.platform.exits).toBe(0)
         expect(rig.platform.reboots).toBe(0)
+    })
+
+    it("disruptive actions are refused in the 30 minutes before a scheduled recording", async () => {
+        const rig = makeRig()
+        rig.server.todayDocs["https://crc.example/today.json"] = {
+            services: [{ setlistId: "s1", name: "Shabbat", eventDate: "2026-12-11", startsAt: new Date(rig.clock.now() + 45 * MIN).toISOString() }],
+        }
+        await rig.agent.tick()
+        rig.server.actions = [action(ra(7), "restart_audio", rig.clock.now()), action(ra(8), "self_check", rig.clock.now())]
+        await run(rig, 15_000)
+        expect(rig.server.ackStatuses(ra(7))).toEqual(["refused"])
+        expect(rig.server.ackStatuses(ra(8))).toEqual(["done"])
+        expect(rig.platform.kills).toBe(0)
     })
 
     it("an action word outside the closed list is refused and runs nothing", async () => {
@@ -177,7 +203,83 @@ describe("admin actions", () => {
     })
 })
 
+describe("two tenants and clocks", () => {
+    it("another tenant's scheduled service never cuts a running recording; it is skipped as 'recorder in use'", async () => {
+        const rig = makeRig()
+        rig.server.tenants = [
+            { tenant: "crc", todayUrl: null },
+            { tenant: "bl", todayUrl: "https://bl.example/today.json" },
+        ]
+        await rig.agent.tick()
+        await startByButton(rig, rq(1), "crc")
+        rig.server.todayDocs["https://bl.example/today.json"] = {
+            // Start point 40 minutes out: far enough that the crc button start was allowed.
+            services: [{ setlistId: "g1", name: "Gig", eventDate: "2026-12-11", startsAt: new Date(rig.clock.now() + 60 * MIN).toISOString() }],
+        }
+        rig.agent["last"].schedule = -Infinity // poll the schedule now
+        await run(rig, 45 * MIN, 30_000)
+        expect(rig.server.sessionsStarted.map((s) => s.tenant)).toEqual(["crc"])
+        expect(rig.server.heartbeats.at(-1)).toMatchObject({ recording: true, recordingOrgId: "crc" })
+        const blLines = rig.server.logCalls.filter((c) => c.tenant === "bl").flatMap((c) => c.lines)
+        expect(blLines.some((l) => l.includes("recorder in use"))).toBe(true)
+        expect(blLines.join("\n")).not.toContain("crc")
+    })
+
+    it("a fast local clock does not drop a Record press: expiry is judged on the app's clock", async () => {
+        const rig = makeRig()
+        rig.server.skewMs = -5 * MIN // our clock is five minutes ahead of the app's
+        await rig.agent.tick() // the heartbeat measures the offset
+        rig.server.requests = [startRequest(rq(1), "crc", rig.clock.now() + rig.server.skewMs)]
+        await run(rig, 15_000)
+        expect(rig.server.ackStatuses(rq(1))).toEqual(["started"])
+        expect(rig.reaper.recording).toBe(true)
+    })
+
+    it("a disk that cannot be written reports a failed start, not 'capturing'", async () => {
+        const rig = makeRig()
+        await rig.agent.tick()
+        const real = rig.agent.save.bind(rig.agent)
+        rig.agent.save = () => {
+            if (rig.agent.state.active) throw new Error("ENOSPC: no space left on device")
+            real()
+        }
+        await startByButton(rig)
+        await run(rig, 15_000)
+        expect(rig.server.ackStatuses(rq(1))).toEqual(["failed"])
+        expect(rig.reaper.recording).toBe(false)
+        expect(rig.server.heartbeats.at(-1)).toMatchObject({ recording: false, state: "idle" })
+    })
+})
+
 describe("files and data", () => {
+    it("never moves a hard-linked capture file, and deletes files of channels the site does not record", async () => {
+        const rig = makeRig()
+        rig.reaper.channels.push(5) // Reaper armed a channel the config does not list
+        await startByButton(rig)
+        const ch01 = (await rig.reaper.takeFiles()).find((f) => f.channel === 1)!.path
+        linkSync(ch01, join(rig.config.dataDir, "elsewhere.wav"))
+        const ch05 = (await rig.reaper.takeFiles()).find((f) => f.channel === 5)!.path
+        await run(rig, 16 * MIN, 60_000)
+        expect(rig.uploader.items.filter((i) => i.part === 0).map((i) => i.channel)).toEqual([2, 4])
+        expect(existsSync(ch05)).toBe(false)
+        expect(existsSync(join(rig.config.dataDir, "elsewhere.wav"))).toBe(true)
+    })
+
+    it("the disk guard removes an abandoned recording's folder after four weeks", async () => {
+        const rig = makeRig()
+        rig.server.sessionRefusal = "tenant_not_allowed"
+        await startByButton(rig)
+        await run(rig, MIN)
+        const [id] = readdirSync(join(rig.config.dataDir, "recordings"))
+        expect(rig.agent.state.recordings[0].outcome).toBe("abandoned")
+        rig.clock.advance(27 * 24 * 60 * MIN)
+        await rig.agent.tick()
+        expect(existsSync(join(rig.config.dataDir, "recordings", id))).toBe(true)
+        rig.clock.advance(2 * 24 * 60 * MIN)
+        await rig.agent.tick()
+        expect(existsSync(join(rig.config.dataDir, "recordings", id))).toBe(false)
+    })
+
     it("never uses server text in a path: names stay in JSON, folders use our own ids", async () => {
         const rig = makeRig()
         const evil = "..\\..\\Windows\\System32 & del /q *.* $(reboot)"

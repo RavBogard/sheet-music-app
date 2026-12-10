@@ -16,8 +16,8 @@ import { mayUploadNow } from "./upload-policy"
 import type { Uploader } from "./uploader"
 import type { Updater } from "./updater"
 import { markHealthy } from "./updater"
-import { readJson, writeJsonAtomic } from "./util/files"
-import { ITEM_ID_RE, SERVICE_RECORDING_ID_RE, SERVICE_TYPE_RE, SETLIST_ID_RE, TENANT_RE, cleanName, newLocalId, sessionKeyFor } from "./util/safe"
+import { isInside, isPlainFile, readJson, writeJsonAtomic } from "./util/files"
+import { ITEM_ID_RE, LOCAL_ID_RE, SERVICE_RECORDING_ID_RE, SERVICE_TYPE_RE, SETLIST_ID_RE, TENANT_RE, cleanName, newLocalId, sessionKeyFor } from "./util/safe"
 import { DAY, HOUR, MINUTE, SECOND, localDate, type Clock } from "./util/time"
 import { FileWatchdog, WATCHDOG_INTERVAL_MS } from "./watchdog"
 import { MAX_PART, type AckBody, type HeartbeatBody, type RecorderAction, type RecorderAckStatus, type RecorderRequest, type SelfCheckResult } from "./wire"
@@ -44,6 +44,10 @@ export const UPDATE_EVERY_MS = 6 * HOUR
 export const SESSION_RETRY_MS = 60 * SECOND
 /** No automatic update this close to the next recording. */
 export const UPDATE_QUIET_BEFORE_MS = 2 * HOUR
+/** Disruptive admin actions are refused this close to the next recording (the app's own busy window). */
+export const ACTION_QUIET_BEFORE_MS = 30 * MINUTE
+export const PENDING_CHECK_EVERY_MS = 60 * SECOND
+export const KEEP_UNKEPT_RECORDINGS_MS = 28 * DAY
 
 export interface LocalRecording {
     localId: string
@@ -70,6 +74,8 @@ export interface LocalRecording {
     outcome?: "kept" | "console_off" | "abandoned"
     endSent?: boolean
     uploadedSent?: boolean
+    /** The disk guard removed this (discarded or abandoned) recording's folder. */
+    pruned?: boolean
 }
 
 interface Sidecar {
@@ -139,6 +145,8 @@ export class Agent {
     private healthyMarked = false
     private paired = true
     private started = false
+    /** Windows was asked to restart: stay up, start nothing new. */
+    rebooting = false
 
     constructor(private readonly d: AgentDeps) {
         this.statePath = join(d.config.dataDir, "state.json")
@@ -282,6 +290,38 @@ export class Agent {
             this.save()
         }
         await this.runSelfCheck("startup")
+        // Measure the clock against the app's before the first decision about item expiry.
+        this.last.heartbeat = this.now()
+        await this.heartbeat()
+    }
+
+    /** Our clock corrected to the app's (judges item expiry). */
+    serverNow(): number {
+        return this.now() + (this.clockOffsetMs ?? 0)
+    }
+
+    /** Why a disruptive action must wait now, or null. */
+    busyReason(): string | null {
+        if (this.active()) return "recording in progress"
+        const next = this.next()
+        if (next && next.at - this.now() < ACTION_QUIET_BEFORE_MS) return "a scheduled recording starts within 30 minutes"
+        return null
+    }
+
+    private async checkPending(): Promise<void> {
+        if (!this.state.pendingFinish.length) {
+            this.rebooting = false
+            return
+        }
+        this.state.pendingFinish = await finishPending(this.state.pendingFinish, {
+            ack: (id, status, message) => this.ackNow("action", id, status, message),
+            version: this.d.version,
+            bootTime: () => this.d.platform.bootTime(),
+            now: () => this.now(),
+            log: this.d.log,
+        })
+        if (!this.state.pendingFinish.some((p) => p.action === "reboot")) this.rebooting = false
+        this.save()
     }
 
     async tick(): Promise<void> {
@@ -296,6 +336,7 @@ export class Agent {
             actions = got.actions
         }
         if (this.due("schedule", SCHEDULE_EVERY_MS)) await this.pollSchedules()
+        if (this.due("pending", PENDING_CHECK_EVERY_MS)) await this.checkPending()
         await this.sampleLevels()
         await this.control(requests)
         for (const a of [...actions].sort((x, y) => x.at.localeCompare(y.at))) await this.runAction(a)
@@ -382,6 +423,7 @@ export class Agent {
     async control(requests: RecorderRequest[]): Promise<void> {
         const decisions = decide({
             now: this.now(),
+            serverNow: this.serverNow(),
             trigger: this.d.config.trigger,
             tenants: this.state.tenants,
             schedule: this.schedule(),
@@ -395,12 +437,18 @@ export class Agent {
         if (requests.length) this.save()
         for (const dcs of decisions) {
             if (dcs.type === "stop") await this.endRecording(dcs.reason)
-            else if (dcs.type === "start") await this.beginRecording(dcs)
+            else if (dcs.type === "start") {
+                if (!this.rebooting) await this.beginRecording(dcs)
+                else if (dcs.origin.type === "request") this.queueAck("request", dcs.origin.requestId, "failed", "The machine is restarting.")
+                // A scheduled start waits: after the restart the window is still open.
+            }
             else if (dcs.type === "ack") this.queueAck("request", dcs.id, dcs.status, dcs.message)
             else if (dcs.type === "skip") {
                 this.state.done[dcs.key] = this.now()
                 const s = this.schedule().find((x) => x.key === dcs.key)
-                if (s) this.d.log.session(s.tenant, `scheduled service not recorded (${dcs.reason})`)
+                // Tagged for the skipped service's tenant: never name the tenant whose recording is running.
+                const why = dcs.reason === "in_use" ? "recorder in use" : dcs.reason
+                if (s) this.d.log.session(s.tenant, `scheduled service not recorded (${why})`)
                 this.save()
             }
         }
@@ -428,11 +476,26 @@ export class Agent {
         if (dcs.origin.type === "schedule") this.state.done[dcs.origin.key] = now
         this.state.recordings.push(rec)
         this.state.active = rec.localId
+        try {
+            mkdirSync(this.recDir(rec), { recursive: true })
+            this.save()
+            this.updateSidecar(rec, () => undefined)
+        } catch (err) {
+            // Disk full or unwritable: we could not remember this recording, so it did not start.
+            this.state.recordings = this.state.recordings.filter((r) => r !== rec)
+            this.state.active = null
+            this.d.log.session(rec.tenant, `recording could not start: ${(err as Error).message}`)
+            if (dcs.origin.type === "request") this.queueAck("request", dcs.origin.requestId, "failed", "Could not start: the recorder cannot write to its disk.")
+            this.hbDirty = true
+            try {
+                this.save()
+            } catch {
+                /* the outbox ack is retried from memory; the start never happened */
+            }
+            return
+        }
         this.allSilentSince = null
         this.watchdog.reset()
-        mkdirSync(this.recDir(rec), { recursive: true })
-        this.save()
-        this.updateSidecar(rec, () => undefined)
         this.d.log.session(rec.tenant, `recording ${rec.localId} started (${dcs.origin.type})`)
         // Audio first: capture starts even if the app cannot be reached.
         await this.d.reaper.record().catch((err) => this.d.log.session(rec.tenant, `reaper record failed: ${(err as Error).message}`, "reaper"))
@@ -511,8 +574,18 @@ export class Agent {
         mkdirSync(partDir, { recursive: true })
         const moved: Array<{ channel: number; file: string; bytes: number }> = []
         const byNumber = new Map(this.d.config.channels.map((c) => [c.number, c]))
+        const root = join(this.d.config.dataDir, "recordings")
         for (const f of files) {
-            if (!byNumber.has(f.channel)) continue
+            // Only plain files: never follow or move a link Reaper's folder might hold.
+            if (!isPlainFile(f.path)) {
+                this.d.log.session(rec.tenant, `skipped a capture file that is not a plain file (channel ${f.channel})`)
+                continue
+            }
+            if (!byNumber.has(f.channel)) {
+                // A channel this site does not record: never let it pile up in the capture folder.
+                rmSync(f.path, { force: true })
+                continue
+            }
             const name = `ch${String(f.channel).padStart(2, "0")}.wav`
             const dest = join(partDir, name)
             try {
@@ -525,6 +598,11 @@ export class Agent {
                     this.d.log.session(rec.tenant, `could not move ${name} of part ${rec.part}: ${(err as Error).message}`)
                     continue
                 }
+            }
+            if (!isPlainFile(dest) || !isInside(dest, root)) {
+                this.d.log.session(rec.tenant, `moved ${name} of part ${rec.part} is not a plain file under recordings; removed`)
+                rmSync(dest, { force: true })
+                continue
             }
             moved.push({ channel: f.channel, file: `p${String(rec.part).padStart(3, "0")}/${name}`, bytes: f.size })
             if (byNumber.get(f.channel)!.kept && rec.outcome !== "console_off" && rec.outcome !== "abandoned") {
@@ -693,7 +771,12 @@ export class Agent {
             now: () => this.now(),
             log: this.d.log,
             version: this.d.version,
-            isRecording: () => !!this.active(),
+            serverNow: () => this.serverNow(),
+            busy: () => this.busyReason(),
+            markRebooting: () => {
+                this.rebooting = true
+                this.d.log.machine("Windows is restarting this machine; starting nothing new")
+            },
             tenants: () => this.state.tenants,
             isHandled: (id) => id in this.state.handled,
             markHandled: (id) => this.markHandled(id),
@@ -751,6 +834,19 @@ export class Agent {
             this.d.log.machine(`disk guard removed ${res.files} uploaded file(s) older than four weeks (${Math.round(res.bytes / 1e6)} MB)`)
         }
         pruneLogs(join(this.d.config.dataDir, "logs"), this.now())
+        // Discarded (console off) and abandoned recordings: the whole folder goes after four weeks.
+        let removed = 0
+        for (const r of this.state.recordings) {
+            if (r.pruned || r.outcome === undefined || r.outcome === "kept" || r.endedAt === undefined) continue
+            if (this.now() - r.endedAt < KEEP_UNKEPT_RECORDINGS_MS || !LOCAL_ID_RE.test(r.localId)) continue
+            rmSync(this.recDir(r), { recursive: true, force: true })
+            r.pruned = true
+            removed++
+        }
+        if (removed) {
+            this.save()
+            this.d.log.machine(`disk guard removed ${removed} recording(s) that were not kept, older than four weeks`)
+        }
     }
 
     private async autoUpdate(): Promise<void> {

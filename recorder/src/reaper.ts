@@ -1,8 +1,8 @@
 import { createSocket, type Socket } from "node:dgram"
-import { readdirSync, statSync } from "node:fs"
+import { lstatSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 
-import { encodeOsc } from "./osc"
+import { decodeOsc, encodeOsc } from "./osc"
 
 /**
  * Reaper, driven over OSC on 127.0.0.1. The service project has one track per
@@ -61,15 +61,30 @@ export function scanTake(dir: string, since: number): CapturedFile[] {
         const path = join(dir, name)
         let st
         try {
-            st = statSync(path)
+            st = lstatSync(path)
         } catch {
             continue
         }
-        if (!st.isFile() || st.mtimeMs < since - 2000) continue
+        // Only plain files: no symlinks or other links, no second name (hard link).
+        if (!st.isFile() || st.isSymbolicLink() || st.nlink > 1 || st.mtimeMs < since - 2000) continue
         const prev = best.get(channel)
         if (!prev || st.mtimeMs > prev.mtime) best.set(channel, { channel, path, size: st.size, mtime: st.mtimeMs })
     }
     return [...best.values()].sort((a, b) => a.channel - b.channel).map(({ channel, path, size }) => ({ channel, path, size }))
+}
+
+/** Addresses Reaper's stock OSC pattern sends back as feedback. */
+const REAPER_FEEDBACK_RE = /^\/(record|stop|play|pause|repeat|click|time|beat|samples|frames|tempo|marker|region|lastmarker|lastregion|track|master|fx|str|action|device|playrate)(\/|$)/
+
+/** A reply counts only when it came from this machine and is a well-formed Reaper feedback message. */
+export function isReaperFeedback(msg: Buffer, fromAddress: string): boolean {
+    if (fromAddress !== "127.0.0.1") return false
+    try {
+        const parsed = decodeOsc(msg)
+        return parsed.length > 0 && parsed.every((m) => REAPER_FEEDBACK_RE.test(m.address))
+    } catch {
+        return false
+    }
 }
 
 export class OscReaperDriver implements ReaperDriver {
@@ -84,8 +99,8 @@ export class OscReaperDriver implements ReaperDriver {
     private async sock(): Promise<Socket> {
         if (this.socket) return this.socket
         const s = createSocket("udp4")
-        s.on("message", () => {
-            this.lastHeard = Date.now()
+        s.on("message", (msg, rinfo) => {
+            if (isReaperFeedback(msg, rinfo.address)) this.lastHeard = Date.now()
         })
         s.on("error", () => {
             /* reported through ping() */

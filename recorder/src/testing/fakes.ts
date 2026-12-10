@@ -62,6 +62,8 @@ export class FakeServer implements ServerApi {
     /** Everything the agent did, in order: "ack:<id>:<status>", "heartbeat:<recording>", "session:start"… */
     events: string[] = []
     offline = false
+    /** The app's clock minus ours (negative: our clock runs fast). */
+    skewMs = 0
     sessionOffline = false
     sessionRefusal: string | null = null
     now: () => number = () => Date.now()
@@ -74,7 +76,7 @@ export class FakeServer implements ServerApi {
     async config(): Promise<ApiResult<RecorderConfigResponse>> {
         const g = this.gate<RecorderConfigResponse>()
         if (g) return g
-        const t = this.now()
+        const t = this.now() + this.skewMs
         return ok({
             recorderId: "rcdr-0000000000000001",
             name: "Booth",
@@ -92,7 +94,7 @@ export class FakeServer implements ServerApi {
         for (const t of [body.recordingOrgId, body.nextRecordingOrgId]) if (typeof t === "string" && !listed.includes(t)) return err(400, "tenant_not_allowed")
         this.heartbeats.push(JSON.parse(JSON.stringify(body)))
         this.events.push(`heartbeat:${body.recording}`)
-        return ok({ ok: true, at: new Date(this.now()).toISOString() })
+        return ok({ ok: true, at: new Date(this.now() + this.skewMs).toISOString() })
     }
 
     async startSession(body: SessionStartBody) {
@@ -171,7 +173,7 @@ export class FakeReaper implements ReaperDriver {
 
     constructor(
         private readonly dir: string,
-        private readonly channels: number[],
+        public channels: number[],
     ) {
         mkdirSync(dir, { recursive: true })
     }

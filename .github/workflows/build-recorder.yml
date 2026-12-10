@@ -64,8 +64,9 @@ jobs:
         working-directory: recorder
         run: npm run build
       - name: Upload to release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
+          prerelease: true
           files: |
             recorder/dist/recorder-agent-*.cjs
             recorder/dist/recorder-launcher.cjs

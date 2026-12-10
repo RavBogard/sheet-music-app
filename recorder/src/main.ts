@@ -8,7 +8,7 @@ import { ConfigError, loadConfig, type LocalConfig } from "./config"
 import { Logger } from "./logger"
 import { NodePlatform, RESTART_AUDIO_FLAG, controlDir } from "./platform"
 import { OscReaperDriver } from "./reaper"
-import { HttpServerApi, redeemPairingCode } from "./server-api"
+import { HttpServerApi, allowLocalHttpForTests, redeemPairingCode } from "./server-api"
 import { UnavailableSoundSource } from "./sound"
 import { defaultTokenStore, type TokenStore } from "./token-store"
 import { GitHubReleaseSource, Updater } from "./updater"
@@ -23,6 +23,8 @@ export const VERSION: string = typeof __AGENT_VERSION__ === "string" ? __AGENT_V
  *   run               the Windows service's loop (default)
  *   pair              read a one-time pairing code from stdin, store the device token
  *                     (on Windows the service pairs itself from a drop file instead; see below)
+ *   unpair            delete the stored device token (an administrator; the token folder's ACL
+ *                     allows nobody else). Needed before the machine can be paired again.
  *   check             one self-check, printed
  *   supervise-reaper  in the `recorder` user's session: keep Reaper running with the service project
  *
@@ -48,6 +50,10 @@ async function readLine(prompt: string): Promise<string> {
 }
 
 async function pair(c: LocalConfig): Promise<number> {
+    if (await defaultTokenStore(tokenPath(c)).read().catch(() => null)) {
+        console.error('Already paired. Run "unpair" as an administrator first.')
+        return 1
+    }
     const code = await readLine("Pairing code from the app: ")
     const res = await redeemPairingCode(c.serverUrl, code)
     if (!res.ok) {
@@ -66,6 +72,8 @@ export const PAIRING_DROP_FILE = "pairing-code.txt"
  * `pairing-code.txt` beside the config; the service (running as its own
  * account, so DPAPI ties the token to that account) reads it, deletes it,
  * redeems it and stores the token. Neither the code nor the token is logged.
+ * When a token is already stored the code is ignored (and deleted): a
+ * recorder is re-paired only after an administrator ran `unpair`.
  */
 export async function pairFromDropFile(c: LocalConfig, configDir: string, store: TokenStore, log: Logger, redeem = redeemPairingCode): Promise<boolean> {
     const path = join(configDir, PAIRING_DROP_FILE)
@@ -75,6 +83,10 @@ export async function pairFromDropFile(c: LocalConfig, configDir: string, store:
         code = readFileSync(path, "utf8").trim().slice(0, 64)
     } finally {
         rmSync(path, { force: true })
+    }
+    if (await store.read().catch(() => null)) {
+        log.machine(`a pairing code was dropped but ignored: this recorder is already paired. An administrator must run "unpair" first.`)
+        return false
     }
     const res = await redeem(c.serverUrl, code)
     if (!res.ok) {
@@ -93,7 +105,7 @@ async function build(c: LocalConfig) {
     const store = defaultTokenStore(tokenPath(c))
     let token: string | null = await store.read().catch(() => null)
     if (!token) log.machine(`no device token yet: write a pairing code to ${PAIRING_DROP_FILE} beside the config`)
-    const api = new HttpServerApi(c.serverUrl, () => token, VERSION)
+    const api = new HttpServerApi(c.serverUrl, () => token, VERSION, undefined, undefined, allowLocalHttpForTests())
     const reaper = new OscReaperDriver({ sendPort: c.reaper.oscSendPort, listenPort: c.reaper.oscListenPort, captureDir: c.reaper.captureDir }, () => platform.killReaper())
     const installDir = process.env.CR_RECORDER_HOME ?? null
     const updater = installDir ? new Updater(new GitHubReleaseSource(), installDir, VERSION) : null
@@ -193,6 +205,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return 2
     }
     if (cmd === "pair") return pair(c)
+    if (cmd === "unpair") {
+        await defaultTokenStore(tokenPath(c)).clear()
+        console.log("Device token deleted. Drop a new pairing code to pair this recorder again.")
+        return 0
+    }
     if (cmd === "check") return check(c)
     if (cmd === "supervise-reaper") return superviseReaper(c)
     if (cmd === "run") return run(c, dirname(path))

@@ -89,7 +89,7 @@ function int(v: unknown, field: string, min: number, max: number): number {
 }
 
 /** Validates a parsed config file. Throws ConfigError naming the first bad field. */
-export function parseConfig(raw: unknown): LocalConfig {
+export function parseConfig(raw: unknown, allowLocalHttp = process.env.CR_RECORDER_TEST_ALLOW_HTTP === "1"): LocalConfig {
     if (!raw || typeof raw !== "object") throw new ConfigError("config must be a JSON object")
     const r = raw as Record<string, any>
     const serverUrl = str(r.serverUrl, "serverUrl")
@@ -100,7 +100,7 @@ export function parseConfig(raw: unknown): LocalConfig {
         throw new ConfigError("serverUrl must be a URL")
     }
     const local = u.hostname === "localhost" || u.hostname === "127.0.0.1"
-    if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new ConfigError("serverUrl must be https")
+    if (u.protocol !== "https:" && !(allowLocalHttp && local && u.protocol === "http:")) throw new ConfigError("serverUrl must be https")
     const timeZone = str(r.timeZone, "timeZone", 64)
     try {
         new Intl.DateTimeFormat("en", { timeZone })

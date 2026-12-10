@@ -16,8 +16,12 @@ import type { RecorderRequest } from "./wire"
  * - A recording from the Record button stops on a stop request, on the same
  *   silence rule (no 2 h 30 floor), or at the 4-hour cap.
  * - Two services in a day are two recordings: when the next scheduled
- *   service's start point arrives during a scheduled recording, that one ends
- *   and the next begins. A button recording is never cut for the schedule.
+ *   service OF THE SAME TENANT reaches its start point during that tenant's
+ *   scheduled recording, that one ends and the next begins. A recording is
+ *   never cut for ANOTHER tenant's schedule: that service is skipped
+ *   ("recorder in use"). A button recording is never cut for the schedule.
+ * - A button start is refused while another tenant's scheduled service is
+ *   in its window or starts recording within 30 minutes.
  * - Each recording belongs to ONE tenant, from its schedule entry or request.
  * - A stop for tenant A never stops tenant B's recording.
  * - A start while recording is refused. Of several waiting starts the
@@ -29,6 +33,8 @@ export const MIN_SCHEDULED_MS = 150 * MINUTE
 export const SILENCE_COUNTS_AFTER_MS = 60 * MINUTE
 export const SILENCE_RUN_MS = 10 * MINUTE
 export const HARD_CAP_MS = 4 * HOUR
+/** A button start is refused this long before another tenant's scheduled start point. */
+export const OTHER_TENANT_GUARD_MS = 30 * MINUTE
 
 export type Origin = { type: "schedule"; key: string } | { type: "request"; requestId: string }
 
@@ -42,6 +48,8 @@ export interface ActiveRecording {
 
 export interface ControllerInput {
     now: number
+    /** The server's time (our clock plus the measured offset): judges request expiry. Defaults to `now`. */
+    serverNow?: number
     trigger: Trigger
     /** Tenants the server lists for this recorder (feature on). */
     tenants: readonly string[]
@@ -71,9 +79,7 @@ export type Decision =
     | { type: "stop"; reason: StopReason; requestId?: string }
     | StartDecision
     | { type: "ack"; id: string; status: "done" | "failed"; message: string }
-    /** A request that needs no answer (expired before we saw it); remember its id. */
-    | { type: "drop"; id: string }
-    | { type: "skip"; key: string; reason: "missed" | "superseded" }
+    | { type: "skip"; key: string; reason: "missed" | "superseded" | "in_use" }
 
 export function silenceReached(a: ActiveRecording, allSilentSince: number | null, now: number): boolean {
     if (allSilentSince === null) return false
@@ -112,9 +118,10 @@ export function decide(input: ControllerInput): Decision[] {
         } else if (active.origin.type === "schedule") {
             const current = active.origin.key
             const started = active.startedAt
+            const tenant = active.tenant
             const next = pending(input).find((s) => {
                 const from = s.startsAt - START_LEAD_MS
-                return s.key !== current && from > started && from <= now && now < from + MIN_SCHEDULED_MS
+                return s.tenant === tenant && s.key !== current && from > started && from <= now && now < from + MIN_SCHEDULED_MS
             })
             if (next) {
                 out.push({ type: "stop", reason: "next_service" })
@@ -125,8 +132,9 @@ export function decide(input: ControllerInput): Decision[] {
 
     // 2. Requests, oldest first. Stops before starts, so "stop then start" in one poll works.
     const live: RecorderRequest[] = []
+    const serverNow = input.serverNow ?? now
     for (const r of [...input.requests].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))) {
-        if (!(r.expiresAt > now)) out.push({ type: "drop", id: r.id })
+        if (!(r.expiresAt > serverNow)) out.push({ type: "ack", id: r.id, status: "failed", message: "The request expired before the recorder could act on it." })
         else if (!input.tenants.includes(r.tenant)) out.push({ type: "ack", id: r.id, status: "failed", message: "This recorder does not record for that organization." })
         else live.push(r)
     }
@@ -143,6 +151,11 @@ export function decide(input: ControllerInput): Decision[] {
     }
     const starts = live.filter((x) => x.kind === "start")
     let startedByRequest = false
+    const othersSoon = (tenant: string) =>
+        pending(input).some((s) => {
+            const from = s.startsAt - START_LEAD_MS
+            return s.tenant !== tenant && now >= from - OTHER_TENANT_GUARD_MS && now < from + MIN_SCHEDULED_MS
+        })
     starts.forEach((r, i) => {
         if (!usesButton(input.trigger)) {
             out.push({ type: "ack", id: r.id, status: "failed", message: "The Record button is off at this site." })
@@ -150,6 +163,9 @@ export function decide(input: ControllerInput): Decision[] {
             out.push({ type: "ack", id: r.id, status: "failed", message: "An earlier start was waiting; this one was not used." })
         } else if (active) {
             out.push({ type: "ack", id: r.id, status: "failed", message: "Already recording; start ignored." })
+        } else if (othersSoon(r.tenant)) {
+            // Never name the other tenant: this message is stored under the requester's tenant.
+            out.push({ type: "ack", id: r.id, status: "failed", message: "Another organization's scheduled service uses this recorder now or within 30 minutes." })
         } else {
             out.push({
                 type: "start",
@@ -168,6 +184,7 @@ export function decide(input: ControllerInput): Decision[] {
         const from = s.startsAt - START_LEAD_MS
         if (active && active.origin.type === "schedule" && active.origin.key === s.key) continue
         if (now >= from + MIN_SCHEDULED_MS) out.push({ type: "skip", key: s.key, reason: "missed" })
+        else if (now >= from && active && active.tenant !== s.tenant) out.push({ type: "skip", key: s.key, reason: "in_use" })
         else if (now >= from) open.push(s)
     }
     if (open.length && !active && !startedByRequest) {

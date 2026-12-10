@@ -31,16 +31,26 @@ To restart the audio half, the service drops `data\control\restart-audio`; the s
    `versions\` and `current.json` here).
 4. Make `%ProgramData%\CentralReform\Recorder\` with `recorder.json` (start from
    `service/recorder.example.json`; `%Name%` in path fields is expanded) and the folders
-   `data`, `capture`. ACLs:
-   - `data\secrets\`: `svc-recorder` Full control, Administrators Full control, nothing
-     else (remove inherited entries): `icacls data\secrets /inheritance:r /grant:r svc-recorder:(OI)(CI)F Administrators:(OI)(CI)F`
-   - `capture\` and `data\control\`: Modify for `recorder` and `svc-recorder`.
-   - The `Recorder` folder itself and `data\`: Modify for `svc-recorder` (it deletes
-     `pairing-code.txt` after reading it), Full control for Administrators.
-5. Reaper: a service project (`service.rpp`) with one mono track per input named `ch01` …
-   `ch32`, all armed, input from the site's device, recording 24-bit WAV into `capture\`.
+   `data`, `data\control`, `data\secrets`, `capture`. ACLs, on the WHOLE `Recorder`
+   folder (inherited entries removed, so a person at the console cannot drop
+   `pairing-code.txt` or touch config, state or recordings):
+   - `icacls "%ProgramData%\CentralReform\Recorder" /inheritance:r /grant:r svc-recorder:(OI)(CI)M Administrators:(OI)(CI)F SYSTEM:(OI)(CI)F`
+   - `recorder` (Reaper's user) only where it needs it: `icacls ...\Recorder /grant recorder:RX`
+     (this folder only, to traverse and read `recorder.json`), and `(OI)(CI)M` on `capture\` and
+     `data\control\`.
+   - `data\secrets\`: `icacls data\secrets /inheritance:r /grant:r svc-recorder:(OI)(CI)F Administrators:(OI)(CI)F`
+   - Only an administrator can now write `pairing-code.txt`.
+5. Reaper: a service project (`service.rpp`) with one mono track per channel listed in
+   `recorder.json` `channels` (named `ch01`, `ch02` … by channel number), only those armed,
+   input from the site's device, recording 24-bit WAV into `capture\`. The agent collects only
+   the configured channels; a file for any other channel is deleted when its part is collected.
    Preferences → Control/OSC/web → add OSC: local listen port 8000 (`oscSendPort`), device
-   port 9000 (`oscListenPort`), device IP 127.0.0.1.
+   port 9000 (`oscListenPort`), device IP 127.0.0.1 and, where Reaper offers it, local IP
+   127.0.0.1. The agent's ping counts only well-formed Reaper feedback from 127.0.0.1.
+   *Unverified until hardware:*
+   - Deny the Windows Firewall prompt the first time Reaper listens.
+   - Add a block rule (elevated): `netsh advfirewall firewall add rule name="CR Recorder: block Reaper OSC" dir=in action=block protocol=UDP localport=8000`
+     and the same for 9000 (the agent's listen port, bound to 127.0.0.1 only).
 6. Service: WinSW. Rename `WinSW-x64.exe` to `CRRecorder.exe`, put `service/recorder-service.xml`
    beside it as `CRRecorder.xml`, set the `svc-recorder` password in it at install time, run
    `CRRecorder.exe install` then `CRRecorder.exe start` (elevated). The agent exits with
@@ -57,6 +67,11 @@ To restart the audio half, the service drops `data\control\restart-audio`; the s
 3. Within ten seconds the service reads it, deletes the file, redeems the code and stores
    the device token. The service log says `paired as rcdr-…`. Neither the code nor the token
    is ever logged.
+
+**Re-pairing.** A recorder that already has a token ignores a dropped code (it deletes the
+file and logs that a code was ignored, without the code). To pair again, an administrator
+first runs `node recorder-agent.cjs unpair` (deletes the token; the secrets ACL lets nobody
+else), then drops the new code.
 
 **Token file.** `data\secrets\device-token`, encrypted with Windows DPAPI for the service
 account (CurrentUser scope, through Windows PowerShell; no native module), so only
@@ -85,13 +100,22 @@ app cuts the machine off at once. *DPAPI path unverified until hardware.*
 - **Requests and actions** come with the config poll (every 15 s at a site with the button
   on). Ids are remembered on disk, so a re-delivered item is never acted on twice. Actions
   are a closed list; restart_audio, restart_agent, reboot and update_agent are refused while
-  recording.
+  recording and in the 30 minutes before a scheduled recording. Item expiry is judged on the
+  app's clock (offset measured by the heartbeat); an expired item is acked failed.
+- **Two tenants.** A running recording is never cut by the other tenant's schedule; that
+  service is skipped ("recorder in use"). A Record press is refused while another tenant's
+  scheduled service is in its window or starts within 30 minutes.
+- **Reboot.** After asking Windows to restart, the agent stays up and starts nothing until
+  Windows takes it down; the next start reports done when the boot time changed.
 - **Uploads** are resumable and survive restarts; stems go in the night window
   (23:00–07:00) and never during or 30 minutes before a recording. Files are deleted only
   after the app confirmed them and four weeks passed.
 - **Self-update** from `recorder-v<x.y.z>` releases of this repo: never a downgrade, SHA-256
   checked against the release's `SHA256SUMS.txt`, installed beside the old version, run on
-  trial; three failed starts before a good heartbeat put the old version back.
+  trial; three failed starts, or no good heartbeat within 15 minutes, put the old version
+  back, and that version is never installed again.
+- **Disk.** Recordings that were not kept (console off, refused by the app) are deleted
+  four weeks after they ended.
 
 ## Not done yet
 
@@ -102,6 +126,12 @@ app cuts the machine off at once. *DPAPI path unverified until hardware.*
   stop/record (a gap of a few milliseconds per split): unverified until hardware.
 - **Battery/mains** reading via `Win32_Battery`: unverified until hardware.
 - **Board mix, ffmpeg, analysis, clips, `reprocess`**: later slices.
+
+## Known issues
+
+- **Stops across tenants.** The app does not yet deliver `stopFor` (which recording a stop
+  is for), so this recorder refuses a stop from one tenant while the other tenant's recording
+  runs; that recording ends by its own rules. The server change is separate.
 
 ## Releasing
 

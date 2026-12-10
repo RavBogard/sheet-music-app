@@ -1,3 +1,4 @@
+import { defaultFetch, httpRequest, TooLargeError, type FetchLike } from "./util/http"
 import type {
     AckBody,
     HeartbeatBody,
@@ -47,23 +48,24 @@ export interface ServerApi {
     today(url: string): Promise<ApiResult<unknown>>
 }
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
-    status: number
-    text(): Promise<string>
-}>
+export type { FetchLike } from "./util/http"
 
 const MAX_ANSWER = 512 * 1024
+export const PAIR_TIMEOUT_MS = 30_000
 
 function failure<T>(status: number, code: string): ApiResult<T> {
     return { ok: false, status, code, retryable: status === 0 || status === 429 || status >= 500 }
 }
 
-/** The public schedule may only come from an https URL (plain http only for a local test server). */
-export function safeTodayUrl(raw: string): string | null {
+/** Plain http to localhost only for a local test server, and only with this flag set. Never in production. */
+export const allowLocalHttpForTests = () => process.env.CR_RECORDER_TEST_ALLOW_HTTP === "1"
+
+/** The public schedule may only come from an https URL. */
+export function safeTodayUrl(raw: string, allowLocalHttp = false): string | null {
     try {
         const u = new URL(raw)
         const local = u.hostname === "localhost" || u.hostname === "127.0.0.1"
-        if (u.protocol !== "https:" && !(local && u.protocol === "http:")) return null
+        if (u.protocol !== "https:" && !(allowLocalHttp && local && u.protocol === "http:")) return null
         if (u.username || u.password) return null
         return u.toString()
     } catch {
@@ -76,8 +78,9 @@ export class HttpServerApi implements ServerApi {
         private readonly baseUrl: string,
         private readonly token: () => string | null,
         private readonly agentVersion: string,
-        private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike,
+        private readonly fetchImpl: FetchLike = defaultFetch,
         private readonly timeoutMs = 30_000,
+        private readonly allowLocalHttp = false,
     ) {}
 
     private async call<T>(method: "GET" | "POST", path: string, body?: unknown, auth = true): Promise<ApiResult<T>> {
@@ -92,12 +95,14 @@ export class HttpServerApi implements ServerApi {
     }
 
     private async request<T>(method: string, url: string, headers: Record<string, string>, body?: unknown): Promise<ApiResult<T>> {
-        const ctl = new AbortController()
-        const timer = setTimeout(() => ctl.abort(), this.timeoutMs)
+        let res
         try {
-            const res = await this.fetchImpl(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal })
-            const text = await res.text()
-            if (text.length > MAX_ANSWER) return failure(res.status, "answer_too_large")
+            res = await httpRequest(this.fetchImpl, url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }, { timeoutMs: this.timeoutMs, maxBytes: MAX_ANSWER })
+        } catch (err) {
+            return err instanceof TooLargeError ? failure(0, "answer_too_large") : failure(0, "network")
+        }
+        {
+            const text = res.body.toString("utf8")
             let data: unknown = null
             try {
                 data = text ? JSON.parse(text) : null
@@ -107,10 +112,6 @@ export class HttpServerApi implements ServerApi {
             if (res.status >= 200 && res.status < 300) return { ok: true, status: res.status, data: data as T }
             const code = data && typeof data === "object" && typeof (data as { error?: unknown }).error === "string" ? (data as { error: string }).error : `http_${res.status}`
             return failure(res.status, code.slice(0, 64))
-        } catch {
-            return failure(0, "network")
-        } finally {
-            clearTimeout(timer)
         }
     }
 
@@ -139,7 +140,7 @@ export class HttpServerApi implements ServerApi {
         return this.call<{ ok: true; stored: number; kept: number }>("POST", "/api/recorder/logs", body)
     }
     today(url: string) {
-        const safe = safeTodayUrl(url)
+        const safe = safeTodayUrl(url, this.allowLocalHttp)
         if (!safe) return Promise.resolve(failure<unknown>(400, "bad_url"))
         // No token on the public schedule: it may be on another tenant's host.
         return this.request<unknown>("GET", safe, { "user-agent": `centralreform-recorder/${this.agentVersion}` })
@@ -147,17 +148,17 @@ export class HttpServerApi implements ServerApi {
 }
 
 /** Exchanges a one-time pairing code for the device token. No token is sent. */
-export async function redeemPairingCode(baseUrl: string, code: string, fetchImpl: FetchLike = fetch as unknown as FetchLike): Promise<ApiResult<PairResponse>> {
+export async function redeemPairingCode(baseUrl: string, code: string, fetchImpl: FetchLike = defaultFetch): Promise<ApiResult<PairResponse>> {
     try {
-        const res = await fetchImpl(`${baseUrl}/api/recorder/pair`, {
-            method: "POST",
-            headers: { "content-type": "application/json", "user-agent": "centralreform-recorder" },
-            body: JSON.stringify({ code }),
-        })
-        const text = await res.text()
+        const res = await httpRequest(
+            fetchImpl,
+            `${baseUrl}/api/recorder/pair`,
+            { method: "POST", headers: { "content-type": "application/json", "user-agent": "centralreform-recorder" }, body: JSON.stringify({ code }) },
+            { timeoutMs: PAIR_TIMEOUT_MS, maxBytes: 16 * 1024 },
+        )
         let data: any = null
         try {
-            data = JSON.parse(text)
+            data = JSON.parse(res.body.toString("utf8"))
         } catch {
             data = null
         }

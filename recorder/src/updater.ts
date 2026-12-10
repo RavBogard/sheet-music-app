@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { readJson, writeJsonAtomic } from "./util/files"
+import { defaultFetch, httpRequest, type FetchLike } from "./util/http"
 import { SEMVER_RE, compareSemver } from "./util/safe"
 
 /**
@@ -21,7 +22,12 @@ export const TAG_RE = /^recorder-v(\d{1,6}\.\d{1,6}\.\d{1,6})$/
 export const SUMS_NAME = "SHA256SUMS.txt"
 export const agentAssetName = (v: string) => `recorder-agent-${v}.cjs`
 const DOWNLOAD_PREFIX = `https://github.com/${REPO}/releases/download/`
-const MAX_AGENT_BYTES = 50 * 1024 * 1024
+export const MAX_AGENT_BYTES = 50 * 1024 * 1024
+export const LIST_TIMEOUT_MS = 30_000
+export const DOWNLOAD_TIMEOUT_MS = 5 * 60_000
+const LIST_PAGE_MAX_BYTES = 4 * 1024 * 1024
+export const RELEASES_PER_PAGE = 100
+export const MAX_RELEASE_PAGES = 10
 
 export interface ReleaseAsset {
     name: string
@@ -41,22 +47,55 @@ export interface ReleaseSource {
     download(url: string, maxBytes: number): Promise<Buffer>
 }
 
+/** Keeps only entries shaped like a release; anything else is ignored, never trusted. */
+export function validReleases(raw: unknown): Release[] {
+    if (!Array.isArray(raw)) throw new Error("releases: not a list")
+    const out: Release[] = []
+    for (const r of raw) {
+        if (!r || typeof r !== "object") continue
+        const o = r as Record<string, unknown>
+        if (typeof o.tag_name !== "string" || typeof o.draft !== "boolean" || !Array.isArray(o.assets)) continue
+        const assets: ReleaseAsset[] = []
+        for (const a of o.assets) {
+            const x = a as Record<string, unknown> | null
+            if (x && typeof x.name === "string" && typeof x.browser_download_url === "string") assets.push({ name: x.name, browser_download_url: x.browser_download_url })
+        }
+        out.push({ tag_name: o.tag_name, draft: o.draft, prerelease: o.prerelease === true, assets })
+    }
+    return out
+}
+
 export class GitHubReleaseSource implements ReleaseSource {
+    constructor(private readonly fetchImpl: FetchLike = defaultFetch) {}
+
+    /** Every page of releases (100 a page, at most 10 pages), not just the newest few. */
     async list(): Promise<Release[]> {
-        const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=30`, {
-            headers: { accept: "application/vnd.github+json", "user-agent": "centralreform-recorder" },
-        })
-        if (res.status !== 200) throw new Error(`releases: http_${res.status}`)
-        return (await res.json()) as Release[]
+        const all: Release[] = []
+        for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
+            const res = await httpRequest(
+                this.fetchImpl,
+                `https://api.github.com/repos/${REPO}/releases?per_page=${RELEASES_PER_PAGE}&page=${page}`,
+                { method: "GET", headers: { accept: "application/vnd.github+json", "user-agent": "centralreform-recorder" } },
+                { timeoutMs: LIST_TIMEOUT_MS, maxBytes: LIST_PAGE_MAX_BYTES },
+            )
+            if (res.status !== 200) throw new Error(`releases: http_${res.status}`)
+            let raw: unknown
+            try {
+                raw = JSON.parse(res.body.toString("utf8"))
+            } catch {
+                throw new Error("releases: not JSON")
+            }
+            all.push(...validReleases(raw))
+            if ((raw as unknown[]).length < RELEASES_PER_PAGE) break
+        }
+        return all
     }
 
     async download(url: string, maxBytes: number): Promise<Buffer> {
         if (!url.startsWith(DOWNLOAD_PREFIX)) throw new Error("download outside this repo's releases")
-        const res = await fetch(url, { headers: { "user-agent": "centralreform-recorder" }, redirect: "follow" })
+        const res = await httpRequest(this.fetchImpl, url, { method: "GET", headers: { "user-agent": "centralreform-recorder" }, redirect: "follow" }, { timeoutMs: DOWNLOAD_TIMEOUT_MS, maxBytes })
         if (res.status !== 200) throw new Error(`download: http_${res.status}`)
-        const buf = Buffer.from(await res.arrayBuffer())
-        if (buf.length > maxBytes) throw new Error("download too large")
-        return buf
+        return res.body
     }
 }
 
@@ -66,14 +105,15 @@ export interface UpdateCandidate {
     sums: ReleaseAsset
 }
 
-/** The newest release strictly above `current` that carries both files. */
-export function findUpdate(releases: readonly Release[], current: string): UpdateCandidate | null {
+/** The newest release strictly above `current` that carries both files and has not failed here before. */
+export function findUpdate(releases: readonly Release[], current: string, failed: ReadonlySet<string> = new Set()): UpdateCandidate | null {
     let best: UpdateCandidate | null = null
     for (const r of releases) {
         if (r.draft) continue
         const m = TAG_RE.exec(r.tag_name ?? "")
         if (!m) continue
         const v = m[1]
+        if (failed.has(v)) continue
         if (compareSemver(v, current) <= 0) continue
         if (best && compareSemver(v, best.version) <= 0) continue
         const agent = r.assets?.find((a) => a.name === agentAssetName(v))
@@ -105,6 +145,14 @@ export interface CurrentPointer {
     /** Set on install; cleared when the new version reports healthy. */
     trial?: boolean
     attempts?: number
+    /** When the trial began (epoch ms). */
+    trialSince?: number
+    /** Versions the launcher rolled back from; never installed again. */
+    failed?: string[]
+}
+
+export function readPointer(installDir: string): CurrentPointer | null {
+    return readJson<CurrentPointer | null>(join(installDir, CURRENT_FILE), null)
 }
 
 export const CURRENT_FILE = "current.json"
@@ -121,13 +169,13 @@ export class Updater {
 
     /** Finds, downloads and verifies a newer version. Installs nothing. */
     async prepare(): Promise<Prepared> {
-        let releases: Release[]
+        let cand: UpdateCandidate | null
         try {
-            releases = await this.source.list()
+            const failed = new Set((readPointer(this.installDir)?.failed ?? []).filter((v) => SEMVER_RE.test(v)))
+            cand = findUpdate(await this.source.list(), this.current, failed)
         } catch (err) {
-            return { kind: "error", message: `could not list releases (${(err as Error).message})` }
+            return { kind: "error", message: `could not read releases (${(err as Error).message})` }
         }
-        const cand = findUpdate(releases, this.current)
         if (!cand) return { kind: "none", current: this.current }
         try {
             const sums = parseSums((await this.source.download(cand.sums.browser_download_url, 64 * 1024)).toString("utf8"))
@@ -148,7 +196,7 @@ export class Updater {
         mkdirSync(join(this.installDir, "versions", p.version), { recursive: true })
         writeFileSync(`${file}.tmp`, p.bytes)
         renameSync(`${file}.tmp`, file)
-        const pointer: CurrentPointer = { version: p.version, previous: this.current, trial: true, attempts: 0 }
+        const pointer: CurrentPointer = { version: p.version, previous: this.current, trial: true, attempts: 0, trialSince: Date.now(), failed: readPointer(this.installDir)?.failed ?? [] }
         writeJsonAtomic(join(this.installDir, CURRENT_FILE), pointer)
     }
 }

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto"
-import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
+import { dirname, sep } from "node:path"
 
 import { Crc32c } from "./crc32c"
 
@@ -40,4 +40,28 @@ export async function digestFile(path: string): Promise<FileDigest> {
         size += b.length
     }
     return { size, sha256: sha.digest("hex"), crc32c: crc.base64() }
+}
+
+/**
+ * A plain regular file: not a symlink or other link, and exactly one name
+ * (a hard link would let a file elsewhere be moved, read or deleted as ours).
+ */
+export function isPlainFile(path: string): boolean {
+    try {
+        const st = lstatSync(path)
+        return st.isFile() && !st.isSymbolicLink() && st.nlink <= 1
+    } catch {
+        return false
+    }
+}
+
+/** `path` resolves (links followed) to somewhere strictly inside `dir`. */
+export function isInside(path: string, dir: string): boolean {
+    try {
+        const r = realpathSync(path)
+        const d = realpathSync(dir)
+        return r.startsWith(d.endsWith(sep) ? d : d + sep)
+    } catch {
+        return false
+    }
 }

@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest"
 
 import { ConfigError, expandEnv, parseConfig } from "../config"
 import { decodeOsc, encodeOsc } from "../osc"
-import { channelOfFile } from "../reaper"
+import { channelOfFile, scanTake } from "../reaper"
+import { linkSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs"
 import { parseToday } from "../schedule"
 import { runSelfCheck } from "../self-check"
 import { FakePlatform, FakeReaper, tempDir, testConfig } from "../testing/fakes"
@@ -27,6 +28,26 @@ describe("reaper files", () => {
         expect(channelOfFile("CH12_0001.WAV")).toBe(12)
         expect(channelOfFile("ch123.wav")).toBeNull()
         expect(channelOfFile("Lectern.wav")).toBeNull()
+    })
+})
+
+describe("capture scan", () => {
+    it("takes only plain files: no symlinks, no hard-linked files", () => {
+        const dir = tempDir()
+        const outside = tempDir()
+        writeFileSync(join(dir, "ch01-take1.wav"), "a")
+        writeFileSync(join(outside, "secret.wav"), "s")
+        linkSync(join(outside, "secret.wav"), join(dir, "ch02-take1.wav"))
+        let symlinked = true
+        try {
+            symlinkSync(join(outside, "secret.wav"), join(dir, "ch03-take1.wav"))
+        } catch {
+            symlinked = false // Windows without the symlink privilege; CI (Linux) covers it
+        }
+        mkdirSync(join(dir, "ch04-take1.wav"))
+        const got = scanTake(dir, 0).map((f) => f.channel)
+        expect(got).toEqual([1])
+        if (symlinked) expect(got).not.toContain(3)
     })
 })
 

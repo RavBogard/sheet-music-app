@@ -3,6 +3,7 @@ import { existsSync, openSync, readSync, closeSync, statSync } from "node:fs"
 import type { Logger } from "./logger"
 import type { ServerApi } from "./server-api"
 import { digestFile, readJson, writeJsonAtomic } from "./util/files"
+import { defaultFetch, httpRequest, type FetchLike } from "./util/http"
 import { SERVICE_RECORDING_ID_RE } from "./util/safe"
 import { DAY, HOUR, SECOND, type Clock } from "./util/time"
 import type { ServiceUploadKind, UploadTargetBody } from "./wire"
@@ -72,25 +73,36 @@ function answerOf(status: number, range: string | null): TransportAnswer {
     return { state: "error", detail: `http_${status}` }
 }
 
+/** Every storage call has a deadline, so a dead link never leaves the uploader busy forever. */
+export const STATUS_TIMEOUT_MS = 30_000
+export const CHUNK_TIMEOUT_MS = 5 * 60_000
+const STORAGE_ANSWER_MAX = 64 * 1024
+
 export class HttpResumableTransport implements ResumableTransport {
+    constructor(
+        private readonly fetchImpl: FetchLike = defaultFetch,
+        private readonly timeouts = { status: STATUS_TIMEOUT_MS, chunk: CHUNK_TIMEOUT_MS },
+    ) {}
+
     async status(uri: string, total: number): Promise<TransportAnswer> {
         try {
-            const res = await fetch(uri, { method: "PUT", headers: { "content-range": `bytes */${total}`, "content-length": "0" } })
+            const res = await httpRequest(this.fetchImpl, uri, { method: "PUT", headers: { "content-range": `bytes */${total}`, "content-length": "0" } }, { timeoutMs: this.timeouts.status, maxBytes: STORAGE_ANSWER_MAX })
             return answerOf(res.status, res.headers.get("range"))
-        } catch {
-            return { state: "error", detail: "network" }
+        } catch (err) {
+            return { state: "error", detail: (err as Error).message === "timed out" ? "timeout" : "network" }
         }
     }
     async put(uri: string, chunk: Buffer, start: number, total: number): Promise<TransportAnswer> {
         try {
-            const res = await fetch(uri, {
-                method: "PUT",
-                headers: { "content-range": `bytes ${start}-${start + chunk.length - 1}/${total}`, "content-length": String(chunk.length) },
-                body: chunk,
-            })
+            const res = await httpRequest(
+                this.fetchImpl,
+                uri,
+                { method: "PUT", headers: { "content-range": `bytes ${start}-${start + chunk.length - 1}/${total}`, "content-length": String(chunk.length) }, body: chunk },
+                { timeoutMs: this.timeouts.chunk, maxBytes: STORAGE_ANSWER_MAX },
+            )
             return answerOf(res.status, res.headers.get("range"))
-        } catch {
-            return { state: "error", detail: "network" }
+        } catch (err) {
+            return { state: "error", detail: (err as Error).message === "timed out" ? "timeout" : "network" }
         }
     }
 }

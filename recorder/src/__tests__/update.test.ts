@@ -4,9 +4,10 @@ import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-import { pickAgent } from "../launcher"
+import { healthDeadlinePassed, pickAgent } from "../launcher"
 import { tempDir } from "../testing/fakes"
-import { CURRENT_FILE, Updater, findUpdate, markHealthy, sha256OfBuffer, versionFile, type Release, type ReleaseSource } from "../updater"
+import { CURRENT_FILE, GitHubReleaseSource, MAX_AGENT_BYTES, Updater, findUpdate, markHealthy, readPointer, sha256OfBuffer, validReleases, versionFile, type Release, type ReleaseSource } from "../updater"
+import type { FetchLike } from "../util/http"
 
 const DL = "https://github.com/RavBogard/sheet-music-app/releases/download"
 
@@ -82,8 +83,12 @@ describe("installing", () => {
         if (p.kind !== "ready") return
         u.install(p)
         expect(readFileSync(versionFile(dir, "1.2.0"), "utf8")).toBe("new code")
-        for (let i = 0; i < 3; i++) expect(pickAgent(dir)).toBe(versionFile(dir, "1.2.0"))
-        expect(pickAgent(dir)).toBe(versionFile(dir, "1.0.0"))
+        for (let i = 0; i < 3; i++) expect(pickAgent(dir).file).toBe(versionFile(dir, "1.2.0"))
+        expect(pickAgent(dir).file).toBe(versionFile(dir, "1.0.0"))
+        expect(readPointer(dir)?.failed).toEqual(["1.2.0"])
+        // The rolled-back version is never offered again.
+        const again = new Updater(new FakeSource([release("1.2.0", files)], files), dir, "1.0.0")
+        expect(await again.prepare()).toEqual({ kind: "none", current: "1.0.0" })
     })
 
     it("a healthy heartbeat ends the trial", async () => {
@@ -92,11 +97,54 @@ describe("installing", () => {
         writeFileSync(versionFile(dir, "1.2.0"), "new")
         writeFileSync(join(dir, CURRENT_FILE), JSON.stringify({ version: "1.2.0", previous: "1.0.0", trial: true, attempts: 1 }))
         markHealthy(dir, "1.2.0")
-        for (let i = 0; i < 5; i++) expect(pickAgent(dir)).toBe(versionFile(dir, "1.2.0"))
+        for (let i = 0; i < 5; i++) expect(pickAgent(dir).file).toBe(versionFile(dir, "1.2.0"))
+    })
+
+    it("a version that never sends a good heartbeat is rolled back at the health deadline, even without crashing", () => {
+        const dir = tempDir()
+        writeFileSync(join(dir, CURRENT_FILE), JSON.stringify({ version: "1.2.0", previous: "1.0.0", trial: true, attempts: 1 }))
+        expect(healthDeadlinePassed(dir, "1.2.0")).toBe(true)
+        expect(readPointer(dir)).toMatchObject({ version: "1.0.0", trial: false, failed: ["1.2.0"] })
+        // A healthy version is left alone.
+        writeFileSync(join(dir, CURRENT_FILE), JSON.stringify({ version: "1.3.0", previous: "1.0.0", trial: false }))
+        expect(healthDeadlinePassed(dir, "1.3.0")).toBe(false)
     })
 
     it("refuses to install a version that is not newer", () => {
         const u = new Updater(new FakeSource([], {}), tempDir(), "1.2.0")
         expect(() => u.install({ version: "1.1.0", bytes: Buffer.from("x") })).toThrow(/downgrade/)
+    })
+})
+
+describe("release source", () => {
+    const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status }) as never
+
+    it("ignores malformed release entries instead of throwing", () => {
+        const rs = validReleases([null, 5, { tag_name: 7 }, { tag_name: "recorder-v1.2.0", draft: false, assets: [{ name: "x" }, { name: "a", browser_download_url: "u" }] }])
+        expect(rs).toEqual([{ tag_name: "recorder-v1.2.0", draft: false, prerelease: false, assets: [{ name: "a", browser_download_url: "u" }] }])
+        expect(() => validReleases({ message: "rate limited" })).toThrow()
+    })
+
+    it("pages through every release, not just the newest page", async () => {
+        const filler = Array.from({ length: 100 }, (_, i) => ({ tag_name: `v10.0.${i}`, draft: false, assets: [] }))
+        const urls: string[] = []
+        const f: FetchLike = async (url) => {
+            urls.push(url)
+            return /[?&]page=1$/.test(url) ? json(filler) : json([release("1.5.0", signed("1.5.0", "x"))])
+        }
+        const all = await new GitHubReleaseSource(f).list()
+        expect(urls).toHaveLength(2)
+        expect(findUpdate(all, "1.0.0")?.version).toBe("1.5.0")
+    })
+
+    it("a bad answer from GitHub is an error result, not a crash", async () => {
+        const f: FetchLike = async () => json({ message: "API rate limit exceeded" }, 200)
+        const u = new Updater(new GitHubReleaseSource(f), tempDir(), "1.0.0")
+        expect(await u.prepare()).toMatchObject({ kind: "error" })
+    })
+
+    it("refuses a download larger than 50 MB before reading it", async () => {
+        const f: FetchLike = async () => ({ status: 200, headers: new Headers({ "content-length": String(MAX_AGENT_BYTES + 1) }), body: new ReadableStream() })
+        await expect(new GitHubReleaseSource(f).download(`${DL}/recorder-v1.2.0/recorder-agent-1.2.0.cjs`, MAX_AGENT_BYTES)).rejects.toThrow(/too large/)
     })
 })

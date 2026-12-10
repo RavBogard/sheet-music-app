@@ -70,6 +70,11 @@ describe("stop rules", () => {
         expect(types(ds)).toEqual(["stop:next_service", "start"])
         expect(ds[1]).toMatchObject({ origin: { type: "schedule", key: "b" } })
     })
+    it("a running recording is never cut by ANOTHER tenant's schedule; that service is skipped as in use", () => {
+        const b = svc("b", start + 140 * MIN, "bl")
+        const ds = decide(input({ now: start + 120 * MIN, active: rec(start), schedule: [svc("a", start + 20 * MIN), b], done: new Set(["a"]) }))
+        expect(types(ds)).toEqual(["skip:in_use"])
+    })
     it("a button recording is not cut for the schedule", () => {
         const b = svc("b", start + 60 * MIN)
         const ds = decide(input({ now: start + 50 * MIN, active: rec(start, { type: "request", requestId: rq(1) }), schedule: [b] }))
@@ -98,9 +103,26 @@ describe("requests", () => {
         expect(types(ds)).toEqual(["start", `ack:${rq(4)}:failed`])
         expect(ds[0]).toMatchObject({ tenant: "bl", origin: { type: "request", requestId: rq(5) } })
     })
-    it("an expired request is dropped without an ack", () => {
+    it("an expired request is acked failed with a reason", () => {
         const r = startRequest(rq(6), "crc", at - 200_000)
-        expect(decide(input({ now: at, requests: [r] }))).toEqual([{ type: "drop", id: rq(6) }])
+        expect(types(decide(input({ now: at, requests: [r] })))).toEqual([`ack:${rq(6)}:failed`])
+    })
+    it("judges expiry by the server's clock, so a fast local clock does not drop a press", () => {
+        const r = startRequest(rq(10), "crc", at) // expires at + 2 min, server time
+        const fast = at + 5 * MIN // our clock runs 5 minutes ahead
+        expect(types(decide(input({ now: fast, requests: [r] })))).toEqual([`ack:${rq(10)}:failed`])
+        expect(types(decide(input({ now: fast, serverNow: at + 30_000, requests: [r] })))).toEqual(["start"])
+    })
+    it("a button start is refused when another tenant's service starts recording within 30 minutes", () => {
+        const other = svc("o", at + 50 * MIN, "bl") // start point at + 30 min
+        expect(types(decide(input({ now: at - MIN, schedule: [other], requests: [startRequest(rq(11), "crc", at - MIN)] })))).toEqual(["start"])
+        const ds = decide(input({ now: at, schedule: [other], requests: [startRequest(rq(12), "crc", at)] }))
+        expect(types(ds)).toEqual([`ack:${rq(12)}:failed`])
+        expect(JSON.stringify(ds)).not.toContain("bl")
+    })
+    it("a tenant's own schedule does not block its own button", () => {
+        const own = svc("o", at + 50 * MIN, "crc")
+        expect(types(decide(input({ now: at, schedule: [own], requests: [startRequest(rq(13), "crc", at)] })))).toEqual(["start"])
     })
     it("starts are refused when the Record button is off at the site", () => {
         expect(types(decide(input({ trigger: "schedule", requests: [startRequest(rq(7), "crc", at)] })))).toEqual([`ack:${rq(7)}:failed`])
