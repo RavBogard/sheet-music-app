@@ -301,9 +301,11 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
     },
     {
         why:
-            "Service recording slice A2a (2026-12-10, feature serviceRecordings, on for crc and Brothers Lazaroff) added " +
-            "the four recorder tools, registered last (after the monitor-map tools), so they appear only as new entries " +
-            "after every recorded one, in every answer that lists tools. Each must be one of FEATURE_TOOLS.serviceRecordings.",
+            "Service recording slice A2a (2026-12-10, feature serviceRecordings) added the four recorder tools, registered " +
+            "last (after the monitor-map tools). The flag is OFF in code for both tenants (production stays off until " +
+            "hardware exists), so today no answer lists them and this allowance matches nothing; it stays, unchanged, " +
+            "for the day the flag is on: they then appear only as new entries after every recorded one, and each " +
+            "must be one of FEATURE_TOOLS.serviceRecordings.",
         match: (d, _id, field) =>
             /^body\/result\/tools\/\d+$/.test(field) &&
             d.from === undefined &&
@@ -311,8 +313,9 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
     },
     {
         why:
-            "Service recording (2026-12-10): the serviceRecordings feature is on for crc and Brothers Lazaroff, so " +
-            "it appears once, last (after stageMaps), in each tenant's featuresOn list on the platform server.",
+            "Service recording (2026-12-10): while the serviceRecordings feature is off in code for crc and Brothers Lazaroff " +
+            "this matches nothing; once it is on it appears once, last (after stageMaps), in each tenant's featuresOn " +
+            "list on the platform server.",
         match: (d, id, field) =>
             id.startsWith("platform:") && /\/featuresOn\/\d+$/.test(field) && d.from === undefined && d.to === "serviceRecordings",
     },

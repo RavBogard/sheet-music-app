@@ -80,3 +80,34 @@ export function objectPath(orgId: string, serviceRecordingId: string, t: UploadT
 export function contentTypeFor(t: UploadTarget): string {
     return KIND_POLICY[t.kind].exts[t.ext]
 }
+
+// ── public media links: centralreform.live/media/<id>.<ext> ────────────────
+
+/** A released object's public name (carries a content hash). Lowercase, digits, dash, underscore. */
+export const PUBLIC_MEDIA_ID_RE = /^[a-z0-9][a-z0-9_-]{5,127}$/
+export const PUBLIC_MEDIA_EXTS: ReadonlySet<string> = new Set(["mp3", "m4a", "json", "txt", "dat"])
+/** Google Cloud Storage bucket naming (dots allowed only between labels; no scheme, no slash, no port). */
+export const GCS_BUCKET_RE = /^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$/
+
+/** `<id>.<ext>` split and checked; null when either part fails. */
+export function parsePublicMediaName(file: string): { id: string; ext: string } | null {
+    const dot = file.lastIndexOf(".")
+    if (dot < 1) return null
+    const id = file.slice(0, dot)
+    const ext = file.slice(dot + 1)
+    return PUBLIC_MEDIA_ID_RE.test(id) && PUBLIC_MEDIA_EXTS.has(ext) ? { id, ext } : null
+}
+
+export const PUBLIC_MEDIA_HOST = "https://storage.googleapis.com"
+
+/**
+ * The one place a public link becomes a bucket URL. The host is fixed; only a
+ * validated bucket name and a validated `<id>.<ext>` are placed in the path, so
+ * the result can never point anywhere else. Null when anything fails.
+ */
+export function publicMediaUrl(bucket: string | null | undefined, file: string): string | null {
+    const b = (bucket ?? "").trim().replace(/^gs:\/\//, "")
+    if (!GCS_BUCKET_RE.test(b) || b.includes("..")) return null
+    const p = parsePublicMediaName(file)
+    return p ? `${PUBLIC_MEDIA_HOST}/${b}/${p.id}.${p.ext}` : null
+}

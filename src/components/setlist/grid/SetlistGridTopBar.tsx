@@ -30,6 +30,8 @@ export interface SetlistGridTopBarProps {
     listenHref?: string
     /** Stage maps: link to this setlist's stage plan. Omitted when the feature is off. */
     stageHref?: string
+    /** Service recording: the Record / Stop control (band leaders; renders nothing otherwise). */
+    recordSlot?: ReactNode
     /** Rehearse / Perform / Edit switch. When given it replaces the two links above. */
     modeSlot?: ReactNode
     /** BET-5: the gig line under the status line (band tenants). */
@@ -55,6 +57,7 @@ export function SetlistGridTopBar({
     performHref,
     listenHref,
     stageHref,
+    recordSlot,
     modeSlot,
     gigSlot,
     metaSlot,
@@ -129,6 +132,7 @@ export function SetlistGridTopBar({
 
                 <div className="flex items-center gap-1.5 sm:gap-3 flex-shrink-0">
                     <SyncIndicator {...syncProps} />
+                    {recordSlot ?? null}
                     {stageHref ? (
                         <Link
                             href={stageHref}

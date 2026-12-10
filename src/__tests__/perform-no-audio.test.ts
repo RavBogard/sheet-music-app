@@ -12,7 +12,26 @@ import { describe, expect, it } from 'vitest'
 
 const SRC = path.resolve(__dirname, '..')
 const PERFORM = path.join(SRC, 'app', 'perform')
-const FORBIDDEN_DIRS = [path.join(SRC, 'components', 'recordings'), path.join(SRC, 'lib', 'recordings')]
+const FORBIDDEN_DIRS = [
+    path.join(SRC, 'components', 'recordings'),
+    path.join(SRC, 'lib', 'recordings'),
+    // Service recording A2b: the recorders page, Record button and nav badge never reach Perform.
+    path.join(SRC, 'components', 'service-recordings'),
+    path.join(SRC, 'lib', 'service-recordings'),
+]
+/**
+ * Service recording A2b: the app shell (which Perform renders inside) carries a
+ * warning dot for recorder alerts. These four files are that dot: a component
+ * that renders nothing on /perform and makes no request there, its poll hook,
+ * and the pure strings and formatting. The Record button, the recorders page
+ * and every server module stay forbidden.
+ */
+const NAV_ALERT_FILES = [
+    'components/service-recordings/RecorderNavAlert.tsx',
+    'components/service-recordings/useRecorders.ts',
+    'lib/service-recordings/ui-strings.ts',
+    'lib/service-recordings/ui-format.ts',
+]
 const EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs']
 
 const norm = (p: string) => p.split(path.sep).join('/')
@@ -137,7 +156,7 @@ describe('Perform stays silent', () => {
 
     it('perform graph reaches no recordings module', () => {
         const hits = files.filter((f) => FORBIDDEN_DIRS.some((d) => norm(f).startsWith(norm(d) + '/')))
-        const rel = hits.map((f) => norm(path.relative(SRC, f))).filter((f) => !LISTEN_LINK_FILES.includes(f))
+        const rel = hits.map((f) => norm(path.relative(SRC, f))).filter((f) => !LISTEN_LINK_FILES.includes(f) && !NAV_ALERT_FILES.includes(f))
         expect(rel).toEqual([])
     })
 
