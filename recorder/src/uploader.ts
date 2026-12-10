@@ -21,7 +21,8 @@ export const CHUNK_BYTES = 8 * 1024 * 1024 // a multiple of 256 KiB, as GCS requ
 export const BACKOFF_BASE_MS = 30 * SECOND
 export const BACKOFF_MAX_MS = HOUR
 
-export type UploadState = "waiting" | "confirmed" | "rejected" | "discarded" | "pruned"
+/** `local`: kept on this box only, never sent (the raw WAV parts of a recording that is processed here; the processed files are what go up). */
+export type UploadState = "waiting" | "local" | "confirmed" | "rejected" | "discarded" | "pruned"
 
 export interface UploadItem {
     id: string
@@ -42,6 +43,8 @@ export interface UploadItem {
     attempts: number
     nextAttemptAt: number
     confirmedAt?: number
+    /** The object name the app gave the file, from upload-complete (the manifest names it). */
+    object?: string
     lastError?: string
 }
 
@@ -138,16 +141,16 @@ export class Uploader {
         writeJsonAtomic(this.d.queuePath, this.items)
     }
 
-    enqueue(item: Omit<UploadItem, "id" | "state" | "attempts" | "nextAttemptAt">): void {
+    enqueue(item: Omit<UploadItem, "id" | "state" | "attempts" | "nextAttemptAt">, opts: { local?: boolean } = {}): void {
         const id = itemId(item.localId, item.kind, item.channel, item.part)
         if (this.items.some((i) => i.id === id)) return
-        this.items.push({ ...item, id, state: "waiting", attempts: 0, nextAttemptAt: 0 })
+        this.items.push({ ...item, id, state: opts.local ? "local" : "waiting", attempts: 0, nextAttemptAt: 0 })
         this.save()
     }
 
     /** A discarded recording (console off): nothing of it is sent. Files stay until the disk guard ages them out. */
     discard(localId: string): void {
-        for (const i of this.items) if (i.localId === localId && i.state === "waiting") i.state = "discarded"
+        for (const i of this.items) if (i.localId === localId && (i.state === "waiting" || i.state === "local")) i.state = "discarded"
         this.save()
     }
 
@@ -172,7 +175,7 @@ export class Uploader {
     /** True when every file of the recording is confirmed (and there was at least one). */
     allConfirmed(localId: string): boolean {
         const mine = this.items.filter((i) => i.localId === localId)
-        return mine.length > 0 && mine.every((i) => i.state === "confirmed" || i.state === "pruned")
+        return mine.length > 0 && mine.every((i) => i.state === "confirmed" || i.state === "pruned" || i.state === "local")
     }
 
     private backoff(item: UploadItem, error: string, minDelay = 0): void {
@@ -276,6 +279,7 @@ export class Uploader {
         if (done.ok) {
             item.state = "confirmed"
             item.confirmedAt = this.d.clock.now()
+            item.object = done.data.object
             item.lastError = undefined
             this.save()
             log.session(item.tenant, `upload ${item.id}: confirmed (${item.size} bytes)`, "upload")

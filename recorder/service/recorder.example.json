@@ -18,5 +18,13 @@
   "dataDir": "%ProgramData%\\CentralReform\\Recorder\\data",
   "stemUploadWindow": { "fromHour": 23, "toHour": 7 },
   "stemsAnytime": false,
-  "autoUpdate": true
+  "autoUpdate": true,
+  "process": {
+    "ffmpegPath": "%ProgramFiles%\\ffmpeg\\bin\\ffmpeg.exe",
+    "bandChannels": [3, 4, 5, 6],
+    "vocalChannels": [7, 8],
+    "lecternChannels": [1],
+    "boardMix": [31, 32],
+    "transcript": { "engine": "none" }
+  }
 }

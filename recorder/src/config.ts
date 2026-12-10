@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { posix, win32, join } from "node:path"
 
 /**
  * The site's own settings, in a local file an admin edits on the machine
@@ -54,6 +54,52 @@ export interface LocalConfig {
     stemUploadWindow: { fromHour: number; toHour: number }
     stemsAnytime: boolean
     autoUpdate: boolean
+    /** After-the-service processing (ffmpeg, analysis, encodes). null: not set up on this machine, nothing is processed. */
+    process: ProcessConfig | null
+}
+
+export interface ProcessConfig {
+    /** Absolute path of ffmpeg. Spawned with an argument array, never through a shell. */
+    ffmpegPath: string
+    /** A channel whose loudest sample over the whole service is below this (dBFS) is dropped. */
+    silenceDb: number
+    /** A channel counts as active in a second when its RMS is at or above this (dBFS). */
+    activeDb: number
+    /** Channel numbers: the band, the vocal mics, the lectern/rabbi mic. Band defaults to every channel not listed elsewhere. */
+    bandChannels: number[]
+    vocalChannels: number[]
+    lecternChannels: number[]
+    /** The board's stereo mix pair [left, right]; null: no master, mix or clips (see README). */
+    boardMix: [number, number] | null
+    /** Items at or above this confidence are `live`, the others `held`. */
+    liveMin: number
+    /** Lectern speech of at least this many seconds, band quiet, outside a prayer cue, is a main teaching. */
+    teachingMinSec: number
+    /** From this many seconds up to teachingMinSec: a short teaching. */
+    shortTeachingMinSec: number
+    targetLufs: number
+    /** The mix gain is clamped to +- this many dB (it is also held 1 dB under full scale by the true peak). */
+    maxMixGainDb: number
+    /** Finding the parts runs in a worker and is cut off after this long (ms). */
+    analysisTimeoutMs: number
+    /** Free space that must remain before a step starts. */
+    minFreeBytes: number
+    /** A step that keeps failing is given up after this many tries (waits back off 5 min, doubling). */
+    maxAttempts: number
+    transcript: { engine: "none" } | { engine: "whisper"; binary: string; model: string; language: string }
+}
+
+export const PROCESS_DEFAULTS = {
+    silenceDb: -60,
+    activeDb: -50,
+    liveMin: 0.7,
+    teachingMinSec: 240,
+    shortTeachingMinSec: 45,
+    targetLufs: -16,
+    maxMixGainDb: 20,
+    analysisTimeoutMs: 20 * 60_000,
+    minFreeBytes: 5e9,
+    maxAttempts: 5,
 }
 
 export const DEFAULTS = {
@@ -151,6 +197,66 @@ export function parseConfig(raw: unknown, allowLocalHttp = process.env.CR_RECORD
         stemUploadWindow: { fromHour: int(w.fromHour, "stemUploadWindow.fromHour", 0, 23), toHour: int(w.toHour, "stemUploadWindow.toHour", 0, 23) },
         stemsAnytime: r.stemsAnytime === true,
         autoUpdate: r.autoUpdate !== false,
+        process: parseProcess(r.process, channelCount),
+    }
+}
+
+const isAbs = (p: string) => posix.isAbsolute(p) || win32.isAbsolute(p)
+
+function absPath(v: unknown, field: string): string {
+    const p = expandEnv(str(v, field))
+    if (!isAbs(p)) throw new ConfigError(`${field} must be an absolute path`)
+    return p
+}
+
+function num(v: unknown, field: string, min: number, max: number, dflt: number): number {
+    if (v === undefined) return dflt
+    if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) throw new ConfigError(`${field} must be a number ${min} to ${max}`)
+    return v
+}
+
+function channelList(v: unknown, field: string, channelCount: number): number[] {
+    if (v === undefined) return []
+    if (!Array.isArray(v) || v.length > 64) throw new ConfigError(`${field} must be a list of channel numbers`)
+    return [...new Set(v.map((n, i) => int(n, `${field}[${i}]`, 1, channelCount)))]
+}
+
+/** The optional `process` section. Absent (or no ffmpegPath): processing is off. */
+export function parseProcess(raw: unknown, channelCount: number): ProcessConfig | null {
+    if (raw === undefined || raw === null) return null
+    if (typeof raw !== "object") throw new ConfigError("process must be an object")
+    const r = raw as Record<string, any>
+    const D = PROCESS_DEFAULTS
+    let boardMix: [number, number] | null = null
+    if (r.boardMix !== undefined && r.boardMix !== null) {
+        if (!Array.isArray(r.boardMix) || r.boardMix.length !== 2) throw new ConfigError("process.boardMix must be [left, right]")
+        boardMix = [int(r.boardMix[0], "process.boardMix[0]", 1, channelCount), int(r.boardMix[1], "process.boardMix[1]", 1, channelCount)]
+        if (boardMix[0] === boardMix[1]) throw new ConfigError("process.boardMix needs two different channels")
+    }
+    const t = r.transcript ?? { engine: "none" }
+    let transcript: ProcessConfig["transcript"] = { engine: "none" }
+    if (t.engine === "whisper") {
+        const language = t.language === undefined ? "auto" : t.language
+        if (typeof language !== "string" || !/^(auto|[a-z]{2,3})$/.test(language)) throw new ConfigError("process.transcript.language must be auto or a language code")
+        transcript = { engine: "whisper", binary: absPath(t.binary, "process.transcript.binary"), model: absPath(t.model, "process.transcript.model"), language }
+    } else if (t.engine !== undefined && t.engine !== "none") throw new ConfigError("process.transcript.engine must be none or whisper")
+    return {
+        ffmpegPath: absPath(r.ffmpegPath, "process.ffmpegPath"),
+        silenceDb: num(r.silenceDb, "process.silenceDb", -120, 0, D.silenceDb),
+        activeDb: num(r.activeDb, "process.activeDb", -120, 0, D.activeDb),
+        bandChannels: channelList(r.bandChannels, "process.bandChannels", channelCount),
+        vocalChannels: channelList(r.vocalChannels, "process.vocalChannels", channelCount),
+        lecternChannels: channelList(r.lecternChannels, "process.lecternChannels", channelCount),
+        boardMix,
+        liveMin: num(r.liveMin, "process.liveMin", 0, 1, D.liveMin),
+        teachingMinSec: num(r.teachingMinSec, "process.teachingMinSec", 10, 7200, D.teachingMinSec),
+        shortTeachingMinSec: num(r.shortTeachingMinSec, "process.shortTeachingMinSec", 5, 7200, D.shortTeachingMinSec),
+        targetLufs: num(r.targetLufs, "process.targetLufs", -40, 0, D.targetLufs),
+        maxMixGainDb: num(r.maxMixGainDb, "process.maxMixGainDb", 0, 40, D.maxMixGainDb),
+        analysisTimeoutMs: num(r.analysisTimeoutMs, "process.analysisTimeoutMs", 1000, 6 * 3600_000, D.analysisTimeoutMs),
+        minFreeBytes: num(r.minFreeBytes, "process.minFreeBytes", 0, 1e13, D.minFreeBytes),
+        maxAttempts: int(r.maxAttempts ?? D.maxAttempts, "process.maxAttempts", 1, 50),
+        transcript,
     }
 }
 
