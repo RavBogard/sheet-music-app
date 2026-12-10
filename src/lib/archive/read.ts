@@ -66,6 +66,15 @@ export function mediaUrlOf(name: unknown): string | null {
     return typeof name === "string" && /\.(mp3|m4a)$/.test(name) && parsePublicMediaName(name) ? `/media/${name}` : null
 }
 
+/**
+ * Service recording C2: the members' player address for audio with no public
+ * copy (an item id, or `s-<service id>` for the whole mix). The route behind it
+ * re-checks everything and answers 404 to anyone but a signed-in member.
+ */
+export function membersAudioUrl(id: string): string {
+    return `/api/archive/audio/${encodeURIComponent(id)}`
+}
+
 /** Whether a stored service shows to this viewer on this host. */
 export function serviceShows(d: Doc, orgId: string, viewer: ArchiveViewer): boolean {
     if (d.orgId !== orgId) return false
@@ -91,9 +100,11 @@ function chaptersOf(raw: unknown, withheld: ReadonlySet<string>): ArchiveChapter
     return out.sort((a, b) => a.atSec - b.atSec)
 }
 
-function serviceOf(id: string, d: Doc, ledBy: string | null, withheld: ReadonlySet<string> = new Set()): ArchiveService {
+function serviceOf(id: string, d: Doc, ledBy: string | null, withheld: ReadonlySet<string> = new Set(), viewer: ArchiveViewer = "public"): ArchiveService {
     const eventDate = d.eventDate as string
-    const mediaUrl = mediaUrlOf(d.publicMix)
+    const hasMix = !!d.mix && typeof d.mix === "object"
+    // A member hears the private mix through the members' audio route when there is no public copy.
+    const mediaUrl = mediaUrlOf(d.publicMix) ?? (viewer === "members" && hasMix ? membersAudioUrl(`s-${id}`) : null)
     return {
         id,
         name: str(d.name) ?? eventDate,
@@ -125,8 +136,9 @@ function itemOf(
 ): ArchiveItem | null {
     if (!isPlayable({ status: d.status as never })) return null
     const direct = mediaUrlOf(d.publicMedia)
-    // A clip of a service has no other address; a legacy take is served by its own public route.
-    const mediaUrl = direct ?? (svc === null ? recordingFileUrl(id) : null)
+    // A clip of a service with no public copy: members hear it through the members' audio route,
+    // the public not at all. A legacy take is served by its own public route.
+    const mediaUrl = direct ?? (svc === null ? recordingFileUrl(id) : viewer === "members" ? membersAudioUrl(id) : null)
     if (viewer === "public" && mediaUrl === null) return null
     const kind = d.kind === "teaching" ? "teaching" : "song"
     const source = d.source as { startSec?: unknown } | undefined
@@ -207,13 +219,13 @@ export async function getServicePage(db: Firestore, orgId: string, viewer: Archi
     const doc = snap.data() as Doc
     if (!serviceShows(doc, orgId, viewer)) return null
     const withheld = new Set<string>()
-    const head = serviceOf(id, doc, null)
+    const head = serviceOf(id, doc, null, undefined, viewer)
     const [items, order, ledBy] = await Promise.all([
         itemsOfService(db, orgId, viewer, { id, name: head.name, eventDate: head.eventDate }, withheld),
         trackOrder(db, orgId, doc.setlistId),
         ledByOf(db, orgId, doc.setlistId),
     ])
-    const service = serviceOf(id, doc, ledBy, withheld)
+    const service = serviceOf(id, doc, ledBy, withheld, viewer)
     const rank = (x: { item: ArchiveItem; trackId: string | null }) => (x.trackId !== null && order.has(x.trackId) ? order.get(x.trackId)! : Number.MAX_SAFE_INTEGER)
     items.sort((a, b) => rank(a) - rank(b) || (a.item.startSec ?? 0) - (b.item.startSec ?? 0) || a.item.title.localeCompare(b.item.title))
     return {

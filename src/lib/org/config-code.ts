@@ -264,3 +264,19 @@ const RECORDING_RELEASE: Record<OrgId, RecordingRelease> = {
 export function recordingReleaseFor(orgId: OrgId): RecordingRelease {
     return Object.prototype.hasOwnProperty.call(RECORDING_RELEASE, orgId) ? RECORDING_RELEASE[orgId] : "members"
 }
+
+/**
+ * Service recording C2: the release rule's master switch. While it is false
+ * for a tenant, a manifest is stored with every item held and the service
+ * stays `processed`: nothing is released, copied or featured. It is turned on
+ * per tenant once the cutter has been tuned on that tenant's real services.
+ * A tenant with no entry is off.
+ */
+const RELEASE_RULE_ON: Record<OrgId, boolean> = {
+    crc: false,
+    brotherslazaroff: false,
+}
+
+export function releaseRuleOnFor(orgId: OrgId): boolean {
+    return Object.prototype.hasOwnProperty.call(RELEASE_RULE_ON, orgId) ? RELEASE_RULE_ON[orgId] === true : false
+}

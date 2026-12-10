@@ -53,17 +53,45 @@ export async function loadRecordingsForSongs(
     return out
 }
 
-/** songId → its one featured take, for songs that have a playable take. `url` is site-relative. */
+const SERVICE_ID_RE = /^srec-[a-f0-9]{20}$/
+/** A valid public media name (`<id>.<ext>`, mp3/m4a), as the release step writes it. */
+const PUBLIC_NAME_RE = /^[a-z0-9][a-z0-9_-]{5,127}\.(mp3|m4a)$/
+
+/**
+ * songId → its one featured take, for songs that have a playable take. `url` is site-relative.
+ *
+ * This feeds pages anyone may open (Rehearse), so a clip cut from a service
+ * recording counts only when it has a public copy and its service is released
+ * with visibility `public`, of this tenant (strict orgId). A members-only or
+ * unreleased service's clip is never offered here, featured or not; its `url`
+ * is the public copy's `/media/<name>`, never the recordings file route.
+ */
 export async function getFeaturedForSongs(
     db: Firestore,
     orgId: string,
     songIds: string[],
 ): Promise<Record<string, FeaturedRecording>> {
     const bySong = await loadRecordingsForSongs(db, orgId, songIds)
+    const publicServices = new Map<string, boolean>()
+    const servicePublic = async (sid: unknown): Promise<boolean> => {
+        if (typeof sid !== "string" || !SERVICE_ID_RE.test(sid)) return false
+        if (!publicServices.has(sid)) {
+            const snap = await db.collection("service_recordings").doc(sid).get()
+            const d = snap.exists ? (snap.data() as Record<string, unknown>) : null
+            publicServices.set(sid, !!d && d.orgId === orgId && d.state === "released" && d.visibility === "public")
+        }
+        return publicServices.get(sid)!
+    }
     const out: Record<string, FeaturedRecording> = {}
     for (const [songId, recs] of bySong) {
-        const pick = pickFeatured(recs)
-        if (pick) out[songId] = toFeatured(pick)
+        const shown: Recording[] = []
+        for (const r of recs) {
+            if (r.serviceRecordingId === undefined || r.serviceRecordingId === null) shown.push(r)
+            else if (typeof r.publicMedia === "string" && PUBLIC_NAME_RE.test(r.publicMedia) && (await servicePublic(r.serviceRecordingId))) shown.push(r)
+        }
+        const pick = pickFeatured(shown)
+        if (!pick) continue
+        out[songId] = pick.serviceRecordingId ? { id: pick.id, title: pick.title, url: `/media/${pick.publicMedia}` } : toFeatured(pick)
     }
     return out
 }

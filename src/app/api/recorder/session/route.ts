@@ -169,6 +169,8 @@ export async function POST(req: NextRequest) {
         const snap = await tx.get(ref)
         const cur = snap.exists ? (snap.data() as ServiceRecording) : null
         if (!cur || cur.recorderId !== recorder.id || cur.orgId !== b.tenant) return { ok: false, error: "not_found", status: 404 } as const
+        // The box marks a session uploaded after its manifest was taken (slice C2): already past that, nothing to do.
+        if ((cur.state === "processed" || cur.state === "released") && b.state !== "failed") return { ok: true, state: cur.state } as const
         const next = b.state ?? cur.state
         if (!(MAY_MOVE[cur.state] ?? []).includes(next)) return { ok: false, error: "state_locked", status: 409 } as const
         const patch: Record<string, unknown> = { state: next, updatedAt: nowIso() }

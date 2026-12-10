@@ -101,10 +101,14 @@ export async function loadRehearse(id: string): Promise<RehearseData | null> {
     const loaded = await loadSetlist(id)
     if (!loaded) return null
 
-    let featured: Record<string, { id: string; title: string }> = {}
+    let featured: Record<string, { id: string; title: string; src?: string }> = {}
     try {
         const songIds = loaded.tracks.map((t) => (typeof t.songId === "string" ? t.songId : "")).filter(Boolean)
-        featured = await getFeaturedForSongs(getFirestore(), loaded.orgId, songIds)
+        const found = await getFeaturedForSongs(getFirestore(), loaded.orgId, songIds)
+        // A service clip's public copy plays from its own address; a legacy take from the recordings route.
+        featured = Object.fromEntries(
+            Object.entries(found).map(([songId, f]) => [songId, { id: f.id, title: f.title, ...(f.url.startsWith("/media/") ? { src: f.url } : {}) }]),
+        )
     } catch (err) {
         // The page still lists the songs; a recordings failure reads as "No recording yet".
         logger.warn(`[/rehearse/${id}] featured lookup failed:`, err)

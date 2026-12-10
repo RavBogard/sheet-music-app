@@ -66,7 +66,9 @@ export async function featuredLinksFor(db: DB, org: OrgId, songIds: string[]): P
     const rel = await getFeaturedForSongs(db, org, songIds)
     const base = baseUrlFor(org)
     const out: Record<string, FeaturedRecording> = {}
-    for (const [songId, f] of Object.entries(rel)) out[songId] = { ...f, url: recordingFileUrl(f.id, base) }
+    for (const [songId, f] of Object.entries(rel)) {
+        out[songId] = { ...f, url: f.url.startsWith("/media/") ? `${base.replace(/\/+$/, "")}${f.url}` : recordingFileUrl(f.id, base) }
+    }
     return out
 }
 
@@ -327,6 +329,11 @@ export async function updateRecordingTool(
         // A take that is not live, or just moved to another song, is never
         // featured: written in the same update, whatever `featured` read as.
         if (after.status !== "live" || reattach) patch.featured = false
+        // Service recording C2: a person's change is never overwritten by a later manifest from the recorder.
+        if (Object.keys(patch).length > 0 || args.featured === true) {
+            patch.editedBy = uid
+            patch.editedAt = new Date().toISOString()
+        }
         if (Object.keys(patch).length > 0) await ref.update(patch)
         let unset: string[] | undefined
         if (args.featured === true) unset = (await setFeaturedRecording(db, org, recordingId)).unset

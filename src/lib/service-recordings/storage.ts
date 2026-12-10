@@ -87,3 +87,28 @@ export async function deleteObject(bucket: string, object: string, generation: s
         ...(generation ? { ifGenerationMatch: Number(generation) } : {}),
     })
 }
+
+/**
+ * Copies a private object to the public bucket under `name` (slice C2). The
+ * name is chosen by the release step (unguessable, checked against the
+ * public-name rule); the source is a stored object name, never a client path.
+ * Copying to the same name again (a retried release) writes the same bytes.
+ */
+export async function copyToPublic(fromBucket: string, object: string, toBucket: string, name: string, contentType: string): Promise<void> {
+    if (!initAdmin()) throw new Error("firebase admin not initialised")
+    const storage = getStorage()
+    await storage
+        .bucket(fromBucket)
+        .file(object)
+        .copy(storage.bucket(toBucket).file(name), { contentType, cacheControl: "public, max-age=31536000, immutable" })
+}
+
+/** A V4 signed read URL for a private object, valid `ttlMs`. GCS serves byte ranges on it. */
+export async function signedReadUrl(bucket: string, object: string, ttlMs: number): Promise<string> {
+    if (!initAdmin()) throw new Error("firebase admin not initialised")
+    const [url] = await getStorage()
+        .bucket(bucket)
+        .file(object)
+        .getSignedUrl({ version: "v4", action: "read", expires: Date.now() + ttlMs })
+    return url
+}
