@@ -45,6 +45,7 @@ export async function seedArchive(db: Store, org: string, base: number): Promise
             chapters: [
                 { atSec: 600, title: "Lecha Dodi", kind: "song", trackId: "t2" },
                 { atSec: 0, title: "Opening", kind: "other" },
+                { atSec: 1500, title: "Withheld Song", kind: "song", trackId: "t3" },
             ],
             // Fields that must never reach a response.
             mix: { object: `${org}/service/${id}/mix/mix.flac`, size: 1, sha256: "x", crc32c: "y", ext: "flac", storageClass: "STANDARD" },
@@ -79,6 +80,7 @@ export async function seedArchive(db: Store, org: string, base: number): Promise
     await rec(`${org}-r2`, { title: "Shalom Rav", songId: `song-${org}-shalom`, trackId: "t1", source: { file: "f", startSec: 1200, endSec: 1300, serviceDate: "2026-12-04" } })
     await rec(`${org}-held`, { status: "held" })
     await rec(`${org}-hidden`, { status: "hidden" })
+    await rec(`${org}-hidden3`, { status: "hidden", trackId: "t3", title: "Withheld Song" })
     await rec(`${org}-nomedia`, { publicMedia: undefined, title: "No public copy" })
     await rec(`${org}-teach`, { kind: "teaching", songId: undefined, trackId: undefined, title: "Sermon", speaker: "Rabbi Test", teachingKind: "sermon" })
     await rec(`${org}-heldsvc`, { serviceRecordingId: ids.held, title: "From processed service" })

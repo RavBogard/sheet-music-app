@@ -116,7 +116,7 @@ export function ArchiveListView({ services }: { services: ArchiveIndexEntry[] })
                             {shown.map((s) => (
                                 <li key={s.id} className={ROW} data-testid="archive-row">
                                     <span className="tnum w-24 shrink-0 text-sm text-muted-foreground">{s.eventDate}</span>
-                                    <Link href={`/archive/s/${s.id}`} className={cn(LINK, "min-h-11 min-w-0 flex-1 truncate py-2.5")}>
+                                    <Link href={`/archive/s/${encodeURIComponent(s.id)}`} className={cn(LINK, "min-h-11 min-w-0 flex-1 truncate py-2.5")}>
                                         {s.name}
                                     </Link>
                                     {s.serviceType ? <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{s.serviceType}</span> : null}
@@ -146,7 +146,7 @@ function ItemRow({ item, songLink }: { item: ArchiveItem; songLink: boolean }) {
                 ) : null}
             </div>
             {songLink && item.songId ? (
-                <Link href={`/archive/song/${item.songId}`} data-testid="archive-song-link" className={cn(LINK, "inline-flex min-h-11 shrink-0 items-center text-xs font-medium")}>
+                <Link href={`/archive/song/${encodeURIComponent(item.songId)}`} data-testid="archive-song-link" className={cn(LINK, "inline-flex min-h-11 shrink-0 items-center text-xs font-medium")}>
                     {S.otherTakes}
                 </Link>
             ) : null}
@@ -247,7 +247,7 @@ export function SongPageView({ page }: { page: ArchiveSongPage }) {
                                     {t.serviceName ? <p className="truncate text-xs text-muted-foreground">{S.fromService(t.serviceName)}</p> : null}
                                 </div>
                                 {t.serviceId ? (
-                                    <Link href={`/archive/s/${t.serviceId}`} className={cn(LINK, "inline-flex min-h-11 shrink-0 items-center text-xs font-medium")}>
+                                    <Link href={`/archive/s/${encodeURIComponent(t.serviceId)}`} className={cn(LINK, "inline-flex min-h-11 shrink-0 items-center text-xs font-medium")}>
                                         {S.openService}
                                     </Link>
                                 ) : null}

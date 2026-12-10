@@ -20,11 +20,11 @@ type Firestore = ReturnType<typeof getFirestore>
 
 async function gate(db: Firestore, uid: string, org: OrgId) {
     if (!isValidOrgId(org)) return richError("invalid_tenant", "Unknown organization.", { errorCode: 400 })
+    const a = await getTenantAccess(uid, org, { db })
+    if (!hasTenantRole(a, "member")) return richError("forbidden_role", "Only members of this organization can read the recording archive.", { errorCode: 403 })
     if (!(await hasFeature(org, "serviceRecordings"))) {
         return richError("feature_off", "Service recording is switched off for this organization.", { errorCode: 404 })
     }
-    const a = await getTenantAccess(uid, org, { db })
-    if (!hasTenantRole(a, "member")) return richError("forbidden_role", "Only members of this organization can read the recording archive.", { errorCode: 403 })
     return null
 }
 

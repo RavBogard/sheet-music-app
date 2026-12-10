@@ -63,7 +63,7 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 /** `/media/<name>` for a valid public name; null for anything else (a bad name is never linked). */
 export function mediaUrlOf(name: unknown): string | null {
-    return typeof name === "string" && parsePublicMediaName(name) ? `/media/${name}` : null
+    return typeof name === "string" && /\.(mp3|m4a)$/.test(name) && parsePublicMediaName(name) ? `/media/${name}` : null
 }
 
 /** Whether a stored service shows to this viewer on this host. */
@@ -74,20 +74,26 @@ export function serviceShows(d: Doc, orgId: string, viewer: ArchiveViewer): bool
     return typeof d.eventDate === "string" && DATE_RE.test(d.eventDate)
 }
 
-function chaptersOf(raw: unknown): ArchiveChapter[] {
+/**
+ * Chapter marks of the whole-service audio. A mark whose row has only held or
+ * hidden items (`withheld`) is left out, so hiding an item hides its title too.
+ */
+function chaptersOf(raw: unknown, withheld: ReadonlySet<string>): ArchiveChapter[] {
     if (!Array.isArray(raw)) return []
     const out: ArchiveChapter[] = []
     for (const c of raw) {
-        const o = c as { atSec?: unknown; title?: unknown; kind?: unknown }
+        const o = c as { atSec?: unknown; title?: unknown; kind?: unknown; trackId?: unknown }
         const title = str(o?.title)
         if (!title || typeof o.atSec !== "number" || !Number.isFinite(o.atSec) || o.atSec < 0) continue
+        if (typeof o.trackId === "string" && withheld.has(o.trackId)) continue
         out.push({ atSec: o.atSec, title, kind: o.kind === "teaching" || o.kind === "other" ? o.kind : "song" })
     }
     return out.sort((a, b) => a.atSec - b.atSec)
 }
 
-function serviceOf(id: string, d: Doc, ledBy: string | null): ArchiveService {
+function serviceOf(id: string, d: Doc, ledBy: string | null, withheld: ReadonlySet<string> = new Set()): ArchiveService {
     const eventDate = d.eventDate as string
+    const mediaUrl = mediaUrlOf(d.publicMix)
     return {
         id,
         name: str(d.name) ?? eventDate,
@@ -95,8 +101,9 @@ function serviceOf(id: string, d: Doc, ledBy: string | null): ArchiveService {
         year: Number(eventDate.slice(0, 4)),
         serviceType: str(d.serviceType),
         ledBy,
-        mediaUrl: mediaUrlOf(d.publicMix),
-        chapters: chaptersOf(d.chapters),
+        mediaUrl,
+        // No whole-service audio to play: no marks are sent either.
+        chapters: mediaUrl ? chaptersOf(d.chapters, withheld) : [],
     }
 }
 
@@ -163,6 +170,7 @@ async function itemsOfService(
     orgId: string,
     viewer: ArchiveViewer,
     svc: { id: string; name: string; eventDate: string },
+    withheld?: Set<string>,
 ): Promise<Array<{ item: ArchiveItem; trackId: string | null }>> {
     const snap = await db.collection(RECORDINGS).where("serviceRecordingId", "==", svc.id).get()
     const out: Array<{ item: ArchiveItem; trackId: string | null }> = []
@@ -170,8 +178,12 @@ async function itemsOfService(
         const data = d.data() as Doc
         if (rowOrg(data.orgId) !== orgId) continue
         const item = itemOf(d.id, data, viewer, svc)
-        if (item) out.push({ item, trackId: str(data.trackId) })
+        const trackId = str(data.trackId)
+        if (item) out.push({ item, trackId })
+        else if (trackId) withheld?.add(trackId)
     }
+    // A row with at least one shown item keeps its mark.
+    for (const x of out) if (x.trackId) withheld?.delete(x.trackId)
     return out
 }
 
@@ -194,11 +206,14 @@ export async function getServicePage(db: Firestore, orgId: string, viewer: Archi
     if (!snap.exists) return null
     const doc = snap.data() as Doc
     if (!serviceShows(doc, orgId, viewer)) return null
-    const service = serviceOf(id, doc, await ledByOf(db, orgId, doc.setlistId))
-    const [items, order] = await Promise.all([
-        itemsOfService(db, orgId, viewer, { id, name: service.name, eventDate: service.eventDate }),
+    const withheld = new Set<string>()
+    const head = serviceOf(id, doc, null)
+    const [items, order, ledBy] = await Promise.all([
+        itemsOfService(db, orgId, viewer, { id, name: head.name, eventDate: head.eventDate }, withheld),
         trackOrder(db, orgId, doc.setlistId),
+        ledByOf(db, orgId, doc.setlistId),
     ])
+    const service = serviceOf(id, doc, ledBy, withheld)
     const rank = (x: { item: ArchiveItem; trackId: string | null }) => (x.trackId !== null && order.has(x.trackId) ? order.get(x.trackId)! : Number.MAX_SAFE_INTEGER)
     items.sort((a, b) => rank(a) - rank(b) || (a.item.startSec ?? 0) - (b.item.startSec ?? 0) || a.item.title.localeCompare(b.item.title))
     return {

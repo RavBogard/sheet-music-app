@@ -52,6 +52,16 @@ describe("archive readers: what shows", () => {
         expect(page.service.chapters.map((c) => c.atSec)).toEqual([0, 600])
     })
 
+    it("a chapter mark whose row has only hidden items is not sent; with no whole-service audio no marks are sent", async () => {
+        const { db, crc } = await world()
+        const page = (await getServicePage(db, "crc", "public", crc.service))!
+        expect(JSON.stringify(page)).not.toContain("Withheld Song")
+        await db.collection("service_recordings").doc(crc.service).update({ publicMix: "../bad" })
+        const bare = (await getServicePage(db, "crc", "public", crc.service))!
+        expect(bare.service.mediaUrl).toBeNull()
+        expect(bare.service.chapters).toEqual([])
+    })
+
     it("a members viewer sees an item with no public copy, without an audio address", async () => {
         const { db, bl } = await world()
         const page = (await getServicePage(db, "brotherslazaroff", "members", bl.service))!
