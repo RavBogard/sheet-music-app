@@ -251,7 +251,7 @@ and never cached across tenants.
 
 ## 12. Open for Daniel (not blocking the plan)
 
-1. The purchases in `BUDGET.md` (about $1,065).
+1. The purchases in `BUDGET.md` (about $1,080).
 2. Who runs `BOOTH-CHECKLIST.md`, checks 1 to 8 first.
 3. Podcast show names, artwork, and whether B'nai Mitzvah students are named in episode
    titles. Needed only when the feeds are built.

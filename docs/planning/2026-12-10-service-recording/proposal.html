@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Service recording proposal</title>
+<meta name="claude:search" content="A plain-language walkthrough of a proposal to record every service automatically on separate channels and publish it the same night. It shows one Friday night hour by hour, who can hear what, the parts of the system, a budget with two small calculators, the build order, the risks and the decisions still open. A single scrolling explainer page with a sticky section menu.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout idea: one reading column with a sticky section menu; a wall-clock timeline is the centrepiece. */
+:root{
+  --bg:#f2f3f8; --surface:#ffffff; --ink:#1a1d33; --muted:#585d78; --line:#d8dbe9;
+  --accent:#4136b5; --accent-soft:#e9e7fb;
+  --rec:#c2312a; --ok:#1c7751; --warn:#9a5b00;
+  --rec-soft:#fbe9e7; --ok-soft:#e2f3ea; --warn-soft:#fbf0d9;
+  --display:"Bricolage Grotesque","Segoe UI",system-ui,sans-serif;
+  --body:"IBM Plex Sans","Segoe UI",system-ui,sans-serif;
+  --mono:"IBM Plex Mono",Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#11121d; --surface:#1a1c2c; --ink:#e8e9f4; --muted:#a3a7c1; --line:#2d3047;
+    --accent:#a39bff; --accent-soft:#26244a;
+    --rec:#ff7067; --ok:#62d1a0; --warn:#f0b450;
+    --rec-soft:#3a1d1f; --ok-soft:#16322a; --warn-soft:#382b12;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#11121d; --surface:#1a1c2c; --ink:#e8e9f4; --muted:#a3a7c1; --line:#2d3047;
+  --accent:#a39bff; --accent-soft:#26244a;
+  --rec:#ff7067; --ok:#62d1a0; --warn:#f0b450;
+  --rec-soft:#3a1d1f; --ok-soft:#16322a; --warn-soft:#382b12;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.55}
+a{color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:920px;margin:0 auto;padding:0 20px}
+header.top{padding:40px 0 20px}
+h1{font-family:var(--display);font-weight:700;font-size:clamp(1.9rem,5vw,2.7rem);line-height:1.1;margin:0 0 12px;text-wrap:balance}
+h2{font-family:var(--display);font-weight:700;font-size:1.55rem;line-height:1.2;margin:0 0 6px;text-wrap:balance}
+h3{font-family:var(--body);font-weight:600;font-size:1rem;margin:0 0 6px}
+p{margin:0 0 12px;max-width:66ch}
+.lede{font-size:1.1rem;color:var(--ink)}
+.sub{color:var(--muted);margin-bottom:18px}
+.status{display:inline-flex;gap:8px;align-items:center;font-size:.85rem;font-weight:600;color:var(--warn);background:var(--warn-soft);padding:5px 12px;border-radius:999px;margin-bottom:16px}
+nav.menu{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+nav.menu .wrap{display:flex;gap:4px;overflow-x:auto;padding-top:8px;padding-bottom:8px}
+nav.menu a{white-space:nowrap;text-decoration:none;color:var(--muted);font-size:.9rem;font-weight:500;padding:6px 11px;border-radius:999px}
+nav.menu a:hover{color:var(--ink)}
+nav.menu a.on{background:var(--accent-soft);color:var(--accent)}
+section{padding:40px 0 8px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px 20px}
+.grid{display:grid;gap:14px}
+.g3{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+.g2{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.tile .n{font-family:var(--display);font-weight:700;font-size:1.9rem;line-height:1.1;font-variant-numeric:tabular-nums}
+.tile .l{font-weight:600;margin-top:4px}
+.tile .d{color:var(--muted);font-size:.9rem;margin-top:4px}
+ul.plain{margin:0;padding-left:18px}
+ul.plain li{margin-bottom:6px;max-width:64ch}
+
+/* timeline */
+.tl{display:grid;gap:0;margin-top:16px}
+.ev{display:grid;grid-template-columns:92px 22px 1fr;gap:0 12px}
+.ev .t{font-family:var(--mono);font-size:.85rem;color:var(--muted);text-align:right;padding-top:14px}
+.ev .rail{position:relative}
+.ev .rail::before{content:"";position:absolute;left:10px;top:0;bottom:0;width:2px;background:var(--line)}
+.ev:first-child .rail::before{top:18px}
+.ev:last-child .rail::before{bottom:calc(100% - 18px)}
+.ev .dot{position:absolute;left:4px;top:15px;width:14px;height:14px;border-radius:50%;background:var(--surface);border:3px solid var(--accent)}
+.ev.rec .dot{border-color:var(--rec);background:var(--rec)}
+.ev.pub .dot{border-color:var(--ok);background:var(--ok)}
+.ev .b{padding:10px 0 16px}
+.ev .b h3{margin-bottom:2px}
+.ev .b p{margin:0;color:var(--muted);font-size:.94rem}
+.ev .b .if{margin-top:6px;font-size:.88rem;color:var(--ink);border-left:3px solid var(--warn);padding-left:10px}
+.ev .b .if b{color:var(--warn)}
+.phase{font-family:var(--mono);font-size:.75rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:14px 0 2px 126px}
+@media (max-width:520px){
+  .ev{grid-template-columns:62px 22px 1fr}
+  .phase{margin-left:96px}
+}
+
+/* tables */
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.94rem}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:.8rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.total td{font-weight:600;border-bottom:none}
+.pill{display:inline-block;font-size:.78rem;font-weight:600;padding:2px 9px;border-radius:999px;white-space:nowrap}
+.pill.yes{background:var(--ok-soft);color:var(--ok)}
+.pill.no{background:var(--line);color:var(--muted)}
+.pill.you{background:var(--accent-soft);color:var(--accent)}
+.pill.booth{background:var(--warn-soft);color:var(--warn)}
+.pill.cl{background:var(--line);color:var(--ink)}
+.pill.hi{background:var(--rec-soft);color:var(--rec)}
+
+/* parts flow */
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:16px 0}
+.flow .card{position:relative}
+.flow .k{font-family:var(--mono);font-size:.75rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.flow p{font-size:.92rem;color:var(--muted);margin:4px 0 0}
+
+/* calculators */
+.calc label{display:block;font-weight:500;margin:12px 0 4px}
+.calc .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.calc input[type=number]{font:inherit;width:110px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+.calc input[type=range]{flex:1;min-width:160px;accent-color:var(--accent)}
+.calc input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px}
+.calc .chk{display:flex;gap:9px;align-items:flex-start;margin:10px 0;font-weight:400}
+.calc .out{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.calc .big{font-family:var(--display);font-weight:700;font-size:2rem;font-variant-numeric:tabular-nums;line-height:1.1}
+.calc .note{font-size:.9rem;color:var(--muted);margin-top:4px}
+.calc .note.over{color:var(--rec)} .calc .note.under{color:var(--ok)}
+.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;display:flex;margin-top:10px}
+.bar span{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.82rem;color:var(--muted);margin-top:8px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+
+/* steps */
+.step{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;padding:14px 0;border-bottom:1px solid var(--line)}
+.step:last-child{border-bottom:none}
+.step .tag{font-family:var(--mono);font-size:.8rem;color:var(--muted);padding-top:3px;min-width:58px}
+.step p{margin:2px 0 6px;color:var(--muted);font-size:.94rem}
+.mile{background:var(--ok-soft);color:var(--ok);font-weight:600;border-radius:8px;padding:10px 14px;margin:6px 0}
+details{border-top:1px solid var(--line);padding:10px 0}
+details summary{cursor:pointer;font-weight:600}
+details ol{margin:10px 0 0;padding-left:22px}
+details li{margin-bottom:6px;max-width:66ch}
+dl{margin:0;display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:8px 18px}
+dt{font-weight:600} dd{margin:0;color:var(--muted)}
+@media (max-width:520px){dl{grid-template-columns:1fr;gap:2px} dd{margin-bottom:10px}}
+footer{padding:36px 0 60px;color:var(--muted);font-size:.88rem}
+</style>
+</head>
+<body>
+
+<header class="top"><div class="wrap">
+  <div class="status">Proposal only. Nothing is built and nothing is bought.</div>
+  <h1>Service recording proposal</h1>
+  <p class="lede">Every service is recorded on its own, with each microphone and instrument on a separate channel. The whole service is online the same night, cut into songs and teachings. Nobody presses record.</p>
+  <p class="sub">Written 10 December 2026 from your 20 answers and three research reports.</p>
+</div></header>
+
+<nav class="menu" aria-label="Sections"><div class="wrap">
+  <a href="#in-short">In short</a>
+  <a href="#one-friday">One Friday night</a>
+  <a href="#who-hears-what">Who hears what</a>
+  <a href="#the-parts">The parts</a>
+  <a href="#money">Money</a>
+  <a href="#build-order">Build order</a>
+  <a href="#risks">Risks</a>
+  <a href="#your-calls">Your calls</a>
+  <a href="#words">Words used</a>
+</div></nav>
+
+<main class="wrap">
+
+<section id="in-short">
+  <h2>In short</h2>
+  <p class="sub">Three numbers, then what you get.</p>
+  <div class="grid g3">
+    <div class="card tile"><div class="n">about $1,080</div><div class="l">Once, for hardware and licences</div><div class="d">About $80 over the $1,000 you set. Two ways back under it are in Money.</div></div>
+    <div class="card tile"><div class="n">about $200</div><div class="l">A year to run</div><div class="d">Up to about $470 if a real podcast audience grows. Plus about $170 a year set aside to replace the hardware.</div></div>
+    <div class="card tile"><div class="n">5 minutes</div><div class="l">Of a leader's time per service</div><div class="d">To check the clips the system was unsure of. Skipping it loses nothing.</div></div>
+  </div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card">
+      <h3>What you get</h3>
+      <ul class="plain">
+        <li>Every service on the calendar recorded, with or without a setlist.</li>
+        <li>The whole service on its own public page, with chapters, the same night.</li>
+        <li>Each song as a take on its chart, and each teaching as its own item.</li>
+        <li>An archive that finds every take of a song, or any service by date or name.</li>
+        <li>Two podcast feeds, download buttons, and a player for centralreform.org.</li>
+        <li>The separate channels kept for good, for remixing or an album later.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>What it does not do</h3>
+      <ul class="plain">
+        <li>It puts nothing on the musicians' iPads during a service.</li>
+        <li>It sends no emails or texts. A problem shows as a badge in the app for leaders.</li>
+        <li>It does not remix the service at first. The mix you hear is the sound board's own. An automatic remix comes later.</li>
+        <li>It does not bring in the old recordings yet. That is a later step, stereo only.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="one-friday">
+  <h2>One Friday night</h2>
+  <p class="sub">An example service at 6:30 pm. The amber notes say what happens when a step goes wrong.</p>
+  <div class="card">
+    <div class="tl">
+      <div class="phase">Before</div>
+      <div class="ev"><div class="t">5:30 pm</div><div class="rail"><span class="dot"></span></div><div class="b">
+        <h3>The recorder checks itself</h3>
+        <p>It confirms it can hear the sound board on all 32 channels, has disk space for two long services, and its clock is right. It checks again at 6:05.</p>
+        <div class="if"><b>If a check fails:</b> a badge appears on leaders' screens, an hour before the service, while there is still time to look.</div>
+      </div></div>
+      <div class="ev rec"><div class="t">6:10 pm</div><div class="rail"><span class="dot"></span></div><div class="b">
+        <h3>Recording starts</h3>
+        <p>Twenty minutes early, from the service time already in the app's calendar. Nobody touches anything.</p>
+        <div class="if"><b>If the sound board is still off:</b> the recorder runs anyway and keeps checking. If the board never comes on, the empty recording is thrown away and marked "console was off".</div>
+      </div></div>
+      <div class="phase">During</div>
+      <div class="ev rec"><div class="t">6:30 pm</div><div class="rail"><span class="dot"></span></div><div class="b">
+        <h3>The service</h3>
+        <p>Each channel is saved as its own file, and a fresh set of files starts every 15 minutes. Every 30 seconds the recorder confirms the files are still growing.</p>
+        <div class="if"><b>If the power cuts or the program crashes:</b> at most the open 15 minutes is lost. The sound board's own USB-stick recording and the livestream audio are the backups.</div>
+      </div></div>
+      <div class="ev rec"><div class="t">9:00 pm</div><div class="rail"><span class="dot"></span></div><div class="b">
+        <h3>Recording stops</h3>
+        <p>Not before 9:00, and then only once every channel has been silent for 10 minutes. A long service keeps recording, up to 4 hours.</p>
+      </div></div>
+      <div class="phase">Same night</div>
+      <div class="ev"><div class="t">after 9</div><div class="rail"><span class="dot"></span></div><div class="b">
+        <h3>The recorder finds the songs and teachings</h3>
+        <p>It uses four clues: which channels were active (band playing, or the lectern alone), the times the on-screen prayer graphics were shown, the setlist in order, and a transcript of the voices.</p>
+      </div></div>
+      <div class="ev pub"><div class="t">that night</div><div class="rail"><span class="dot"></span></div><div class="b">
+        <h3>The service goes public</h3>
+        <p>The whole service appears on its own page with chapters. Clips the system is sure of go public as well. Clips it is unsure of wait.</p>
+      </div></div>
+      <div class="ev"><div class="t">11 pm–7 am</div><div class="rail"><span class="dot"></span></div><div class="b">
+        <h3>The separate channels upload</h3>
+        <p>Overnight, so the building's internet is free during the day. They go to low-cost long-term storage and stay there for good.</p>
+        <div class="if"><b>If the upload is interrupted:</b> it picks up where it stopped. The files stay on the recorder until the upload is confirmed, and then four weeks longer.</div>
+      </div></div>
+      <div class="phase">After</div>
+      <div class="ev"><div class="t">any day</div><div class="rail"><span class="dot"></span></div><div class="b">
+        <h3>A leader reviews the unsure clips</h3>
+        <p>One screen shows the whole service as a waveform with the proposed cuts. Drag an edge, rename, release or hide. About five minutes.</p>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<section id="who-hears-what">
+  <h2>Who hears what</h2>
+  <p class="sub">Following your rule that anyone can listen.</p>
+  <div class="card scroll">
+    <table>
+      <thead><tr><th>Item</th><th>Anyone</th><th>Leaders</th><th>Sound engineers</th></tr></thead>
+      <tbody>
+        <tr><td>Whole service with chapters</td><td><span class="pill yes">Yes</span></td><td><span class="pill yes">Yes</span></td><td><span class="pill yes">Yes</span></td></tr>
+        <tr><td>Song takes and teachings, once released</td><td><span class="pill yes">Yes</span></td><td><span class="pill yes">Yes</span></td><td><span class="pill yes">Yes</span></td></tr>
+        <tr><td>Download buttons and podcast feeds</td><td><span class="pill yes">Yes</span></td><td><span class="pill yes">Yes</span></td><td><span class="pill yes">Yes</span></td></tr>
+        <tr><td>Clips waiting for review</td><td><span class="pill no">No</span></td><td><span class="pill yes">Yes</span></td><td><span class="pill no">No</span></td></tr>
+        <tr><td>Choosing a song's featured take</td><td><span class="pill no">No</span></td><td><span class="pill yes">Yes</span></td><td><span class="pill no">No</span></td></tr>
+        <tr><td>The separate channels</td><td><span class="pill no">No</span></td><td><span class="pill yes">Yes</span></td><td><span class="pill yes">Yes</span></td></tr>
+        <tr><td>Recorder status and the warning badge</td><td><span class="pill no">No</span></td><td><span class="pill yes">Yes</span></td><td><span class="pill yes">Yes</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card">
+      <h3>The pages</h3>
+      <ul class="plain">
+        <li><b>Archive:</b> services newest first, a filter by year and kind, one search box. Dense text rows, no artwork.</li>
+        <li><b>Service page:</b> one player with chapters, the songs in setlist order, the teachings, downloads.</li>
+        <li><b>Song takes:</b> every take of one song, newest first, with the featured one marked.</li>
+        <li><b>Past setlists:</b> each row shows that night's own take.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>What counts as a teaching</h3>
+      <ul class="plain">
+        <li>A sermon or d'var Torah, and B'nai Mitzvah speeches: four minutes or more at the lectern with the band quiet.</li>
+        <li>Short teachings between songs: 45 seconds to four minutes.</li>
+        <li>The speaker's name comes from the service's own record. It is never guessed from the voice.</li>
+        <li>Search covers names, dates and song titles, and folds spellings such as Lecha, L'cha and Lekha.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="the-parts">
+  <h2>The parts</h2>
+  <p class="sub">Four pieces. Only the second is new hardware.</p>
+  <div class="flow">
+    <div class="card"><div class="k">1 · already there</div><h3>The sound board</h3><p>Sends 32 channels down a network cable, as it does today.</p></div>
+    <div class="card"><div class="k">2 · to buy</div><h3>The recorder</h3><p>A small PC in the rack, always on, on a battery backup. It records, cuts and uploads.</p></div>
+    <div class="card"><div class="k">3 · to build</div><h3>The app and storage</h3><p>centralreform.live keeps the records and decides what is public. Audio sits in two stores: one public, one private.</p></div>
+    <div class="card"><div class="k">4 · to build</div><h3>The outlets</h3><p>Archive pages, podcast feeds, downloads, and a player for the main website.</p></div>
+  </div>
+  <div class="grid g2">
+    <div class="card">
+      <h3>How it stays safe</h3>
+      <ul class="plain">
+        <li>The recorder holds one token that can only upload. It cannot read or change anything in the app. Deleting it in the app cuts the box off at once.</li>
+        <li>No master key, admin sign-in or Google account ever sits on the box.</li>
+        <li>Remote access goes outward from the box. No door is opened on the building's router.</li>
+        <li>The disk is encrypted, so a stolen box gives nothing away.</li>
+        <li>The remote-access setup gets a security review before the box goes in the rack.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Looking in from home</h3>
+      <ul class="plain">
+        <li>You asked for a remote screen. Two tools provide it: Tailscale makes a private link to the box, and RustDesk shows its screen over that link.</li>
+        <li>Watching the screen does not disturb a recording in progress.</li>
+        <li>Windows updates install on a weekday at 3 am, never within four hours of a service.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="money">
+  <h2>Money</h2>
+  <p class="sub">Prices seen in December 2026. Change the inputs to see where the totals land.</p>
+  <div class="grid g2">
+    <div class="card calc">
+      <h3>Once</h3>
+      <label for="pc-price">Recorder PC price ($)</label>
+      <div class="row"><input type="number" id="pc-price" value="865" min="300" max="2000" step="5"></div>
+      <label class="chk" for="dante-transfer"><input type="checkbox" id="dante-transfer"><span>The Dante licence on the existing booth computer can move to the new box (saves $50)</span></label>
+      <div class="scroll"><table>
+        <tbody>
+          <tr><td>Recorder PC</td><td class="num" id="o-pc">$865</td></tr>
+          <tr><td>Dante Virtual Soundcard licence</td><td class="num" id="o-dante">$50</td></tr>
+          <tr><td>Reaper licence, nonprofit price</td><td class="num">$60</td></tr>
+          <tr><td>Battery backup</td><td class="num">$80</td></tr>
+          <tr><td>Two cables and a USB stick</td><td class="num">$25</td></tr>
+        </tbody>
+      </table></div>
+      <div class="out">
+        <div class="big" id="o-total">$1,080</div>
+        <div class="note" id="o-note"></div>
+      </div>
+      <p class="note" style="margin-top:12px">The $865 is a sale price seen only in a search result, and another page showed far more. Any business mini PC with Windows 11 Pro at or under $900 will do.</p>
+    </div>
+    <div class="card calc">
+      <h3>Each year</h3>
+      <label for="subs">Podcast subscribers whose apps download every service: <b id="subs-n">0</b></label>
+      <div class="row"><input type="range" id="subs" min="0" max="300" step="10" value="0"></div>
+      <label class="chk" for="ts-free"><input type="checkbox" id="ts-free"><span>The congregation qualifies for Tailscale's free plan (saves $96; not confirmed)</span></label>
+      <label class="chk" for="hosted-tr"><input type="checkbox" id="hosted-tr"><span>The transcript needs a paid service because the free one on the box is too slow or poor in Hebrew (up to $100)</span></label>
+      <div class="out">
+        <div class="big" id="y-total">$182</div>
+        <div class="bar" id="y-bar" aria-hidden="true"></div>
+        <div class="legend" id="y-legend"></div>
+        <div class="note" id="y-note"></div>
+      </div>
+    </div>
+  </div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card">
+      <h3>How it grows</h3>
+      <ul class="plain">
+        <li>Storage adds about $26 a year as services pile up. By year five, storage is about $110 a year.</li>
+        <li>Bringing in the old recordings later adds about $50 a year.</li>
+        <li>A billing alert at $25 a month goes on from day one, so a surprise shows within the month.</li>
+        <li>Set aside about $170 a year: the PC lasts five to six years, the battery three to four.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>People's time</h3>
+      <ul class="plain">
+        <li><b>A leader:</b> about five minutes a service to review unsure clips, about 11 hours a year.</li>
+        <li><b>The booth:</b> hands on the box a few times a year.</li>
+        <li><b>Claude:</b> software upkeep about monthly, with your go-ahead.</li>
+        <li>No paid staff time is assumed. Not needed: a NAS, a backup recorder, a second computer.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section id="build-order">
+  <h2>Build order</h2>
+  <p class="sub">Every week not recorded is lost, so recording and storing come first. Publishing is then built on real recordings.</p>
+  <div class="card">
+    <div class="step"><div class="tag">Step 0</div><div>
+      <h3>Booth checks and purchases <span class="pill you">You</span> <span class="pill booth">Booth</span></h3>
+      <p>An hour in the booth to see what is there, then buying the hardware and opening a Tailscale account in the congregation's name.</p>
+    </div></div>
+    <div class="step"><div class="tag">Slice A</div><div>
+      <h3>The app's side <span class="pill cl">Claude</span></h3>
+      <p>Records, storage, the recorder's upload token, the status page and the badge. Needs no hardware, so it can start the day you say go. It gets a security review.</p>
+    </div></div>
+    <div class="step"><div class="tag">Slice B</div><div>
+      <h3>The recorder's software, then the real box <span class="pill cl">Claude</span> <span class="pill booth">Booth</span></h3>
+      <p>Installed in the booth and tested, including ten cold starts in a row. That test decides whether this setup stands.</p>
+      <div class="mile">Milestone 1: services are being recorded and stored. Nothing is public yet.</div>
+    </div></div>
+    <div class="step"><div class="tag">Slice C</div><div>
+      <h3>Cutting and mixing on the box <span class="pill cl">Claude</span></h3>
+      <p>Tuned on the first three or four real services. Until then every clip is held, and I check the results against your ear.</p>
+    </div></div>
+    <div class="step"><div class="tag">Slice D</div><div>
+      <h3>The pages <span class="pill cl">Claude</span> <span class="pill you">You</span></h3>
+      <p>Archive, service page, song takes, review screen, the separate-channel downloads. I ask you about wording once before and once after.</p>
+      <div class="mile">Milestone 2: the first service publishes itself the same night.</div>
+    </div></div>
+    <div class="step"><div class="tag">Slice E</div><div>
+      <h3>Podcast feeds and the website player <span class="pill cl">Claude</span> <span class="pill you">You</span></h3>
+      <p>You choose show names and artwork and submit the feeds to Apple and Spotify.</p>
+    </div></div>
+    <div class="step"><div class="tag">Later</div><div>
+      <h3>Each one its own decision to start</h3>
+      <p>An automatic remix beside the board mix. The back catalogue, stereo only. Album tools: takes side by side, and export of the separate channels.</p>
+    </div></div>
+  </div>
+</section>
+
+<section id="risks">
+  <h2>Risks</h2>
+  <p class="sub">What could go wrong, and the answer to each.</p>
+  <div class="card scroll">
+    <table>
+      <thead><tr><th>Risk</th><th>Answer</th></tr></thead>
+      <tbody>
+        <tr><td><span class="pill hi">Biggest</span><br>After a power cut the recorder does not come back ready to record, every time</td><td>Ten cold starts on the real box before anything is built on top. The hourly self-check and the badge catch a bad start. If the test fails, the fallback is recording without Reaper, a contained change.</td></tr>
+        <tr><td>The building's upload speed is low</td><td>The separate channels go overnight. At a slow 10 Mbps one service takes about two hours.</td></tr>
+        <tr><td>A cut lands one song off</td><td>Channel activity and the graphics times replace guesswork. Anything doubtful is held for the review screen.</td></tr>
+        <tr><td>Podcast apps reject the way the audio is linked</td><td>A private test feed first. There is a simple fallback.</td></tr>
+        <tr><td>Automated scrapers run up the bandwidth bill</td><td>The $25 a month alert. The files can move to storage with free downloads without any link changing.</td></tr>
+        <tr><td>The box is stolen</td><td>Encrypted disk, an upload-only token you can cancel, no keys on it.</td></tr>
+        <tr><td>Rights for public music audio</td><td>Your decision stands. The written question to JLicense is still worth sending, and it is yours to send.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="sub" style="margin-top:12px">Not yet confirmed by research: the PC's price, and Google's current download prices (taken from second-hand sources at $0.12 per GB).</p>
+</section>
+
+<section id="your-calls">
+  <h2>Your calls</h2>
+  <p class="sub">Three things to start, three choices I made that you can overrule, and four for later.</p>
+  <div class="grid g3">
+    <div class="card"><h3>1. The purchases</h3><p class="sub" style="margin:0">Buy the items in Money, or tell me to find a cheaper PC.</p></div>
+    <div class="card"><h3>2. Who runs the booth checks</h3><p class="sub" style="margin:0">Checks 1 to 8 and 16 take about an hour and can be done now.</p></div>
+    <div class="card"><h3>3. A go-ahead to build</h3><p class="sub" style="margin:0">The app's side needs no hardware and can start at once.</p></div>
+  </div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card">
+      <h3>Choices I made for you</h3>
+      <ul class="plain">
+        <li>The public pages can be found by search engines.</li>
+        <li>Songs stay off the podcast feeds and live on the site. The feeds carry whole services and main teachings.</li>
+        <li>A channel that is silent for a whole service is not stored. Everything that carried sound is kept.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Needed later, when the feeds are built</h3>
+      <ul class="plain">
+        <li>Podcast show names and artwork.</li>
+        <li>Whether B'nai Mitzvah students are named in episode titles.</li>
+        <li>Who administers centralreform.org, for the player.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <h3>The booth checks</h3>
+    <details>
+      <summary>Checks that can be done now (about an hour)</summary>
+      <ol>
+        <li><b>Which computer records today?</b> Make, model, Windows or Mac, and whether it stays on between services.</li>
+        <li><b>Which recording program?</b> Open it, choose Help &gt; About, and photograph the version screen.</li>
+        <li><b>Which Dante licence?</b> Open Dante Virtual Soundcard and photograph the Settings and Licensing tabs.</li>
+        <li><b>Does the Dante network reach the internet?</b> Turn off Wi-Fi on that computer and try a website.</li>
+        <li><b>Dante Controller.</b> Photograph the Routing and Device Info views.</li>
+        <li><b>Sound board card outputs.</b> On the board, photograph Routing &gt; Card Out. Are outputs 31 and 32 free?</li>
+        <li><b>How many inputs are in use</b> on a busy service?</li>
+        <li><b>Power and rack.</b> A free shelf near the Dante switch, a free outlet, spare ports on the switch.</li>
+        <li value="16"><b>Router rules.</b> Ask whoever runs the building network whether outbound UDP is allowed, and whether there is a guest network the box should stay off.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Checks that need the new box (about three hours over two visits)</summary>
+      <ol start="9">
+        <li><b>File joins.</b> Record 40 minutes and listen for a click where one file ends and the next begins.</li>
+        <li><b>Crash test.</b> Close the program mid-recording, then pull the power. See which files still open.</li>
+        <li><b>Cold start, ten times.</b> Power off at the wall, then on. Without touching anything, after five minutes the box should be ready and showing in the app.</li>
+        <li><b>The board's USB-stick recorder.</b> See whether it starts on a command from the app.</li>
+        <li><b>Board off and on.</b> Switch the board off for a minute during a recording and see that recording resumes.</li>
+        <li><b>Upload speed.</b> At a quiet time, and on a Saturday morning during a livestream.</li>
+        <li><b>Remote screen.</b> Connect from home during a test recording and confirm it keeps going.</li>
+      </ol>
+    </details>
+  </div>
+</section>
+
+<section id="words">
+  <h2>Words used</h2>
+  <div class="card">
+    <dl>
+      <dt>Channel</dt><dd>One microphone or instrument, recorded on its own. The proposal records up to 32.</dd>
+      <dt>Separate channels (stems)</dt><dd>The full set of channel recordings for a service. They let someone remix it later.</dd>
+      <dt>Board mix</dt><dd>The finished stereo sound the engineer mixed live at the sound board.</dd>
+      <dt>Take</dt><dd>One performance of a song at one service.</dd>
+      <dt>Featured take</dt><dd>The take a song's chart plays first. A leader's pick stays; otherwise it is the first take recorded.</dd>
+      <dt>Dante</dt><dd>The system that already carries the board's audio over a network cable in the booth. Dante Virtual Soundcard is the program that lets a PC receive it.</dd>
+      <dt>Reaper</dt><dd>The recording program on the box.</dd>
+      <dt>Cold storage</dt><dd>Very cheap online storage for files that are rarely opened.</dd>
+      <dt>Tailscale and RustDesk</dt><dd>Tailscale is a private link to the box from outside the building. RustDesk shows the box's screen over it.</dd>
+      <dt>Badge</dt><dd>A small warning mark in the app that leaders see. It is the only alert.</dd>
+    </dl>
+  </div>
+</section>
+
+</main>
+
+<footer><div class="wrap">The full design, plan, budget, booth check list and research are in the planning folder for 2026-12-10, service recording.</div></footer>
+
+<script>
+(function(){
+  var $ = function(id){ return document.getElementById(id); };
+  var money = function(n){ return '$' + Math.round(n).toLocaleString('en-US'); };
+
+  function once(){
+    var pc = parseFloat($('pc-price').value); if(!(pc >= 0)) pc = 0;
+    var dante = $('dante-transfer').checked ? 0 : 50;
+    var total = pc + dante + 60 + 80 + 25;
+    $('o-pc').textContent = money(pc);
+    $('o-dante').textContent = money(dante);
+    $('o-total').textContent = money(total);
+    var d = total - 1000, n = $('o-note');
+    if(d > 0){ n.textContent = money(d) + ' over the $1,000 you set.'; n.className = 'note over'; }
+    else { n.textContent = (d === 0 ? 'Exactly' : money(-d) + ' under') + ' the $1,000 you set.'; n.className = 'note under'; }
+  }
+
+  function yearly(){
+    var subs = parseInt($('subs').value, 10) || 0;
+    $('subs-n').textContent = subs;
+    var parts = [
+      ['Storage', 36, 'var(--accent)'],
+      ['Listening and downloads', Math.round(30 + subs * 1.27), 'var(--rec)'],
+      ['Tailscale', $('ts-free').checked ? 0 : 96, 'var(--ok)'],
+      ['Transcript', $('hosted-tr').checked ? 100 : 0, 'var(--warn)'],
+      ['Electricity', 20, 'var(--muted)']
+    ];
+    var total = parts.reduce(function(s,p){ return s + p[1]; }, 0);
+    $('y-total').textContent = 'about ' + money(Math.round(total / 10) * 10);
+    var bar = $('y-bar'), leg = $('y-legend'); bar.innerHTML = ''; leg.innerHTML = '';
+    parts.forEach(function(p){
+      if(!p[1]) return;
+      var s = document.createElement('span'); s.style.width = (p[1] / total * 100) + '%'; s.style.background = p[2]; bar.appendChild(s);
+      var l = document.createElement('span'); var i = document.createElement('i'); i.style.background = p[2];
+      l.appendChild(i); l.appendChild(document.createTextNode(p[0] + ' ' + money(p[1]))); leg.appendChild(l);
+    });
+    var traffic = parts[1][1], n = $('y-note');
+    if(traffic > 300){ n.textContent = 'At this audience the downloads pass the $25 a month alert. The public files would then move to storage with free downloads, and that line drops to about $20 a year.'; n.className = 'note over'; }
+    else if(subs === 0){ n.textContent = 'The band and a few visitors. This is the likely first year.'; n.className = 'note'; }
+    else { n.textContent = 'Each service is about 100 MB, and every subscriber’s app downloads all 130 a year.'; n.className = 'note'; }
+  }
+
+  ['pc-price','dante-transfer'].forEach(function(id){ $(id).addEventListener('input', once); });
+  ['subs','ts-free','hosted-tr'].forEach(function(id){ $(id).addEventListener('input', yearly); });
+  once(); yearly();
+
+  var links = Array.prototype.slice.call(document.querySelectorAll('nav.menu a'));
+  var secs = links.map(function(a){ return document.getElementById(a.getAttribute('href').slice(1)); });
+  function mark(){
+    var y = window.scrollY + 90, cur = 0;
+    secs.forEach(function(s, i){ if(s && s.offsetTop <= y) cur = i; });
+    links.forEach(function(a, i){ a.classList.toggle('on', i === cur); });
+  }
+  window.addEventListener('scroll', mark, {passive:true}); mark();
+})();
+</script>
+</body>
+</html>
