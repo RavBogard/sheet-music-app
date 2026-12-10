@@ -71,3 +71,10 @@ Not confirmed by the research (carried into the plan as checks)
 - PR #110 merged as `d48facf9`. Its previews were killed four times by Vercel's 8 GB build machine (out of memory in the compile worker; all tests green). Fixed in the PR with `experimental.webpackMemoryOptimizations: true` in `next.config.ts`; the next preview built. The build was already near the limit (see `052006a8`, 2026-11-29), so later slices must watch build memory. A larger build machine costs money and is Daniel's call if this returns.
 - GATE: `serviceRecordings` goes to `false` in `config-code.ts` for both tenants in the A2b PR — proceeded because production stays off until there is hardware (Daniel was told so), and the "Tenant config drift" check on master fails while code says on and production says off. Switching it on later is one code change plus `set-tenant-features.ts --apply`.
 - A2b (recorders page, badge, Record button, `/media` redirect) and B (recorder agent against fakes, in `recorder/`) are building in parallel; they share no files. Wording for A2b is provisional in one strings module and goes to Daniel in one round with the PR.
+
+## 2026-12-10, buckets created
+
+- Daniel said yes to using the production admin key. It was pulled from Vercel into the session's scratch folder (never the repo, never `.env.local`), used for one dry run and one `--apply` of `scripts/ops/service-media-buckets.mjs`, and the file was deleted straight after.
+- Created in `US-CENTRAL1`: `crcmusiccharts-service-media-private` (private) and `crcmusiccharts-service-media` (public read by object name, no listing). A second dry run reports both exist and match the plan.
+- Vercel production env: `SERVICE_MEDIA_PRIVATE_BUCKET` and `SERVICE_MEDIA_PUBLIC_BUCKET` set (they take effect at the next deploy). Not set for preview builds: the CLI would not take it without a prompt; previews answer 404 on the media routes, which no test depends on.
+- Still open: the $25/month billing alert (Daniel, in the Google Cloud console) and the Firestore TTL policy on `expireAt`.
