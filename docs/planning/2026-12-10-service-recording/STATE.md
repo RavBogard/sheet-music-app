@@ -16,7 +16,16 @@
   carried sound is dropped). Recorded in the design for him to overrule.
 - Nothing is built and nothing is bought. He asked for research and planning, not a build.
 
+- Later the same day Daniel said David Lazaroff is the main user and Brothers Lazaroff is to
+  be built at the same time; by popup: two sites for now (the synagogue and David's home
+  studio), Brothers Lazaroff audio band-only by default. Design section 3a, plan step 0 and
+  slices A and B, and the budget note are updated.
+- GATE: a recorder is a site that lists its tenants, a Record button for leaders, and no feed
+  or public pages for Brothers Lazaroff: decided by the lead as following from his answers.
+
 Open for Daniel
+
+- Five facts about David's studio (plan step 0); they decide that recorder and its cost.
 
 - The purchases, about $1,080 (about $80 over the $1,000 he set; see `BUDGET.md`).
 - Who runs the booth checks; checks 1 to 8 and 16 can be done now.

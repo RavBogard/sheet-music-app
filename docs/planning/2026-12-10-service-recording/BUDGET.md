@@ -25,6 +25,11 @@ or if the PC is found for $800 or less. Nothing is bought until Daniel buys it.
 
 Not needed: a NAS, a hardware backup recorder, a graphics card, a second computer.
 
+**David's studio (added 2026-12-10): not priced yet.** If his own computer and interface run
+the recorder, the cost is a Reaper licence at most ($60, nothing if he has one). If the studio
+needs its own always-on box, add about the price of the PC above. Brothers Lazaroff's storage
+adds a few dollars a year per recorded hour a week, and no traffic cost while it is band-only.
+
 ## 2. Yearly running cost
 
 | Item | Year 1 | Note |

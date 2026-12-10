@@ -45,7 +45,24 @@ and easily reached archive and the main mixes published.
 | Failure alert | A badge in the app only. No messages are sent. Nothing on the musicians' iPads. |
 | Album tools | Plan the data for them now, build them last. |
 
+## Brothers Lazaroff and David's studio (2026-12-10, later the same day)
+
+| Question | Answer |
+|---|---|
+| Main user | David Lazaroff. The product is pitched and designed for him first. |
+| Brothers Lazaroff | Built at the same time as the synagogue, "for sure for sure". Not a later add-on. |
+| Where it records | Two sites for now: the synagogue booth and David's home studio. Recording at gigs is not in scope yet. |
+| Brothers Lazaroff audience | Band only by default. A leader can release a show or a song; nothing of theirs is public until then. |
+| Tone | "Of course it's not going to be perfect." No need to hedge the pitch. |
+
 ## Follows from these (lead's reading)
+
+- A recorder is a site, not a tenant: the synagogue box can record a Brothers Lazaroff
+  session held there, and the studio recorder belongs to David's studio. Each recorder lists
+  the tenants it may record for.
+- A studio has no calendar of services, so a leader needs a Record button in the app, on top
+  of the automatic schedule.
+- Brothers Lazaroff gets no podcast feed and no public archive pages until someone asks.
 
 - The transcript is still made, because teachings and song boundaries are found with it. It is
   not a search feature.

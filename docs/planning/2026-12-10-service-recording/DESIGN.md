@@ -80,6 +80,38 @@ BitLocker on; the built-in Administrator disabled. Never on the box: the project
 service-account key, any admin sign-in, a browser signed in to a Google account, Dropbox or
 Drive sync. This part is reviewed as security work before the box goes in the rack.
 
+## 3a. Two sites, two tenants (added 2026-12-10)
+
+David Lazaroff is the main user, and Brothers Lazaroff is built together with CRC. For now
+there are two recording sites: the synagogue booth and David's home studio. Gigs are out of
+scope.
+
+- **A recorder is a site.** `recorders/{id}` gains `site` (a name) and `tenants[]` (the
+  tenants it may record for). The synagogue box lists both, so a Brothers Lazaroff session
+  held in the room is recorded as theirs. The studio recorder lists what David wants.
+- **The recording's tenant** comes from the setlist or session that started it, never from
+  the box. The app refuses a manifest or an upload for a tenant the recorder does not list.
+  A device that can write for two tenants is a new attack surface for Slice A's review.
+- **The agent is site-neutral.** Capture is Reaper on whatever sound device the site has; the
+  device, channel count and channel names are in the recorder's configuration. The synagogue
+  uses Dante Virtual Soundcard; the studio uses David's own interface. Everything after
+  capture (splits, upload, processing, review) is the same code.
+- **Starting a recording:** the schedule (each listed tenant's `today.json`) as in section 3,
+  and a **Record button** for leaders in the app, on a setlist or with none, for rehearsals
+  and sessions that are on no calendar. The box picks the request up on its next poll (every
+  15 seconds while idle at a site with the button on). Stop is the same button, with the
+  silence rule and the 4-hour cap behind it.
+- **The studio recorder is not known yet.** It depends on David's computer (Windows or Mac,
+  always on or not), his interface and channel count, and whether he already records in a
+  program of his own. If his computer is a Mac, the Windows service half needs a Mac
+  equivalent; that is real extra work and is priced when the facts are in. Questions for
+  David are in `PLAN.md` step 0.
+- **Brothers Lazaroff audio is band-only by default** (`recordingRelease: members`): signed-in
+  members of that tenant hear everything; a leader can release a show or a song to the
+  public. No feed, no public archive page, no search-engine listing for that tenant.
+- **Storage** is the same two buckets, with the tenant in every object path. Nothing of one
+  tenant's is ever listed or served on the other's host.
+
 ## 4. Identity and upload
 
 - **No Admin key on the box.** The bridge's setup-code route is not extended.
@@ -142,8 +174,10 @@ Changed, additively:
   `source`, `ingestKey`, `status` and `featured` keep their meaning, so `list_recordings`, the
   Rehearse page and the featured rule work unchanged.
 - Setlists and rows are not changed. Nothing Overlays reads is renamed.
-- A feature switch `serviceRecordings`, on for CRC. Brothers Lazaroff has no recorder at its
-  gigs; the model is tenant-neutral so an uploaded multitrack can use it later.
+- A feature switch `serviceRecordings`, on for both tenants from the first slice (section 3a).
+- A per-tenant setting `recordingRelease`: `auto` for CRC (confident items go public the same
+  night), `members` for Brothers Lazaroff (nothing is copied to the public bucket until a
+  leader releases it; no feeds and no public archive pages).
 - Channel names come from the service's final stage plan (`inputList`, as the desk plan does)
   and are frozen onto the service record at recording time. With no plan, the house patch
   names are used; with neither, "Channel 7".
@@ -256,3 +290,4 @@ and never cached across tenants.
 3. Podcast show names, artwork, and whether B'nai Mitzvah students are named in episode
    titles. Needed only when the feeds are built.
 4. Who administers centralreform.org, for the embed.
+5. David's studio: the facts in `PLAN.md` step 0, and any purchase they lead to.

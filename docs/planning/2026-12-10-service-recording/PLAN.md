@@ -16,14 +16,27 @@ before anything is published, and publishing is built on real recordings.
 - A Tailscale account under an organisation Google account. GATE: a new account in the
   congregation's name, so Daniel creates it or says who does.
 
+- David's studio, five facts from David: the computer (Windows or Mac, and whether it can stay
+  on); the audio interface and how many inputs; what he records in today; his upload speed;
+  whether Brothers Lazaroff ever plays or rehearses in the synagogue room. These decide what
+  the studio recorder is and whether it costs anything. GATE: any purchase is Daniel's or
+  David's.
+
 Slices A and D-design below do not wait for step 0.
+
+**Both tenants, every slice** (Daniel, 2026-12-10): CRC and Brothers Lazaroff are built
+together. Each slice below covers both, with Brothers Lazaroff band-only by default
+(`DESIGN.md` section 3a).
 
 ## Slice A. Server base (one PR; strongest model; adversarial review)
 
 Auth, data access and storage, so it gets the top model and a named-attack review.
 
-- Feature switch `serviceRecordings` (on for CRC), through `FEATURE_KEYS` and every test that
-  lists the full set.
+- Feature switch `serviceRecordings` (on for both tenants), through `FEATURE_KEYS` and every
+  test that lists the full set. The per-tenant `recordingRelease` setting (`auto` for CRC,
+  `members` for Brothers Lazaroff).
+- Recorders carry `site` and `tenants[]`; the Record button's start and stop requests
+  (leaders only), which the box reads with its configuration.
 - Collections `recorders`, `service_recordings`, `stems`; the added fields on `recordings`;
   rules (server-only writes; stems and recorder status for leaders and engineers; both
   tenants in the emulator tests).
@@ -40,7 +53,9 @@ Auth, data access and storage, so it gets the top model and a named-attack revie
 Review attacks to name: a stolen token (what can it read, write, overwrite); a session link
 replayed or pointed at another path; a manifest that claims another tenant's setlist or
 releases a clip; a held clip reachable at a public address; stems reachable without the
-leader or engineer check; the cron double-firing.
+leader or engineer check; the cron double-firing; a recorder that lists both tenants filing
+one tenant's audio under the other; a Brothers Lazaroff clip reaching the public bucket
+without a leader's release; a Record request from someone who is not a leader of that tenant.
 
 ## Slice B. The recorder agent (one PR in `recorder/`; then on the real box)
 
@@ -54,6 +69,10 @@ leader or engineer check; the cron double-firing.
 - Lock-down review (remote access, accounts, firewall, what is on the box) before it goes in
   the rack. Security finding = stop and tell Daniel.
 - GATE: first agent release to the box. After that, releases follow the bridge's routine.
+- The sound device, channel count and trigger (schedule, Record button or both) are
+  configuration, so the same agent runs at David's studio. The studio install follows the
+  synagogue's, once step 0 says what his machine is. A Mac there means a second service
+  wrapper, sized then.
 
 **Milestone 1: services are being recorded and stored.** Raw audio is safe on the box and
 stems are in cold storage. Nothing is public yet.
