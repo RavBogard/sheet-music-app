@@ -899,7 +899,11 @@ export class Agent {
             const r = this.state.recordings.find((x) => x.localId === localId)
             return r && r.outcome === "console_off" && r.endedAt !== undefined ? r.endedAt : null
         }
-        const endedAtOf = (localId: string) => this.state.recordings.find((x) => x.localId === localId)?.endedAt ?? null
+        // Raw parts kept on this box are still read by processing: they go four weeks after the end, but never before processing has finished.
+        const endedAtOf = (localId: string) => {
+            const r = this.state.recordings.find((x) => x.localId === localId)
+            return r && r.processed ? (r.endedAt ?? null) : null
+        }
         const res = pruneUploads(this.d.uploader.items, this.now(), discardedAt, endedAtOf)
         if (res.files) {
             this.d.uploader.save()

@@ -9,7 +9,8 @@ const FIXED = [
     /^whisper (timed out|exited with \d{1,4}|output unreadable)$/,
     /^analysis (timed out|failed)$/,
     /^(no readable audio parts|not a WAV file|data before fmt|unsupported WAV format|no data chunk in the first 4 KB|aborted|not a finite number)$/,
-    /^(an upload was refused|waiting for uploads|not enough free disk)/,
+    /^(an upload was refused|waiting for uploads|not enough free disk)( \(\d{1,6} GB\))?$/,
+    /^(manifest not accepted yet|manifest refused|brief not reachable) \(\d{1,4}\)$/,
 ]
 
 export function safeErrorMessage(err: unknown): string {

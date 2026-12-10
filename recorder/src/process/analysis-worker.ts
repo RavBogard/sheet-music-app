@@ -28,7 +28,7 @@ export function workerRunner(file: string): AnalysisRunner {
             let worker: Worker
             try {
                 // `env: {}`: the worker must not see CR_RECORDER_LAUNCHED and start another agent.
-                worker = new Worker(file, { workerData: { [TAG]: { ...inp, deadlineMs: Date.now() + Math.floor(opts.timeoutMs * 0.8) } }, env: {} })
+                worker = new Worker(file, { workerData: { [TAG]: { ...inp, deadlineMs: Date.now() + Math.floor(opts.timeoutMs * 0.8) } }, env: {}, resourceLimits: { maxOldGenerationSizeMb: 512 } })
             } catch {
                 return reject(new Error("analysis failed"))
             }

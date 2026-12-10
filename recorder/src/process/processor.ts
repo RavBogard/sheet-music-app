@@ -30,6 +30,10 @@ import { Aborted, readLevels, readWavInfo } from "./wav"
 export const FFMPEG_TIMEOUT_MS = 2 * HOUR
 export const LOUDNESS_TIMEOUT_MS = 30 * MINUTE
 export const RETRY_BASE_MS = 5 * MINUTE
+/** A gap between two parts longer than this is a clock jump, not a pause. */
+export const MAX_PART_GAP_SEC = 6 * 3600
+/** No service is longer than a day; a longer timeline is refused before anything is sized from it. */
+export const MAX_SERVICE_SEC = 24 * 3600
 export const RETRY_MAX_MS = 6 * HOUR
 /** The brief is waited for this long when the app cannot be reached; then processing goes on without a setlist. */
 export const BRIEF_WAIT_MS = 6 * HOUR
@@ -196,6 +200,8 @@ export class Processor {
         } catch (err) {
             if (err instanceof Aborted) return null
             this.d.log.session(job.tenant, `processing ${job.localId} stopped: ${safeErrorMessage(err)}`)
+            // Back off, so one broken recording neither fills the log nor holds up the ones behind it.
+            this.sleepUntil.set(job.localId, this.d.clock.now() + RETRY_BASE_MS)
             return null
         } finally {
             this.busy = false
@@ -391,13 +397,16 @@ export class Processor {
             const wallStart = Date.parse(s.startedAt)
             if (Number.isFinite(wallStart)) {
                 if (firstWall === null) firstWall = wallStart
-                at = Math.max(at, (wallStart - firstWall) / 1000)
+                // A clock jump (time sync, a dead clock battery) must not stretch the timeline: a gap over six hours is ignored.
+                const want = (wallStart - firstWall) / 1000
+                if (want - at <= MAX_PART_GAP_SEC) at = Math.max(at, want)
             }
             parts.push({ part: s.part, offsetSec: at, durSec: dur, files })
             at += dur
         }
         if (!parts.length) throw new Error("no readable audio parts")
         const durationSec = Math.ceil(at)
+        if (durationSec > MAX_SERVICE_SEC) throw new Error("no readable audio parts")
         const mix = this.cfg.boardMix
         const out: LevelsFile = { v: 1, durationSec, startedAtMs: firstWall ?? job.startedAt, parts, channels: [], peaks4: mix ? new Array<number>(durationSec * 4).fill(0) : null }
         for (const c of this.d.config.channels) {

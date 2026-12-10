@@ -104,6 +104,7 @@ export interface MixGain {
 export function mixGainFor(measuredLufs: number | null, truePeakDb: number | null, targetLufs: number, maxDb = MAX_MIX_GAIN_DB): MixGain {
     if (measuredLufs === null) return { gainDb: 0, limitedBy: null }
     let gain = targetLufs - measuredLufs
+    if (!Number.isFinite(gain)) return { gainDb: 0, limitedBy: null }
     let limitedBy: MixGain["limitedBy"] = null
     if (truePeakDb !== null && TRUE_PEAK_CEILING_DB - truePeakDb < gain) {
         gain = TRUE_PEAK_CEILING_DB - truePeakDb

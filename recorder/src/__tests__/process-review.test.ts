@@ -265,3 +265,19 @@ describe("the child runner", () => {
         spy.mockRestore()
     })
 })
+
+describe("second review", () => {
+    it("a non-finite loudness gives no gain", async () => {
+        const { mixGainFor } = await import("../process/ffmpeg")
+        expect(mixGainFor(Number.NaN, -3, -16).gainDb).toBe(0)
+        expect(mixGainFor(Number.NEGATIVE_INFINITY, null, -16).gainDb).toBe(0)
+    })
+
+    it("only whole known messages pass as a step's error", async () => {
+        const { safeErrorMessage } = await import("../process/safe-error")
+        expect(safeErrorMessage(new Error("waiting for uploads"))).toBe("waiting for uploads")
+        expect(safeErrorMessage(new Error("not enough free disk (12 GB)"))).toBe("not enough free disk (12 GB)")
+        expect(safeErrorMessage(new Error("manifest not accepted yet (404)"))).toBe("manifest not accepted yet (404)")
+        expect(safeErrorMessage(new Error("waiting for uploads SECRET words"))).toBe("step failed")
+    })
+})
