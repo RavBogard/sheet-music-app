@@ -13,7 +13,7 @@ import {
 import { objectPath, targetName, targetProblem } from "@/lib/service-recordings/media"
 import { deleteObject, privateMediaBucket, statObject } from "@/lib/service-recordings/storage"
 import { PENDING_UPLOADS, SERVICE_RECORDINGS, nowIso, stemRef } from "@/lib/service-recordings/store"
-import { TargetFields, pendingUploadId } from "@/lib/service-recordings/upload"
+import { TargetFields, UPLOADABLE_STATES, pendingUploadId } from "@/lib/service-recordings/upload"
 import type {
     PendingServiceUpload,
     ServiceMediaObject,
@@ -94,12 +94,16 @@ export async function POST(req: NextRequest) {
         ...(pending.part !== undefined ? { part: pending.part } : {}),
     }
     const completedAt = nowIso()
-    let outcome: "done" | "already" | "conflict"
+    let outcome: "done" | "already" | "conflict" | "missing" | "locked"
     try {
         outcome = await db.runTransaction(async (tx) => {
             const freshPending = await tx.get(pendingRef)
             if ((freshPending.data() as PendingServiceUpload | undefined)?.completedAt) return "already" as const
-            const fresh = (await tx.get(sessionRef)).data() as ServiceRecording
+            const freshSnap = await tx.get(sessionRef)
+            const fresh = freshSnap.exists ? (freshSnap.data() as ServiceRecording) : null
+            // The session may have been failed, released or removed since the upload began.
+            if (!fresh || fresh.recorderId !== recorder.id || fresh.orgId !== b.tenant) return "missing" as const
+            if (!UPLOADABLE_STATES.has(fresh.state)) return "locked" as const
             const counts = fresh.counts ?? { stems: 0, bytes: 0 }
             const patch: Record<string, unknown> = { updatedAt: completedAt }
             if (b.kind === "stem") {
@@ -138,5 +142,7 @@ export async function POST(req: NextRequest) {
         outcome = "conflict"
     }
     if (outcome === "conflict") return deviceError("already_exists", 409)
+    if (outcome === "missing") return deviceError("not_found", 404)
+    if (outcome === "locked") return deviceError("state_locked", 409)
     return deviceJson({ ok: true, kind: b.kind, object, ...(outcome === "already" ? { already: true } : {}) })
 }

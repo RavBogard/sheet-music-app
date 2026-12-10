@@ -22,6 +22,11 @@ export function recorderAuthRef(db: Firestore, recorderId: string) {
     return db.collection(RECORDERS).doc(recorderId).collection("private").doc("auth")
 }
 
+/** Server-only counters that cap what one device token can create. */
+export function recorderLimitsRef(db: Firestore, recorderId: string) {
+    return db.collection(RECORDERS).doc(recorderId).collection("private").doc("limits")
+}
+
 export function stemRef(db: Firestore, serviceRecordingId: string, stemId: string) {
     return db.collection(SERVICE_RECORDINGS).doc(serviceRecordingId).collection(STEMS).doc(stemId)
 }

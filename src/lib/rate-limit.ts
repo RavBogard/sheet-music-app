@@ -86,6 +86,7 @@ const limiterConfigs = {
     printAnon: { max: 15, window: 60 },
     recorderPair: { max: 5, window: 60 },
     recorderDevice: { max: 240, window: 60 },
+    recorderHeartbeat: { max: 6, window: 60 },
 } as const
 
 const limiters = {
@@ -175,6 +176,12 @@ const limiters = {
      * about 70 upload calls, spread over the upload.
      */
     recorderDevice: createLimiter(240, 60),
+    /**
+     * Service recording heartbeat: 6 req/min per recorder (checkUserRateLimit
+     * with `heartbeat:<recorderId>`), on top of `recorderDevice`. A heartbeat
+     * is one doc write; an agent sends one a minute.
+     */
+    recorderHeartbeat: createLimiter(6, 60),
 }
 
 // In-memory fallbacks used when Redis is unavailable (fail-closed)

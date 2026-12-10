@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server"
 import { z } from "zod"
 
 import { getFirestore } from "@/lib/firebase-admin"
+import { checkUserRateLimit } from "@/lib/rate-limit"
 import { authenticateRecorder, deviceError, deviceJson, readCappedJson } from "@/lib/service-recordings/device-auth"
 import { anyTenantOn } from "@/lib/service-recordings/device-routes"
 import { RECORDERS, nowIso } from "@/lib/service-recordings/store"
@@ -36,6 +37,7 @@ const Body = z
  * The recorder's status: version, state, disk, upload queue, last self-check.
  * Recorder-level (no tenant in the body); answers 404 when the feature is off
  * for every tenant the recorder lists. Body capped at 16 KB, strings capped.
+ * Its own limit: 6 a minute per recorder.
  */
 export async function POST(req: NextRequest) {
     const authed = await authenticateRecorder(req)
@@ -43,6 +45,7 @@ export async function POST(req: NextRequest) {
     const { recorder } = authed
     const off = await anyTenantOn(recorder)
     if (off) return off
+    if (await checkUserRateLimit(`heartbeat:${recorder.id}`, "recorderHeartbeat")) return deviceError("rate_limited", 429)
 
     const read = await readCappedJson(req, MAX_BODY)
     if (read instanceof Response) return read

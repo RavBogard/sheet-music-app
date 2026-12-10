@@ -57,6 +57,11 @@ export interface RecorderAuth {
     pairGeneration: number
 }
 
+/** `recorders/{id}/private/limits`: server-only. ISO times of session starts in the last 24 hours. */
+export interface RecorderLimits {
+    starts: string[]
+}
+
 /** `recorder_pairing_codes/{sha256(code)}`: server-only. */
 export interface RecorderPairingCode {
     recorderId: string
@@ -125,6 +130,8 @@ export interface ServiceRecording {
     /** Clips, peaks and chapter files. */
     extras?: ServiceMediaObject[]
     counts: { stems: number; bytes: number }
+    /** Upload records (pending or complete) made for this session; capped per session. */
+    uploadRecords?: number
     createdAt: string
     updatedAt: string
 }

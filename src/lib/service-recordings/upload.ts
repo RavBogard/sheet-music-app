@@ -32,5 +32,8 @@ export function pendingUploadId(serviceRecordingId: string, t: Omit<UploadTarget
     return sha256Hex(`${serviceRecordingId}/${t.kind}/${targetName(t)}`).slice(0, 40)
 }
 
+/** Pending-or-complete upload records one session may hold (32 channels × parts, with room). */
+export const MAX_UPLOAD_RECORDS_PER_SESSION = 4000
+
 /** States in which a session still takes uploads. */
 export const UPLOADABLE_STATES = new Set(["recording", "uploaded"])

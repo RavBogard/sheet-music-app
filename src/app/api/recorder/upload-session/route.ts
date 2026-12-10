@@ -13,7 +13,14 @@ import {
 import { KIND_POLICY, contentTypeFor, objectPath, targetName, targetProblem } from "@/lib/service-recordings/media"
 import { privateMediaBucket, startResumableUpload, statObject } from "@/lib/service-recordings/storage"
 import { PENDING_UPLOADS, SERVICE_RECORDINGS, nowIso, stemRef } from "@/lib/service-recordings/store"
-import { CRC32C_RE, SHA256_RE, TargetFields, UPLOADABLE_STATES, pendingUploadId } from "@/lib/service-recordings/upload"
+import {
+    CRC32C_RE,
+    MAX_UPLOAD_RECORDS_PER_SESSION,
+    SHA256_RE,
+    TargetFields,
+    UPLOADABLE_STATES,
+    pendingUploadId,
+} from "@/lib/service-recordings/upload"
 import type { PendingServiceUpload, ServiceRecording } from "@/types/service-recording"
 
 export const dynamic = "force-dynamic"
@@ -40,8 +47,10 @@ const Body = z
  *
  * Refused: a session that is not this recorder's (404) or no longer takes
  * uploads (409), an extension or size the kind does not allow (400/413), and
- * a target whose object or finished record already exists (409). A pending
- * record that never finished (and whose object is absent) is replaced, so a
+ * a target whose object or finished record already exists (409), the same
+ * slot with another extension (409 slot_taken), and a session that already
+ * has MAX_UPLOAD_RECORDS_PER_SESSION upload records (429). A pending record
+ * that never finished (same extension, object absent) is replaced, so a
  * recorder that lost its session URI can ask again.
  */
 export async function POST(req: NextRequest) {
@@ -77,7 +86,11 @@ export async function POST(req: NextRequest) {
     const uploadId = pendingUploadId(b.serviceRecordingId, target)
     const pendingRef = db.collection(PENDING_UPLOADS).doc(uploadId)
     const pendingSnap = await pendingRef.get()
-    if (pendingSnap.exists && (pendingSnap.data() as PendingServiceUpload).completedAt) return deviceError("already_exists", 409)
+    const prior = pendingSnap.exists ? (pendingSnap.data() as PendingServiceUpload) : null
+    if (prior?.completedAt) return deviceError("already_exists", 409)
+    // One slot (kind/channel/part), one extension: switching wav to flac would orphan the first object.
+    if (prior && prior.ext !== b.ext) return deviceError("slot_taken", 409)
+    if (!prior && (session.uploadRecords ?? 0) >= MAX_UPLOAD_RECORDS_PER_SESSION) return deviceError("too_many_uploads", 429)
     if (b.kind === "stem" && (await stemRef(db, b.serviceRecordingId, targetName(target)).get()).exists) {
         return deviceError("already_exists", 409)
     }
@@ -93,6 +106,7 @@ export async function POST(req: NextRequest) {
             object,
             contentType,
             storageClass: policy.storageClass,
+            size: b.size,
             crc32c: b.crc32c,
             custom: { orgId: session.orgId, serviceRecordingId: b.serviceRecordingId, recorderId: recorder.id, sha256: b.sha256 },
         })
@@ -121,6 +135,22 @@ export async function POST(req: NextRequest) {
         storageClass: policy.storageClass,
         createdAt: nowIso(),
     }
-    await pendingRef.set(pending)
+    const sessionRef = db.collection(SERVICE_RECORDINGS).doc(b.serviceRecordingId)
+    const saved = await db.runTransaction(async (tx) => {
+        const now = await tx.get(pendingRef)
+        const fresh = (await tx.get(sessionRef)).data() as ServiceRecording | undefined
+        const cur = now.exists ? (now.data() as PendingServiceUpload) : null
+        if (cur?.completedAt) return "already_exists" as const
+        if (cur && cur.ext !== b.ext) return "slot_taken" as const
+        if (!cur) {
+            const count = fresh?.uploadRecords ?? 0
+            if (count >= MAX_UPLOAD_RECORDS_PER_SESSION) return "too_many_uploads" as const
+            tx.update(sessionRef, { uploadRecords: count + 1 })
+        }
+        tx.set(pendingRef, pending)
+        return "ok" as const
+    })
+    if (saved === "too_many_uploads") return deviceError(saved, 429)
+    if (saved !== "ok") return deviceError(saved, 409)
     return deviceJson({ sessionUri })
 }

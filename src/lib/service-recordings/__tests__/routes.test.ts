@@ -13,7 +13,7 @@ import { PathFirestore } from "./fake-firestore"
 
 let db = new PathFirestore()
 const sessions = vi.hoisted(() => new Map<string, { uid: string; email?: string }>())
-const flags = vi.hoisted(() => ({ off: new Set<string>(), ipLimited: false, keys: [] as string[] }))
+const flags = vi.hoisted(() => ({ off: new Set<string>(), ipLimited: false, keys: [] as string[], limitedKeys: new Set<string>() }))
 const store = vi.hoisted(() => ({
     objects: new Map<string, { size: number; crc32c: string | null; generation: string }>(),
     sessions: [] as Array<Record<string, unknown>>,
@@ -50,7 +50,7 @@ vi.mock("@/lib/rate-limit", () => ({
     },
     checkUserRateLimit: async (key: string, tier: string) => {
         flags.keys.push(`${tier}:${key}`)
-        return null
+        return flags.limitedKeys.has(`${tier}:${key}`) ? { error: "limited", retryAfterSec: 60 } : null
     },
 }))
 vi.mock("@/lib/service-recordings/storage", () => ({
@@ -124,6 +124,7 @@ beforeEach(() => {
     flags.off.clear()
     flags.ipLimited = false
     flags.keys.length = 0
+    flags.limitedKeys.clear()
     store.objects.clear()
     store.sessions.length = 0
     store.deleted.length = 0
@@ -420,6 +421,7 @@ describe("uploads", () => {
             bucket: "media-private",
             object: `crc/service/${srid}/stem/ch01.wav`,
             storageClass: "COLDLINE",
+            size: 1000,
             crc32c: CRC32C,
             contentType: "audio/wav",
         })
@@ -538,5 +540,98 @@ describe("uploads", () => {
         const other = await paired()
         const r = await call(uploadCompleteRoute(), "POST", "/api/recorder/upload-complete", { tenant: CRC, serviceRecordingId: srid, kind: "stem", channel: 1, ext: "wav" }, { bearer: other.token })
         expect(r.status).toBe(404)
+    })
+})
+
+describe("caps (security review round)", () => {
+    async function session(p: { token: string }) {
+        const s = await startSession(p.token)
+        return s.json.serviceRecordingId as string
+    }
+    const close = (token: string, srid: string) =>
+        call(sessionRoute(), "POST", "/api/recorder/session", { action: "update", tenant: CRC, serviceRecordingId: srid, state: "uploaded" }, { bearer: token })
+
+    it("heartbeat has its own per-recorder limit", async () => {
+        const { id, token } = await paired()
+        expect((await call(heartbeatRoute(), "POST", "/api/recorder/heartbeat", {}, { bearer: token })).status).toBe(200)
+        expect(flags.keys).toContain(`recorderHeartbeat:heartbeat:${id}`)
+        flags.limitedKeys.add(`recorderHeartbeat:heartbeat:${id}`)
+        const r = await call(heartbeatRoute(), "POST", "/api/recorder/heartbeat", {}, { bearer: token })
+        expect(r.status).toBe(429)
+        // Other device routes are not held back by the heartbeat limit.
+        expect((await call(configRoute(), "GET", "/api/recorder/config", undefined, { bearer: token })).status).toBe(200)
+    })
+
+    it("at most 3 sessions recording at once per recorder", async () => {
+        const p = await paired()
+        const ids = [await session(p), await session(p), await session(p)]
+        const fourth = await startSession(p.token)
+        expect(fourth.status).toBe(429)
+        expect(fourth.json.error).toBe("too_many_open_sessions")
+        await close(p.token, ids[0])
+        expect((await startSession(p.token)).status).toBe(201)
+        // Another recorder is not affected.
+        expect((await startSession((await paired()).token)).status).toBe(201)
+    })
+
+    it("at most 20 starts per recorder in 24 hours; a retried start does not count", async () => {
+        const p = await paired()
+        for (let i = 0; i < 20; i++) {
+            const s = await startSession(p.token, { sessionKey: `k${i}` })
+            expect(s.status).toBe(201)
+            if (i === 0) expect((await startSession(p.token, { sessionKey: "k0" })).status).toBe(200)
+            await close(p.token, s.json.serviceRecordingId as string)
+        }
+        const over = await startSession(p.token)
+        expect(over.status).toBe(429)
+        expect(over.json.error).toBe("too_many_starts")
+        // Starts older than a day fall out of the window.
+        vi.useFakeTimers({ now: Date.now() + 24 * 60 * 60 * 1000 + 1000, toFake: ["Date"] })
+        try {
+            expect((await startSession(p.token)).status).toBe(201)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it("one slot, one extension: flac after a pending wav is refused", async () => {
+        const p = await paired()
+        const srid = await session(p)
+        expect((await call(uploadSessionRoute(), "POST", "/api/recorder/upload-session", stemBody(srid), { bearer: p.token })).status).toBe(200)
+        const flac = await call(uploadSessionRoute(), "POST", "/api/recorder/upload-session", stemBody(srid, { ext: "flac" }), { bearer: p.token })
+        expect(flac.status).toBe(409)
+        expect(flac.json.error).toBe("slot_taken")
+        // The same extension again (lost URI) is still allowed, and does not count twice.
+        expect((await call(uploadSessionRoute(), "POST", "/api/recorder/upload-session", stemBody(srid), { bearer: p.token })).status).toBe(200)
+        expect(db.read(`service_recordings/${srid}`)!.uploadRecords).toBe(1)
+    })
+
+    it("at most 4,000 upload records per session", async () => {
+        const p = await paired()
+        const srid = await session(p)
+        db.seed(`service_recordings/${srid}`, { ...db.read(`service_recordings/${srid}`)!, uploadRecords: 4000 })
+        const r = await call(uploadSessionRoute(), "POST", "/api/recorder/upload-session", stemBody(srid), { bearer: p.token })
+        expect(r.status).toBe(429)
+        expect(r.json.error).toBe("too_many_uploads")
+        expect(store.sessions).toHaveLength(0)
+    })
+
+    it("upload-complete refuses a session that failed or vanished since the upload began, and attaches nothing", async () => {
+        const p = await paired()
+        const srid = await session(p)
+        await call(uploadSessionRoute(), "POST", "/api/recorder/upload-session", stemBody(srid), { bearer: p.token })
+        store.objects.set(`crc/service/${srid}/stem/ch01.wav`, { size: 1000, crc32c: CRC32C, generation: "1" })
+        const target = { tenant: CRC, serviceRecordingId: srid, kind: "stem", channel: 1, ext: "wav" }
+        db.seed(`service_recordings/${srid}`, { ...db.read(`service_recordings/${srid}`)!, state: "failed", failReason: "x" })
+        const locked = await call(uploadCompleteRoute(), "POST", "/api/recorder/upload-complete", target, { bearer: p.token })
+        expect(locked.status).toBe(409)
+        expect(locked.json.error).toBe("state_locked")
+        db.seed(`service_recordings/${srid}`, { ...db.read(`service_recordings/${srid}`)!, state: "released" })
+        expect((await call(uploadCompleteRoute(), "POST", "/api/recorder/upload-complete", target, { bearer: p.token })).status).toBe(409)
+        expect(db.read(`service_recordings/${srid}/stems/ch01`)).toBeUndefined()
+        expect(db.read(`service_recordings/${srid}`)!.counts).toEqual({ stems: 0, bytes: 0 })
+        db.docs.delete(`service_recordings/${srid}`)
+        const gone = await call(uploadCompleteRoute(), "POST", "/api/recorder/upload-complete", target, { bearer: p.token })
+        expect(gone.status).toBe(404)
     })
 })

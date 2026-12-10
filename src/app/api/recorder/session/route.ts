@@ -12,9 +12,9 @@ import {
     requireRecorderTenant,
 } from "@/lib/service-recordings/device-auth"
 import { SERVICE_RECORDING_ID_RE, MAX_CHANNEL } from "@/lib/service-recordings/media"
-import { SERVICE_RECORDINGS, nowIso, visibilityFor } from "@/lib/service-recordings/store"
+import { SERVICE_RECORDINGS, nowIso, recorderLimitsRef, visibilityFor } from "@/lib/service-recordings/store"
 import { sha256Hex } from "@/lib/service-recordings/tokens"
-import type { ServiceRecording, ServiceRecordingState } from "@/types/service-recording"
+import type { RecorderLimits, ServiceRecording, ServiceRecordingState } from "@/types/service-recording"
 
 export const dynamic = "force-dynamic"
 
@@ -63,6 +63,12 @@ const Update = z
 
 const Body = z.union([Start, Update])
 
+/** A recorder may hold this many sessions in `recording` at once… */
+const MAX_OPEN_SESSIONS = 3
+/** …and start this many in any rolling 24 hours. */
+const MAX_STARTS_PER_DAY = 20
+const START_WINDOW_MS = 24 * 60 * 60 * 1000
+
 /** Which states a recorder may move a session out of, and to. */
 const MAY_MOVE: Partial<Record<ServiceRecordingState, ServiceRecordingState[]>> = {
     recording: ["recording", "uploaded", "failed"],
@@ -76,6 +82,9 @@ const MAY_MOVE: Partial<Record<ServiceRecordingState, ServiceRecordingState[]>> 
  * state `recording`, with its channel list frozen. A setlist, when named,
  * must belong to that tenant. Visibility comes from the tenant's
  * recordingRelease (auto → public, members → members), never from the body.
+ *
+ * Caps per recorder: at most 3 sessions in `recording` at once and 20 starts
+ * in any rolling 24 hours (429 too_many_open_sessions / too_many_starts).
  *
  * `update`: end time, and `uploaded` or `failed` (with a reason). Only the
  * recorder that started a session may update it; any other gets 404.
@@ -123,18 +132,35 @@ export async function POST(req: NextRequest) {
             createdAt: at,
             updatedAt: at,
         }
+        const limitsRef = recorderLimitsRef(db, recorder.id)
+        const openQuery = db
+            .collection(SERVICE_RECORDINGS)
+            .where("recorderId", "==", recorder.id)
+            .where("state", "==", "recording")
+            .limit(MAX_OPEN_SESSIONS)
         const result = await db.runTransaction(async (tx) => {
             const snap = await tx.get(ref)
             if (snap.exists) {
                 const prev = snap.data() as ServiceRecording
-                // A retried start: same recorder, same tenant → the same session.
+                // A retried start: same recorder, same tenant → the same session; it counts once.
                 if (prev.recorderId === recorder.id && prev.orgId === b.tenant) return { id, created: false }
-                return null
+                return "session_conflict" as const
             }
+            const open = await tx.get(openQuery)
+            const limitsSnap = await tx.get(limitsRef)
+            if (open.size >= MAX_OPEN_SESSIONS) return "too_many_open_sessions" as const
+            const since = Date.now() - START_WINDOW_MS
+            const starts = ((limitsSnap.exists ? (limitsSnap.data() as RecorderLimits).starts : null) ?? []).filter(
+                (t) => Date.parse(t) > since,
+            )
+            if (starts.length >= MAX_STARTS_PER_DAY) return "too_many_starts" as const
+            const nextLimits: RecorderLimits = { starts: [...starts, at] }
+            tx.set(limitsRef, nextLimits)
             tx.create(ref, doc)
             return { id, created: true }
         })
-        if (!result) return deviceError("session_conflict", 409)
+        if (result === "session_conflict") return deviceError(result, 409)
+        if (typeof result === "string") return deviceError(result, 429)
         return deviceJson({ serviceRecordingId: result.id, visibility: doc.visibility, created: result.created }, result.created ? 201 : 200)
     }
 

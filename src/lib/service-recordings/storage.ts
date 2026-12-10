@@ -28,6 +28,8 @@ export interface ResumableInit {
     object: string
     contentType: string
     storageClass: string
+    /** Exact byte count. Sent as X-Upload-Content-Length: GCS refuses any other size. */
+    size: number
     /** base64 big-endian CRC32C; GCS refuses the finished upload if it differs. */
     crc32c: string
     custom: Record<string, string>
@@ -35,7 +37,8 @@ export interface ResumableInit {
 
 /**
  * Starts a GCS resumable upload session that can only CREATE the object
- * (ifGenerationMatch: 0), so a session can never overwrite stored audio.
+ * (ifGenerationMatch: 0), so a session can never overwrite stored audio, and
+ * only with exactly the declared number of bytes.
  */
 export async function startResumableUpload(init: ResumableInit): Promise<string> {
     if (!initAdmin()) throw new Error("firebase admin not initialised")
@@ -43,6 +46,10 @@ export async function startResumableUpload(init: ResumableInit): Promise<string>
     const [uri] = await file.createResumableUpload({
         metadata: {
             contentType: init.contentType,
+            // The library moves this into the X-Upload-Content-Length header of the
+            // session-creating request (@google-cloud/storage 7.19,
+            // resumable-upload.js createURIAsync), which binds the session to it.
+            contentLength: init.size,
             storageClass: init.storageClass,
             crc32c: init.crc32c,
             metadata: init.custom,

@@ -1,7 +1,7 @@
 /**
  * A path-keyed in-memory Firestore stand-in for the service-recording route
  * tests: nested collections, doc get / set (merge) / update / create / delete,
- * `where ==` + `limit`, and transactions that buffer writes until the
+ * `where` (== and <) + `limit`, and transactions that buffer writes until the
  * callback returns (like the real one). Not a test file itself.
  */
 type Data = Record<string, unknown>
@@ -35,15 +35,15 @@ class FakeCollection {
     constructor(
         private db: PathFirestore,
         readonly path: string,
-        private filters: Array<[string, unknown]> = [],
+        private filters: Array<[string, string, unknown]> = [],
         private lim: number | null = null,
     ) {}
     doc(id: string) {
         return new FakeDoc(this.db, `${this.path}/${id}`)
     }
     where(field: string, op: string, value: unknown) {
-        if (op !== "==") throw new Error(`fake: op ${op}`)
-        return new FakeCollection(this.db, this.path, [...this.filters, [field, value]], this.lim)
+        if (op !== "==" && op !== "<") throw new Error(`fake: op ${op}`)
+        return new FakeCollection(this.db, this.path, [...this.filters, [field, op, value]], this.lim)
     }
     limit(n: number) {
         return new FakeCollection(this.db, this.path, this.filters, n)
@@ -51,7 +51,7 @@ class FakeCollection {
     async get() {
         const depth = this.path.split("/").length + 1
         let hits = [...this.db.docs.entries()].filter(
-            ([p, d]) => p.startsWith(`${this.path}/`) && p.split("/").length === depth && this.filters.every(([f, v]) => d[f] === v),
+            ([p, d]) => p.startsWith(`${this.path}/`) && p.split("/").length === depth && this.filters.every(([f, op, v]) => (op === "==" ? d[f] === v : (d[f] as string) < (v as string))),
         )
         if (this.lim !== null) hits = hits.slice(0, this.lim)
         const docs = hits.map(([p, d]) => ({ id: p.split("/").pop()!, exists: true, data: () => structuredClone(d), ref: new FakeDoc(this.db, p) }))
@@ -94,8 +94,8 @@ export class FakeDoc {
 
 class FakeTx {
     readonly writes: Array<() => Promise<void>> = []
-    get(ref: FakeDoc) {
-        return ref.get()
+    get(ref: { get: () => Promise<unknown> }) {
+        return ref.get() as Promise<never>
     }
     set(ref: FakeDoc, data: Data, opts?: { merge?: boolean }) {
         this.writes.push(() => ref.set(data, opts))

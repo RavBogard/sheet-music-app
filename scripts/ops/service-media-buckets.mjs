@@ -7,8 +7,8 @@
  *            access, public access prevention ENFORCED. Lifecycle: objects
  *            stored COLDLINE (stems and masters are written COLDLINE by
  *            /api/recorder/upload-session) move to ARCHIVE at 365 days.
- *   public   released public media. Uniform access, public read (allUsers
- *            objectViewer), CORS for GET / HEAD / Range from the app hosts.
+ *   public   released public media. Uniform access, public read by object
+ *            name (allUsers legacyObjectReader: no listing), CORS for GET / HEAD / Range from the app hosts.
  *
  * DRY RUN BY DEFAULT. It only CREATES a bucket that does not exist; for one
  * that exists it prints how it differs from the plan and changes nothing.
@@ -39,6 +39,12 @@ export const APP_ORIGINS = Object.freeze([
     "https://brotherslazaroff.live",
     "https://www.brotherslazaroff.live",
 ])
+
+/**
+ * Read one object by its name, nothing else: roles/storage.objectViewer would
+ * also let anyone LIST the bucket's object names.
+ */
+export const PUBLIC_READ_ROLE = "roles/storage.legacyObjectReader"
 
 const BUCKET_NAME_RE = /^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/
 
@@ -97,6 +103,7 @@ export function planBuckets({ privateName, publicName, location }) {
                 ],
             },
             publicRead: true,
+            publicReadRole: PUBLIC_READ_ROLE,
         },
     ]
 }
@@ -206,13 +213,13 @@ export async function main(argv = []) {
             continue
         }
         process.stdout.write(`\ngs://${p.name} (${p.role}) is absent; would create:\n${JSON.stringify(p.create, null, 2)}\n`)
-        if (p.publicRead) process.stdout.write("  and grant allUsers roles/storage.objectViewer (public read)\n")
+        if (p.publicRead) process.stdout.write(`  and grant allUsers ${PUBLIC_READ_ROLE} (read an object by name; no listing)\n`)
         if (!args.apply) continue
         try {
             await bucket.create(p.create)
             if (p.publicRead) {
                 const [policy] = await bucket.iam.getPolicy({ requestedPolicyVersion: 3 })
-                policy.bindings = [...(policy.bindings ?? []), { role: "roles/storage.objectViewer", members: ["allUsers"] }]
+                policy.bindings = [...(policy.bindings ?? []), { role: p.publicReadRole, members: ["allUsers"] }]
                 await bucket.iam.setPolicy(policy)
             }
             process.stdout.write(`  CREATED gs://${p.name}\n`)

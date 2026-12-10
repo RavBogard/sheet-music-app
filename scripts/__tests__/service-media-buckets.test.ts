@@ -22,6 +22,8 @@ describe("service-media-buckets plan", () => {
             condition: { age: 365, matchesStorageClass: ["COLDLINE"] },
         })
         expect(pub.publicRead).toBe(true)
+        // Read by name only: objectViewer would let anyone list the bucket.
+        expect(pub.publicReadRole).toBe("roles/storage.legacyObjectReader")
         expect(pub.create.cors![0].method).toEqual(["GET", "HEAD"])
         expect(pub.create.cors![0].origin).toContain("https://brotherslazaroff.live")
         expect(pub.create.cors![0].responseHeader).toContain("Range")
