@@ -1,0 +1,20 @@
+{
+  "name": "centralreform-recorder",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Service recorder agent: records services with Reaper, uploads them, reports to the app. Headless; runs as a Windows service.",
+  "main": "dist/recorder-agent.cjs",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.build.json --noEmit && node build.mjs",
+    "checksums": "node build.mjs --checksums-only"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "esbuild": "^0.27.3",
+    "typescript": "^5.3.3"
+  }
+}

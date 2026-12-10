@@ -1,0 +1,72 @@
+name: Build Recorder Agent
+
+# Builds the headless recorder agent (recorder/) and attaches it to a release
+# tagged `recorder-v<version>`. Release-triggered only: this workflow never
+# creates a tag or a release, and never publishes on its own. A person
+# publishes the release (as a pre-release, so the bridge's updater, which
+# reads the repo's "latest" release, never sees it); this attaches:
+#
+#   recorder-agent-<version>.cjs   the agent (one file, Node 20+, no dependencies)
+#   recorder-launcher.cjs          the service entry point (installed once)
+#   SHA256SUMS.txt                 checksums the agent verifies before installing an update
+#
+# Pull requests that touch recorder/ get the same build as a check, read-only.
+
+on:
+  release:
+    types: [published]
+  pull_request:
+    paths:
+      - "recorder/**"
+      - ".github/workflows/build-recorder.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+      - name: Install build tools
+        working-directory: recorder
+        run: npm ci
+      # Typecheck (sources only) and bundle with esbuild into dist/.
+      - name: Build
+        working-directory: recorder
+        run: npm run build
+
+  release:
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'recorder-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+      - name: Install build tools
+        working-directory: recorder
+        run: npm ci
+      - name: Tag matches package version
+        working-directory: recorder
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          want="recorder-v$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$want" ]; then echo "tag $TAG does not match $want"; exit 1; fi
+      - name: Build
+        working-directory: recorder
+        run: npm run build
+      - name: Upload to release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            recorder/dist/recorder-agent-*.cjs
+            recorder/dist/recorder-launcher.cjs
+            recorder/dist/SHA256SUMS.txt
