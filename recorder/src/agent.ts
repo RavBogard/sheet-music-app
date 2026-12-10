@@ -1,5 +1,5 @@
-import { copyFileSync, mkdirSync, renameSync, rmSync } from "node:fs"
-import { join } from "node:path"
+import { mkdirSync, rmSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 
 import { finishPending, handleAction, type AckOutcome, type PendingFinish } from "./actions"
 import type { LocalConfig } from "./config"
@@ -9,16 +9,16 @@ import type { Logger } from "./logger"
 import type { Platform } from "./platform"
 import type { CapturedFile, ReaperDriver } from "./reaper"
 import { mergeSchedule, parseToday, type ScheduleCacheEntry, type ScheduledService } from "./schedule"
-import { runSelfCheck } from "./self-check"
+import { diskNeeded, runSelfCheck } from "./self-check"
 import type { ServerApi } from "./server-api"
 import { SILENCE_PEAK, type SoundSource } from "./sound"
 import { mayUploadNow } from "./upload-policy"
 import type { Uploader } from "./uploader"
 import type { Updater } from "./updater"
 import { markHealthy } from "./updater"
-import { isInside, isPlainFile, readJson, writeJsonAtomic } from "./util/files"
+import { isInside, isPlainFile, isRealDir, moveCaptured, readJson, writeJsonAtomic } from "./util/files"
 import { ITEM_ID_RE, LOCAL_ID_RE, SERVICE_RECORDING_ID_RE, SERVICE_TYPE_RE, SETLIST_ID_RE, TENANT_RE, cleanName, newLocalId, sessionKeyFor } from "./util/safe"
-import { DAY, HOUR, MINUTE, SECOND, localDate, type Clock } from "./util/time"
+import { DAY, HOUR, MINUTE, SECOND, clockOffset, localDate, type Clock } from "./util/time"
 import { FileWatchdog, WATCHDOG_INTERVAL_MS } from "./watchdog"
 import { MAX_PART, type AckBody, type HeartbeatBody, type RecorderAction, type RecorderAckStatus, type RecorderRequest, type SelfCheckResult } from "./wire"
 
@@ -139,7 +139,12 @@ export class Agent {
     private hbDirty = true
     private pendingSelfCheck: SelfCheckResult | null = null
     private lastSelfCheck: SelfCheckResult | null = null
+    /** The offset applied to our clock (median of the last three heartbeats, clamped to ±10 min). */
     clockOffsetMs: number | null = null
+    /** What the heartbeats measured, before the clamp (the self-check judges this). */
+    clockMeasuredMs: number | null = null
+    private offsetSamples: number[] = []
+    private clockWarned = false
     private allSilentSince: number | null = null
     private watchdog: FileWatchdog
     private healthyMarked = false
@@ -351,7 +356,7 @@ export class Agent {
             await this.heartbeat()
         }
         if (this.due("logs", LOGS_EVERY_MS)) await this.d.log.flush(this.d.api)
-        if (this.due("disk", DISK_EVERY_MS)) this.diskGuard()
+        if (this.due("disk", DISK_EVERY_MS)) await this.diskGuard()
         this.kickUploader()
         if (this.d.updater && cfg.autoUpdate && this.due("update", UPDATE_EVERY_MS)) await this.autoUpdate()
     }
@@ -532,7 +537,7 @@ export class Agent {
             this.hbDirty = true
         } else if (!res.ok && !res.retryable) {
             rec.sessionRefused = res.code
-            this.d.log.session(rec.tenant, `the app refused the session (${res.code}); stopping and keeping the files on this machine`)
+            this.d.log.session(rec.tenant, `the app refused the session (${res.code}); stopping. The files stay on this machine, never uploaded, until the disk needs the space (then oldest first)`)
             if (this.state.active === rec.localId) await this.endRecording("abandoned")
         } else {
             this.d.log.session(rec.tenant, `session not open yet (${res.ok ? "bad answer" : res.code}); recording locally and retrying`)
@@ -575,7 +580,12 @@ export class Agent {
         const moved: Array<{ channel: number; file: string; bytes: number }> = []
         const byNumber = new Map(this.d.config.channels.map((c) => [c.number, c]))
         const root = join(this.d.config.dataDir, "recordings")
-        for (const f of files) {
+        const capture = resolve(this.d.config.reaper.captureDir)
+        // capture\ is writable by `recorder`: touch nothing in it unless it is a real folder, not a link or junction.
+        const captureOk = isRealDir(capture)
+        if (!captureOk && files.length) this.d.log.machine("error: the capture folder is not a plain folder (a link or junction?); not moving or deleting anything in it")
+        for (const f of captureOk ? files : []) {
+            if (resolve(dirname(f.path)) !== capture) continue
             // Only plain files: never follow or move a link Reaper's folder might hold.
             if (!isPlainFile(f.path)) {
                 this.d.log.session(rec.tenant, `skipped a capture file that is not a plain file (channel ${f.channel})`)
@@ -588,16 +598,10 @@ export class Agent {
             }
             const name = `ch${String(f.channel).padStart(2, "0")}.wav`
             const dest = join(partDir, name)
-            try {
-                renameSync(f.path, dest)
-            } catch {
-                try {
-                    copyFileSync(f.path, dest)
-                    rmSync(f.path, { force: true })
-                } catch (err) {
-                    this.d.log.session(rec.tenant, `could not move ${name} of part ${rec.part}: ${(err as Error).message}`)
-                    continue
-                }
+            const how = moveCaptured(f.path, dest, (p) => this.d.platform.secureFile(p))
+            if (how !== "moved") {
+                this.d.log.session(rec.tenant, `could not move ${name} of part ${rec.part} (${how === "not_plain" ? "not a plain file" : "move or checked copy failed"}); skipped`)
+                continue
             }
             if (!isPlainFile(dest) || !isInside(dest, root)) {
                 this.d.log.session(rec.tenant, `moved ${name} of part ${rec.part} is not a plain file under recordings; removed`)
@@ -702,8 +706,9 @@ export class Agent {
             sound: this.d.sound,
             reaper: this.d.reaper,
             platform: this.d.platform,
-            clockOffsetMs: this.clockOffsetMs,
+            clockOffsetMs: this.clockMeasuredMs,
             recording: !!this.active(),
+            heldRefused: this.heldRefused().length,
         })
         this.pendingSelfCheck = r
         this.lastSelfCheck = r
@@ -757,7 +762,17 @@ export class Agent {
         this.hbDirty = false
         if (sc === this.pendingSelfCheck) this.pendingSelfCheck = null
         const serverAt = Date.parse(res.data?.at ?? "")
-        if (Number.isFinite(serverAt)) this.clockOffsetMs = serverAt - (sent + got) / 2
+        if (Number.isFinite(serverAt)) {
+            this.offsetSamples = [...this.offsetSamples, serverAt - (sent + got) / 2].slice(-3)
+            const o = clockOffset(this.offsetSamples)!
+            this.clockOffsetMs = o.applied
+            this.clockMeasuredMs = o.measured
+            if (o.beyond && !this.clockWarned) {
+                this.d.log.machine(`clock warning: this machine is ${Math.round(o.measured / 1000)} s off the app's clock; correcting by at most 10 minutes. Fix the Windows clock.`)
+                this.hbDirty = true
+            }
+            this.clockWarned = o.beyond
+        }
         if (!this.healthyMarked && this.d.installDir) {
             markHealthy(this.d.installDir, this.d.version)
             this.healthyMarked = true
@@ -823,10 +838,15 @@ export class Agent {
         void up.runOnce().catch((err) => this.d.log.machine(`uploader stopped: ${(err as Error).message}`, "upload"))
     }
 
-    private diskGuard(): void {
+    /** Recordings the app refused (never uploaded): held until the disk needs the space. */
+    heldRefused(): LocalRecording[] {
+        return this.state.recordings.filter((r) => r.outcome === "abandoned" && !r.pruned)
+    }
+
+    private async diskGuard(): Promise<void> {
         const discardedAt = (localId: string) => {
             const r = this.state.recordings.find((x) => x.localId === localId)
-            return r && r.outcome !== "kept" && r.endedAt !== undefined ? r.endedAt : null
+            return r && r.outcome === "console_off" && r.endedAt !== undefined ? r.endedAt : null
         }
         const res = pruneUploads(this.d.uploader.items, this.now(), discardedAt)
         if (res.files) {
@@ -834,10 +854,10 @@ export class Agent {
             this.d.log.machine(`disk guard removed ${res.files} uploaded file(s) older than four weeks (${Math.round(res.bytes / 1e6)} MB)`)
         }
         pruneLogs(join(this.d.config.dataDir, "logs"), this.now())
-        // Discarded (console off) and abandoned recordings: the whole folder goes after four weeks.
+        // "Console was off" discards: the whole folder goes after four weeks.
         let removed = 0
         for (const r of this.state.recordings) {
-            if (r.pruned || r.outcome === undefined || r.outcome === "kept" || r.endedAt === undefined) continue
+            if (r.pruned || r.outcome !== "console_off" || r.endedAt === undefined) continue
             if (this.now() - r.endedAt < KEEP_UNKEPT_RECORDINGS_MS || !LOCAL_ID_RE.test(r.localId)) continue
             rmSync(this.recDir(r), { recursive: true, force: true })
             r.pruned = true
@@ -845,7 +865,19 @@ export class Agent {
         }
         if (removed) {
             this.save()
-            this.d.log.machine(`disk guard removed ${removed} recording(s) that were not kept, older than four weeks`)
+            this.d.log.machine(`disk guard removed ${removed} "console was off" recording(s) older than four weeks`)
+        }
+        // Refused recordings are not removed by age: only when the disk needs the space, oldest first.
+        const need = diskNeeded(this.d.config)
+        const held = this.heldRefused().sort((a, b) => (a.endedAt ?? a.startedAt) - (b.endedAt ?? b.startedAt))
+        for (const r of held) {
+            const free = await this.d.platform.freeDiskBytes(this.d.config.dataDir)
+            if (free === null || free >= need) break
+            if (!LOCAL_ID_RE.test(r.localId)) continue
+            rmSync(this.recDir(r), { recursive: true, force: true })
+            r.pruned = true
+            this.save()
+            this.d.log.session(r.tenant, `disk guard removed refused recording ${r.sessionKey} (never uploaded) to free disk space, oldest first`)
         }
     }
 

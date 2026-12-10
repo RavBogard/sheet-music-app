@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs"
+import { join } from "node:path"
 
 /**
  * The site's own settings, in a local file an admin edits on the machine
@@ -166,4 +167,12 @@ export function loadConfig(path: string): LocalConfig {
 /** Bytes one channel takes per second of WAV. */
 export function bytesPerSecondPerChannel(c: LocalConfig): number {
     return c.sound.sampleRate * c.sound.bytesPerSample
+}
+
+/** `--config <path>`, else CR_RECORDER_CONFIG, else %ProgramData%\CentralReform\Recorder\recorder.json. */
+export function configPathFrom(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): string {
+    const i = argv.indexOf("--config")
+    if (i >= 0 && argv[i + 1]) return argv[i + 1]
+    if (env.CR_RECORDER_CONFIG) return env.CR_RECORDER_CONFIG
+    return join(env.ProgramData ?? "/var/lib", "CentralReform", "Recorder", "recorder.json")
 }

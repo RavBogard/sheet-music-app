@@ -97,7 +97,7 @@ export class HttpServerApi implements ServerApi {
     private async request<T>(method: string, url: string, headers: Record<string, string>, body?: unknown): Promise<ApiResult<T>> {
         let res
         try {
-            res = await httpRequest(this.fetchImpl, url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }, { timeoutMs: this.timeoutMs, maxBytes: MAX_ANSWER })
+            res = await httpRequest(this.fetchImpl, url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), redirect: "error" }, { timeoutMs: this.timeoutMs, maxBytes: MAX_ANSWER })
         } catch (err) {
             return err instanceof TooLargeError ? failure(0, "answer_too_large") : failure(0, "network")
         }
@@ -153,7 +153,7 @@ export async function redeemPairingCode(baseUrl: string, code: string, fetchImpl
         const res = await httpRequest(
             fetchImpl,
             `${baseUrl}/api/recorder/pair`,
-            { method: "POST", headers: { "content-type": "application/json", "user-agent": "centralreform-recorder" }, body: JSON.stringify({ code }) },
+            { method: "POST", headers: { "content-type": "application/json", "user-agent": "centralreform-recorder" }, body: JSON.stringify({ code }), redirect: "error" },
             { timeoutMs: PAIR_TIMEOUT_MS, maxBytes: 16 * 1024 },
         )
         let data: any = null

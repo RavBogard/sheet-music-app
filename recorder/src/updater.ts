@@ -149,6 +149,18 @@ export interface CurrentPointer {
     trialSince?: number
     /** Versions the launcher rolled back from; never installed again. */
     failed?: string[]
+    /** Versions rolled back for sending no good heartbeat in time (not for crashing): when, and how often. */
+    missedDeadline?: Record<string, { at: number; count: number }>
+}
+
+/** A version that missed the health deadline is retried once, after this long. */
+export const DEADLINE_RETRY_AFTER_MS = 24 * 60 * 60_000
+
+/** Versions the updater must not install now: crashed ones for good, a missed deadline for 24 h (twice: for good). */
+export function skippedVersions(p: CurrentPointer | null, now: number): Set<string> {
+    const out = new Set((p?.failed ?? []).filter((v) => SEMVER_RE.test(v)))
+    for (const [v, m] of Object.entries(p?.missedDeadline ?? {})) if (m.count >= 2 || now - m.at < DEADLINE_RETRY_AFTER_MS) out.add(v)
+    return out
 }
 
 export function readPointer(installDir: string): CurrentPointer | null {
@@ -165,13 +177,14 @@ export class Updater {
         private readonly source: ReleaseSource,
         private readonly installDir: string,
         readonly current: string,
+        private readonly nowMs: () => number = Date.now,
     ) {}
 
     /** Finds, downloads and verifies a newer version. Installs nothing. */
     async prepare(): Promise<Prepared> {
         let cand: UpdateCandidate | null
         try {
-            const failed = new Set((readPointer(this.installDir)?.failed ?? []).filter((v) => SEMVER_RE.test(v)))
+            const failed = skippedVersions(readPointer(this.installDir), this.nowMs())
             cand = findUpdate(await this.source.list(), this.current, failed)
         } catch (err) {
             return { kind: "error", message: `could not read releases (${(err as Error).message})` }
@@ -196,7 +209,7 @@ export class Updater {
         mkdirSync(join(this.installDir, "versions", p.version), { recursive: true })
         writeFileSync(`${file}.tmp`, p.bytes)
         renameSync(`${file}.tmp`, file)
-        const pointer: CurrentPointer = { version: p.version, previous: this.current, trial: true, attempts: 0, trialSince: Date.now(), failed: readPointer(this.installDir)?.failed ?? [] }
+        const pointer: CurrentPointer = { version: p.version, previous: this.current, trial: true, attempts: 0, trialSince: this.nowMs(), failed: readPointer(this.installDir)?.failed ?? [], missedDeadline: readPointer(this.installDir)?.missedDeadline ?? {} }
         writeJsonAtomic(join(this.installDir, CURRENT_FILE), pointer)
     }
 }

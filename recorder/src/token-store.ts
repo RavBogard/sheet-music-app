@@ -20,6 +20,8 @@ export interface TokenStore {
     read(): Promise<string | null>
     write(token: string): Promise<void>
     clear(): Promise<void>
+    /** A token file is present, whether or not it can be read: "already paired". */
+    exists(): boolean
 }
 
 export const DEVICE_TOKEN_RE = /^crrec_rcdr-[a-f0-9]{16}\.[A-Za-z0-9_-]{43}$/
@@ -27,6 +29,10 @@ export const DEVICE_TOKEN_RE = /^crrec_rcdr-[a-f0-9]{16}\.[A-Za-z0-9_-]{43}$/
 /** Plain file, owner-only mode. Used on non-Windows and in tests. */
 export class FileTokenStore implements TokenStore {
     constructor(private readonly path: string) {}
+
+    exists(): boolean {
+        return existsSync(this.path)
+    }
 
     async read(): Promise<string | null> {
         if (!existsSync(this.path)) return null
@@ -83,6 +89,10 @@ export class DpapiTokenStore implements TokenStore {
         private readonly run: StdinRunner = runWithStdin,
         private readonly powershell = "powershell.exe",
     ) {}
+
+    exists(): boolean {
+        return existsSync(this.path)
+    }
 
     async read(): Promise<string | null> {
         if (!existsSync(this.path)) return null

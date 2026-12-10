@@ -19,6 +19,8 @@ export interface SelfCheckDeps {
     platform: Platform
     /** Last measured offset of our clock from the server's (ms), or null. */
     clockOffsetMs: number | null
+    /** Recordings the app refused, held on this disk until it needs the space. */
+    heldRefused?: number
     recording: boolean
 }
 
@@ -63,6 +65,7 @@ export async function runSelfCheck(d: SelfCheckDeps): Promise<SelfCheckResult> {
     const need = diskNeeded(c)
     if (free === null) add("disk", false, "free space unknown")
     else add("disk", free >= need, `${gb(free)} free, ${gb(need)} needed for two long services`)
+    if (d.heldRefused) items[items.length - 1].detail = cap(`${items[items.length - 1].detail}; ${d.heldRefused} recording(s) the app refused held here`)
 
     if (d.clockOffsetMs === null) add("clock", false, "no server time yet")
     else add("clock", Math.abs(d.clockOffsetMs) <= CLOCK_TOLERANCE_MS, `${Math.round(d.clockOffsetMs)} ms from the server`)

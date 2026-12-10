@@ -1,6 +1,9 @@
-import { execFile } from "node:child_process"
-import { mkdirSync, statfsSync, writeFileSync } from "node:fs"
+import { execFile, execFileSync } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import { existsSync, mkdirSync, readFileSync, renameSync, statfsSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+
+import { isRealDir } from "./util/files"
 import { uptime } from "node:os"
 
 /**
@@ -15,6 +18,12 @@ export interface Platform {
     onMains(): Promise<boolean | null>
     /** Ask the audio supervisor (logon task, user `recorder`) to restart Reaper. */
     killReaper(): Promise<void>
+    /**
+     * Give a file moved into recordings\ that folder's ACL (a renamed file
+     * keeps the ACL it had in capture\, where `recorder` may modify it).
+     * False when that could not be done.
+     */
+    secureFile(path: string): boolean
     /** Ask Windows to restart in 30 seconds. */
     reboot(): Promise<void>
     /** Epoch ms the machine last booted. */
@@ -32,9 +41,45 @@ function run(file: string, args: readonly string[]): Promise<string> {
 /** Exit code the service wrapper treats as "start me again" (README: service install). */
 export const RESTART_EXIT_CODE = 75
 
-/** The flag the service drops and the audio supervisor picks up. A fixed name in a fixed folder. */
+/**
+ * The restart request: a fixed name in a folder only the service can write
+ * (`recorder` may only read it). Each request writes a new value; the
+ * supervisor restarts Reaper when the value changes. It never writes or
+ * deletes anything here, so the service never writes where `recorder` can.
+ */
 export const RESTART_AUDIO_FLAG = "restart-audio"
 export const controlDir = (dataDir: string) => join(dataDir, "control")
+
+export function requestAudioRestart(dataDir: string): void {
+    const dir = controlDir(dataDir)
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
+    if (!isRealDir(dir)) throw new Error("the control folder is not a plain folder (a link or junction?); refusing to write")
+    const flag = join(dir, RESTART_AUDIO_FLAG)
+    const tmp = `${flag}.${randomBytes(4).toString("hex")}.tmp`
+    writeFileSync(tmp, `${Date.now()}-${randomBytes(6).toString("hex")}`)
+    renameSync(tmp, flag)
+}
+
+/** The supervisor's side: reads the request value; true once per new value. Never writes. */
+export class RestartWatch {
+    private last: string | null
+    constructor(private readonly flag: string) {
+        this.last = this.read() // a request older than the supervisor is not acted on
+    }
+    private read(): string | null {
+        try {
+            return readFileSync(this.flag, "utf8").slice(0, 128)
+        } catch {
+            return null
+        }
+    }
+    poll(): boolean {
+        const v = this.read()
+        if (v === null || v === this.last) return false
+        this.last = v
+        return true
+    }
+}
 
 export class NodePlatform implements Platform {
     constructor(private readonly dataDir: string) {}
@@ -69,9 +114,18 @@ export class NodePlatform implements Platform {
      * process; the supervisor that started Reaper does it when it sees this flag.
      */
     async killReaper(): Promise<void> {
-        const dir = controlDir(this.dataDir)
-        mkdirSync(dir, { recursive: true })
-        writeFileSync(join(dir, RESTART_AUDIO_FLAG), new Date().toISOString())
+        requestAudioRestart(this.dataDir)
+    }
+
+    /** `icacls <file> /reset`: the file takes the recordings folder's inherited ACL. Unverified until hardware. */
+    secureFile(path: string): boolean {
+        if (process.platform !== "win32") return true
+        try {
+            execFileSync("icacls.exe", [path, "/reset", "/q"], { windowsHide: true, timeout: 30_000, stdio: "ignore" })
+            return true
+        } catch {
+            return false
+        }
     }
 
     async reboot(): Promise<void> {

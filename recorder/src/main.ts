@@ -4,9 +4,9 @@ import { dirname, join } from "node:path"
 import { createInterface } from "node:readline"
 
 import { Agent } from "./agent"
-import { ConfigError, loadConfig, type LocalConfig } from "./config"
+import { ConfigError, configPathFrom, loadConfig, type LocalConfig } from "./config"
 import { Logger } from "./logger"
-import { NodePlatform, RESTART_AUDIO_FLAG, controlDir } from "./platform"
+import { NodePlatform, RESTART_AUDIO_FLAG, RestartWatch, controlDir } from "./platform"
 import { OscReaperDriver } from "./reaper"
 import { HttpServerApi, allowLocalHttpForTests, redeemPairingCode } from "./server-api"
 import { UnavailableSoundSource } from "./sound"
@@ -31,12 +31,7 @@ export const VERSION: string = typeof __AGENT_VERSION__ === "string" ? __AGENT_V
  * Config: --config, else %CR_RECORDER_CONFIG%, else %ProgramData%\CentralReform\Recorder\recorder.json.
  */
 
-function configPath(argv: string[]): string {
-    const i = argv.indexOf("--config")
-    if (i >= 0 && argv[i + 1]) return argv[i + 1]
-    if (process.env.CR_RECORDER_CONFIG) return process.env.CR_RECORDER_CONFIG
-    return join(process.env.ProgramData ?? "/var/lib", "CentralReform", "Recorder", "recorder.json")
-}
+const configPath = (argv: string[]) => configPathFrom(argv)
 
 const tokenPath = (c: LocalConfig) => join(c.dataDir, "secrets", "device-token")
 
@@ -50,8 +45,8 @@ async function readLine(prompt: string): Promise<string> {
 }
 
 async function pair(c: LocalConfig): Promise<number> {
-    if (await defaultTokenStore(tokenPath(c)).read().catch(() => null)) {
-        console.error('Already paired. Run "unpair" as an administrator first.')
+    if (defaultTokenStore(tokenPath(c)).exists()) {
+        console.error('Already paired (a token file exists). Run "unpair" from an elevated prompt first.')
         return 1
     }
     const code = await readLine("Pairing code from the app: ")
@@ -84,7 +79,7 @@ export async function pairFromDropFile(c: LocalConfig, configDir: string, store:
     } finally {
         rmSync(path, { force: true })
     }
-    if (await store.read().catch(() => null)) {
+    if (store.exists()) {
         log.machine(`a pairing code was dropped but ignored: this recorder is already paired. An administrator must run "unpair" first.`)
         return false
     }
@@ -165,20 +160,19 @@ async function check(c: LocalConfig): Promise<number> {
  */
 async function superviseReaper(c: LocalConfig): Promise<never> {
     const { exePath, projectPath } = c.reaper
-    const flag = join(controlDir(c.dataDir), RESTART_AUDIO_FLAG)
+    // Read-only: this process (user `recorder`) never writes into the service's control folder.
+    const restart = new RestartWatch(join(controlDir(c.dataDir), RESTART_AUDIO_FLAG))
     for (;;) {
         if (!existsSync(exePath) || !existsSync(projectPath)) {
             console.error("reaper.exePath or reaper.projectPath does not exist; checking again in 30 s")
             await new Promise((r) => setTimeout(r, 30_000))
             continue
         }
-        rmSync(flag, { force: true })
         const started = Date.now()
         await new Promise<void>((resolve) => {
             const child = spawn(exePath, [projectPath], { stdio: "ignore", windowsHide: false })
             const watch = setInterval(() => {
-                if (!existsSync(flag)) return
-                rmSync(flag, { force: true })
+                if (!restart.poll()) return
                 console.error("restart asked by the service")
                 child.kill()
             }, 2000)
@@ -206,7 +200,18 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     }
     if (cmd === "pair") return pair(c)
     if (cmd === "unpair") {
-        await defaultTokenStore(tokenPath(c)).clear()
+        // Only administrators and the service can write data\secrets: run this elevated.
+        const store = defaultTokenStore(tokenPath(c))
+        try {
+            await store.clear()
+        } catch (err) {
+            console.error(`Could not delete the token (${(err as Error).message}). Run this from an elevated prompt.`)
+            return 1
+        }
+        if (store.exists()) {
+            console.error("The token file is still there. Run this from an elevated prompt.")
+            return 1
+        }
         console.log("Device token deleted. Drop a new pairing code to pair this recorder again.")
         return 0
     }

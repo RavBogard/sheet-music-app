@@ -237,6 +237,12 @@ export class FakePlatform implements Platform {
     async killReaper() {
         this.kills++
     }
+    secureOk = true
+    secured: string[] = []
+    secureFile(path: string) {
+        this.secured.push(path)
+        return this.secureOk
+    }
     async reboot() {
         this.reboots++
         this.events.push("reboot")

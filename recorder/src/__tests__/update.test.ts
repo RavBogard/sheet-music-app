@@ -4,9 +4,9 @@ import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-import { healthDeadlinePassed, pickAgent } from "../launcher"
+import { HealthDeadline, healthDeadlinePassed, pickAgent } from "../launcher"
 import { tempDir } from "../testing/fakes"
-import { CURRENT_FILE, GitHubReleaseSource, MAX_AGENT_BYTES, Updater, findUpdate, markHealthy, readPointer, sha256OfBuffer, validReleases, versionFile, type Release, type ReleaseSource } from "../updater"
+import { CURRENT_FILE, GitHubReleaseSource, MAX_AGENT_BYTES, Updater, findUpdate, markHealthy, readPointer, sha256OfBuffer, skippedVersions, validReleases, versionFile, type Release, type ReleaseSource } from "../updater"
 import type { FetchLike } from "../util/http"
 
 const DL = "https://github.com/RavBogard/sheet-music-app/releases/download"
@@ -100,14 +100,30 @@ describe("installing", () => {
         for (let i = 0; i < 5; i++) expect(pickAgent(dir).file).toBe(versionFile(dir, "1.2.0"))
     })
 
-    it("a version that never sends a good heartbeat is rolled back at the health deadline, even without crashing", () => {
+    it("a version that never sends a good heartbeat is rolled back at the health deadline; retried once after 24 h, then blacklisted", () => {
         const dir = tempDir()
+        const t0 = 1_000_000_000_000
         writeFileSync(join(dir, CURRENT_FILE), JSON.stringify({ version: "1.2.0", previous: "1.0.0", trial: true, attempts: 1 }))
-        expect(healthDeadlinePassed(dir, "1.2.0")).toBe(true)
-        expect(readPointer(dir)).toMatchObject({ version: "1.0.0", trial: false, failed: ["1.2.0"] })
+        expect(healthDeadlinePassed(dir, "1.2.0", t0)).toBe(true)
+        expect(readPointer(dir)).toMatchObject({ version: "1.0.0", trial: false, failed: [], missedDeadline: { "1.2.0": { at: t0, count: 1 } } })
+        expect(skippedVersions(readPointer(dir), t0 + 23 * 3600_000).has("1.2.0")).toBe(true)
+        expect(skippedVersions(readPointer(dir), t0 + 25 * 3600_000).has("1.2.0")).toBe(false)
+        // Retried, missed again: for good.
+        writeFileSync(join(dir, CURRENT_FILE), JSON.stringify({ ...readPointer(dir), version: "1.2.0", previous: "1.0.0", trial: true }))
+        expect(healthDeadlinePassed(dir, "1.2.0", t0 + 26 * 3600_000)).toBe(true)
+        expect(readPointer(dir)?.failed).toEqual(["1.2.0"])
+        expect(skippedVersions(readPointer(dir), t0 + 99 * 24 * 3600_000).has("1.2.0")).toBe(true)
         // A healthy version is left alone.
         writeFileSync(join(dir, CURRENT_FILE), JSON.stringify({ version: "1.3.0", previous: "1.0.0", trial: false }))
         expect(healthDeadlinePassed(dir, "1.3.0")).toBe(false)
+    })
+
+    it("the deadline counts only online minutes and never rolls back during a recording", () => {
+        const d = new HealthDeadline()
+        for (let i = 0; i < 60; i++) expect(d.step(false, false)).toBe("wait") // an hour offline: nothing
+        for (let i = 0; i < 14; i++) expect(d.step(true, false)).toBe("wait")
+        expect(d.step(true, true)).toBe("defer") // 15 online minutes, but recording
+        expect(d.step(false, false)).toBe("roll_back")
     })
 
     it("refuses to install a version that is not newer", () => {

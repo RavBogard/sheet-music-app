@@ -265,19 +265,32 @@ describe("files and data", () => {
         expect(existsSync(join(rig.config.dataDir, "elsewhere.wav"))).toBe(true)
     })
 
-    it("the disk guard removes an abandoned recording's folder after four weeks", async () => {
+    it("recordings the app refused are held by age, removed oldest first only when the disk needs the space", async () => {
         const rig = makeRig()
         rig.server.sessionRefusal = "tenant_not_allowed"
-        await startByButton(rig)
+        await startByButton(rig, rq(1))
         await run(rig, MIN)
-        const [id] = readdirSync(join(rig.config.dataDir, "recordings"))
-        expect(rig.agent.state.recordings[0].outcome).toBe("abandoned")
-        rig.clock.advance(27 * 24 * 60 * MIN)
+        rig.clock.advance(10 * MIN)
+        await startByButton(rig, rq(2))
+        await run(rig, MIN)
+        const ids = readdirSync(join(rig.config.dataDir, "recordings")).sort()
+        expect(ids).toHaveLength(2)
+        expect(rig.agent.state.recordings.map((r) => r.outcome)).toEqual(["abandoned", "abandoned"])
+        rig.clock.advance(60 * 24 * 60 * MIN) // two months
         await rig.agent.tick()
-        expect(existsSync(join(rig.config.dataDir, "recordings", id))).toBe(true)
-        rig.clock.advance(2 * 24 * 60 * MIN)
+        expect(readdirSync(join(rig.config.dataDir, "recordings"))).toHaveLength(2)
+        const sc = await rig.agent.runSelfCheck("test")
+        expect(sc.items.find((x) => x.name === "disk")?.detail).toMatch(/2 recording\(s\) the app refused/)
+        // Disk low: both go, oldest first, each logged with its session key.
+        rig.platform.free = 1
+        rig.clock.advance(11 * MIN)
         await rig.agent.tick()
-        expect(existsSync(join(rig.config.dataDir, "recordings", id))).toBe(false)
+        expect(existsSync(join(rig.config.dataDir, "recordings", ids[0]))).toBe(false)
+        const keys = rig.agent.state.recordings.map((r) => r.sessionKey)
+        const lines = rig.server.logCalls.flatMap((c) => c.lines).concat(rig.agent["d"].log.pending().map((l: { text: string }) => l.text))
+        const removed = lines.filter((l) => l.includes("removed refused recording"))
+        expect(removed[0]).toContain(keys[0])
+        expect(removed[1]).toContain(keys[1])
     })
 
     it("never uses server text in a path: names stay in JSON, folders use our own ids", async () => {

@@ -1,6 +1,22 @@
 import { createHash, randomBytes } from "node:crypto"
-import { createReadStream, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs"
-import { dirname, sep } from "node:path"
+import {
+    closeSync,
+    constants,
+    createReadStream,
+    existsSync,
+    fstatSync,
+    lstatSync,
+    mkdirSync,
+    openSync,
+    readFileSync,
+    readSync,
+    realpathSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+    writeSync,
+} from "node:fs"
+import { basename, dirname, join, sep } from "node:path"
 
 import { Crc32c } from "./crc32c"
 
@@ -64,4 +80,101 @@ export function isInside(path: string, dir: string): boolean {
     } catch {
         return false
     }
+}
+
+/**
+ * `path` is a real folder: not a symlink or junction (lstat), and it resolves
+ * to exactly where its (trusted) parent says it is. Check this before the
+ * service writes, deletes or moves anything in a folder a lower-privileged
+ * user can change.
+ */
+export function isRealDir(path: string): boolean {
+    try {
+        const st = lstatSync(path)
+        if (!st.isDirectory() || st.isSymbolicLink()) return false
+        const real = realpathSync.native(path)
+        const want = join(realpathSync.native(dirname(path)), basename(path))
+        return process.platform === "win32" ? real.toLowerCase() === want.toLowerCase() : real === want
+    } catch {
+        return false
+    }
+}
+
+/**
+ * Copies through one open handle, so the file read is the file checked:
+ * fstat on that handle must show a regular file with one name and the same
+ * identity and size as `expected` (an lstat taken before). Creates `dest`
+ * new (never overwrites). False, with nothing left at `dest`, otherwise.
+ */
+export function copyFromHandle(src: string, dest: string, expected: { ino: bigint; size: bigint }): boolean {
+    let fd: number
+    try {
+        fd = openSync(src, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    } catch {
+        return false
+    }
+    let out: number | null = null
+    try {
+        const st = fstatSync(fd, { bigint: true })
+        if (!st.isFile() || st.nlink !== 1n || st.ino !== expected.ino || st.size !== expected.size) return false
+        out = openSync(dest, "wx")
+        const buf = Buffer.allocUnsafe(1024 * 1024)
+        for (;;) {
+            const n = readSync(fd, buf, 0, buf.length, null)
+            if (n === 0) break
+            writeSync(out, buf, 0, n)
+        }
+        return true
+    } catch {
+        if (out !== null) {
+            closeSync(out)
+            out = null
+            rmSync(dest, { force: true })
+        }
+        return false
+    } finally {
+        if (out !== null) closeSync(out)
+        closeSync(fd)
+    }
+}
+
+export type MoveResult = "moved" | "not_plain" | "failed"
+
+/**
+ * Moves a captured file into the recordings folder. Rename first (same
+ * volume); on failure, a copy through a checked handle, then the source name
+ * is removed. After a rename the file's ACL is reset to the recordings
+ * folder's (`secure`); if that fails, the file is replaced by a fresh copy,
+ * which takes the folder's ACL. The result is always a plain file.
+ */
+export function moveCaptured(src: string, dest: string, secure: (path: string) => boolean, rename: (a: string, b: string) => void = renameSync): MoveResult {
+    let st
+    try {
+        st = lstatSync(src, { bigint: true })
+    } catch {
+        return "failed"
+    }
+    if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1n) return "not_plain"
+    let renamed = true
+    try {
+        rename(src, dest)
+    } catch {
+        renamed = false
+    }
+    if (!renamed) {
+        if (!copyFromHandle(src, dest, { ino: st.ino, size: st.size })) return "failed"
+        rmSync(src, { force: true })
+        return "moved"
+    }
+    if (!isPlainFile(dest)) {
+        rmSync(dest, { force: true })
+        return "not_plain"
+    }
+    if (secure(dest)) return "moved"
+    const moved = lstatSync(dest, { bigint: true })
+    const tmp = `${dest}.${randomBytes(4).toString("hex")}.tmp`
+    if (!copyFromHandle(dest, tmp, { ino: moved.ino, size: moved.size })) return "failed"
+    rmSync(dest, { force: true })
+    renameSync(tmp, dest)
+    return "moved"
 }

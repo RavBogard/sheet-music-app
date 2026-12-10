@@ -16,8 +16,9 @@ hardware* has not run on the real machine.
 | Logon task `CR Reaper` (`recorder-agent.cjs supervise-reaper`) | standard user `recorder`, auto-logged-on | starts Reaper with the service project and starts it again whenever it exits or the service asks |
 
 The service talks to Reaper by OSC on `127.0.0.1` only. That is the only port it listens on.
-To restart the audio half, the service drops `data\control\restart-audio`; the supervisor
-(which owns Reaper) closes Reaper and starts it again.
+To restart the audio half, the service writes a new value into `data\control\restart-audio`
+(a folder only the service can write); the supervisor (which owns Reaper) only reads it, and
+when the value changes it closes Reaper and starts it again. It never writes or deletes there.
 
 ## Install (unverified until hardware)
 
@@ -31,15 +32,35 @@ To restart the audio half, the service drops `data\control\restart-audio`; the s
    `versions\` and `current.json` here).
 4. Make `%ProgramData%\CentralReform\Recorder\` with `recorder.json` (start from
    `service/recorder.example.json`; `%Name%` in path fields is expanded) and the folders
-   `data`, `data\control`, `data\secrets`, `capture`. ACLs, on the WHOLE `Recorder`
-   folder (inherited entries removed, so a person at the console cannot drop
-   `pairing-code.txt` or touch config, state or recordings):
-   - `icacls "%ProgramData%\CentralReform\Recorder" /inheritance:r /grant:r svc-recorder:(OI)(CI)M Administrators:(OI)(CI)F SYSTEM:(OI)(CI)F`
-   - `recorder` (Reaper's user) only where it needs it: `icacls ...\Recorder /grant recorder:RX`
-     (this folder only, to traverse and read `recorder.json`), and `(OI)(CI)M` on `capture\` and
-     `data\control\`.
-   - `data\secrets\`: `icacls data\secrets /inheritance:r /grant:r svc-recorder:(OI)(CI)F Administrators:(OI)(CI)F`
-   - Only an administrator can now write `pairing-code.txt`.
+   `data`, `data\control`, `data\secrets`, `data\recordings`, `capture`. Then, elevated, from
+   inside that folder (`R` = `%ProgramData%\CentralReform\Recorder`):
+   ```
+   icacls R /inheritance:r /grant:r svc-recorder:(OI)(CI)M Administrators:(OI)(CI)F SYSTEM:(OI)(CI)F
+   icacls R\recorder.json /grant recorder:RX
+   icacls R\data\control /grant recorder:(OI)(CI)RX
+   icacls R\capture /grant recorder:(OI)(CI)M
+   icacls R\data\secrets /inheritance:r /grant:r svc-recorder:(OI)(CI)F Administrators:(OI)(CI)F
+   ```
+   `recorder` passes through `R` and `R\data` by Windows' default "Bypass traverse checking"
+   right; it gets no listing or read anywhere else. Keep `service.rpp` and Reaper's own
+   settings in the `recorder` profile, outside `R`.
+
+   | Folder | Who can write it | Why |
+   |---|---|---|
+   | `%ProgramFiles%\CentralReform\Recorder\` | Administrators, `svc-recorder` (Modify) | self-update writes `versions\` and `current.json`; `recorder` only reads (Users RX) to run `supervise-reaper` |
+   | `R\` (and `recorder.json`) | Administrators, `svc-recorder` | config; `pairing-code.txt` is dropped here, so only an administrator can pair; `recorder` reads `recorder.json` only |
+   | `R\data\` (state, uploads, logs) | Administrators, `svc-recorder` | the agent's own state |
+   | `R\data\secrets\` | Administrators, `svc-recorder` | the DPAPI token; `unpair` must run elevated |
+   | `R\data\control\` | Administrators, `svc-recorder` | the service writes `restart-audio`; `recorder` (the supervisor) only reads it (RX) |
+   | `R\data\recordings\` | Administrators, `svc-recorder` | collected parts awaiting upload; `recorder` has no access |
+   | `R\capture\` | Administrators, `svc-recorder`, `recorder` (Modify) | Reaper (as `recorder`) records here. The only folder a lower-privileged user can change: the agent checks it is a real folder (not a link or junction) before moving or deleting anything in it, and moves only plain, single-name files |
+
+   **Stems moved into `recordings\`** keep the ACL they had in `capture\` after a rename, so
+   the agent resets each one (`icacls <file> /reset`: it takes the `recordings\` folder's
+   inherited ACL, no `recorder` access). If that fails, the agent replaces the file with a
+   fresh copy, which takes the folder's ACL. Across volumes it copies through a checked
+   handle (same file, one name, same size) and skips the file otherwise. *ACL reset
+   unverified until hardware.*
 5. Reaper: a service project (`service.rpp`) with one mono track per channel listed in
    `recorder.json` `channels` (named `ch01`, `ch02` … by channel number), only those armed,
    input from the site's device, recording 24-bit WAV into `capture\`. The agent collects only
@@ -68,10 +89,11 @@ To restart the audio half, the service drops `data\control\restart-audio`; the s
    the device token. The service log says `paired as rcdr-…`. Neither the code nor the token
    is ever logged.
 
-**Re-pairing.** A recorder that already has a token ignores a dropped code (it deletes the
-file and logs that a code was ignored, without the code). To pair again, an administrator
-first runs `node recorder-agent.cjs unpair` (deletes the token; the secrets ACL lets nobody
-else), then drops the new code.
+**Re-pairing.** A recorder whose token file exists (readable or not) ignores a dropped code:
+it deletes the file and logs that a code was ignored, without the code. `pair` refuses too.
+To pair again, run `node recorder-agent.cjs unpair` **from an elevated prompt** (only
+administrators and the service can write `data\secrets`); it deletes the token file and is
+the only way to remove it. Then drop the new code.
 
 **Token file.** `data\secrets\device-token`, encrypted with Windows DPAPI for the service
 account (CurrentUser scope, through Windows PowerShell; no native module), so only
@@ -112,10 +134,17 @@ app cuts the machine off at once. *DPAPI path unverified until hardware.*
   after the app confirmed them and four weeks passed.
 - **Self-update** from `recorder-v<x.y.z>` releases of this repo: never a downgrade, SHA-256
   checked against the release's `SHA256SUMS.txt`, installed beside the old version, run on
-  trial; three failed starts, or no good heartbeat within 15 minutes, put the old version
-  back, and that version is never installed again.
-- **Disk.** Recordings that were not kept (console off, refused by the app) are deleted
-  four weeks after they ended.
+  trial. Three failed starts put the old version back for good. No good heartbeat within
+  15 minutes of time when the app's host is reachable (an offline box does not count) also
+  puts it back, never during a recording (it waits until the recording ends); that version
+  is retried once after 24 hours, and a second miss blacklists it.
+- **Disk.** "Console was off" recordings are deleted four weeks after they ended.
+  Recordings the app refused (never uploaded) are not deleted by age: they stay until the
+  disk guard needs the space, then go oldest first, each logged with its session key. The
+  self-check's disk item (sent with the heartbeat) says how many are held.
+- **Clock.** The offset to the app's clock is the median of the last three heartbeats,
+  applied up to ±10 minutes. Beyond that the agent logs a clock warning and the self-check's
+  clock item fails.
 
 ## Not done yet
 
@@ -126,6 +155,14 @@ app cuts the machine off at once. *DPAPI path unverified until hardware.*
   stop/record (a gap of a few milliseconds per split): unverified until hardware.
 - **Battery/mains** reading via `Win32_Battery`: unverified until hardware.
 - **Board mix, ffmpeg, analysis, clips, `reprocess`**: later slices.
+
+## Known limits
+
+- A Record-button recording by one tenant that started more than 30 minutes before the
+  other tenant's scheduled service is not cut off. It can run to the 4-hour cap, and the
+  other service is then skipped as "recorder in use".
+- A reboot accepted just outside the 30-minute window before a recording can overrun that
+  recording's start if Windows installs updates while restarting.
 
 ## Known issues
 
