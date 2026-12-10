@@ -15,6 +15,11 @@ import type { PendingServiceUpload, ServiceRecording } from "@/types/service-rec
  * newer object is never touched), delete the record, and give the slot back
  * to the session's upload cap.
  *
+ * An object whose size and crc32c both match its pending record is a
+ * finished upload the recorder never acknowledged: it is never deleted, and
+ * is reported in `completeUnacknowledged` (state `complete_unacknowledged`)
+ * with its record left in place.
+ *
  * F-05: `dryRun` defaults to true and returns the full report. The cron that
  * calls this is wired in the next slice.
  */
@@ -25,6 +30,7 @@ export interface SweepItem {
     object: string
     createdAt: string
     objectPresent: boolean
+    state: "abandoned" | "complete_unacknowledged"
 }
 
 export interface SweepReport {
@@ -32,6 +38,7 @@ export interface SweepReport {
     cutoff: string
     scanned: number
     abandoned: SweepItem[]
+    completeUnacknowledged: SweepItem[]
     deletedObjects: number
     deletedRecords: number
     errors: Array<{ id: string; error: string }>
@@ -51,14 +58,19 @@ export async function sweepAbandonedUploads(opts: {
 
     // createdAt is an ISO string, so string order is time order.
     const snap = await db.collection(PENDING_UPLOADS).where("createdAt", "<", cutoff).get()
-    const report: SweepReport = { dryRun, cutoff, scanned: snap.docs.length, abandoned: [], deletedObjects: 0, deletedRecords: 0, errors: [] }
+    const report: SweepReport = { dryRun, cutoff, scanned: snap.docs.length, abandoned: [], completeUnacknowledged: [], deletedObjects: 0, deletedRecords: 0, errors: [] }
 
     for (const doc of snap.docs) {
         const p = doc.data() as PendingServiceUpload
         if (p.completedAt) continue
         try {
             const stored = await statObject(p.bucket, p.object)
-            report.abandoned.push({ id: doc.id, serviceRecordingId: p.serviceRecordingId, object: p.object, createdAt: p.createdAt, objectPresent: !!stored })
+            const item = { id: doc.id, serviceRecordingId: p.serviceRecordingId, object: p.object, createdAt: p.createdAt, objectPresent: !!stored }
+            if (stored && stored.size === p.size && !!stored.crc32c && stored.crc32c === p.crc32c) {
+                report.completeUnacknowledged.push({ ...item, state: "complete_unacknowledged" })
+                continue
+            }
+            report.abandoned.push({ ...item, state: "abandoned" })
             if (dryRun) continue
             if (stored) {
                 await deleteObject(p.bucket, p.object, stored.generation)

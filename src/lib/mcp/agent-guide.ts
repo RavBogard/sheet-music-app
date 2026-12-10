@@ -169,8 +169,9 @@ layout, with the people in it.
 4. Never finalize unasked. \`finalize_stage_plan\` takes two calls like the
    actions above, and only when the author says the plan is done.`
 
-// Only features with MCP tools or guide text are named. serviceRecordings has
-// none yet (slice A1 is server routes only), so the guides stay as they were.
+// Only features with MCP tools or guide text are named. serviceRecordings
+// (slice A2a) has four recorder tools whose descriptions carry their rules; it
+// is not named here yet, so both tenants' pinned guides stay as they were.
 const FEATURE_LABELS: Partial<Record<keyof OrgFeatures, string>> = {
     perform: "Perform mode",
     mixer: "monitor mixer",

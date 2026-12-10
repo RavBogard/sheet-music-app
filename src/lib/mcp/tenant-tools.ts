@@ -25,6 +25,7 @@ import type { OrgId } from "@/lib/org/types"
  *   perform          — none: Perform mode is the browser surface.
  *   stageMaps        — the 15 stage-map tools (rooms, layouts, plans, preview,
  *                      finalize, email settings)
+ *   serviceRecordings — the 4 recorder tools (list, status, logs, requests)
  *
  * open_chart_dropzone is not the Drive inbox (it is the batch upload pipeline)
  * and import_drive_folder takes the author's own folder link: both always on.
@@ -63,8 +64,8 @@ export const FEATURE_TOOLS: Readonly<Record<keyof OrgFeatures, readonly string[]
     schedulingEmails: [],
     todayFeed: [],
     perform: [],
-    // Service recording slice A1 adds device and admin routes only; its MCP tools come later.
-    serviceRecordings: [],
+    // Service recording slice A2a: recorder status, logs and requests.
+    serviceRecordings: ["list_recorders", "get_recorder_status", "get_recorder_logs", "run_recorder_action"],
     stageMaps: [
         "list_stage_rooms",
         "get_stage_room",

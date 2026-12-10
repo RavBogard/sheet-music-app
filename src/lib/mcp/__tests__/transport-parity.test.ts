@@ -301,6 +301,16 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
     },
     {
         why:
+            "Service recording slice A2a (2026-12-10, feature serviceRecordings, on for crc and Brothers Lazaroff) added " +
+            "the four recorder tools, registered last (after the monitor-map tools), so they appear only as new entries " +
+            "after every recorded one, in every answer that lists tools. Each must be one of FEATURE_TOOLS.serviceRecordings.",
+        match: (d, _id, field) =>
+            /^body\/result\/tools\/\d+$/.test(field) &&
+            d.from === undefined &&
+            FEATURE_TOOLS.serviceRecordings.includes((d.to as { name?: string } | undefined)?.name ?? ""),
+    },
+    {
+        why:
             "Service recording (2026-12-10): the serviceRecordings feature is on for crc and Brothers Lazaroff, so " +
             "it appears once, last (after stageMaps), in each tenant's featuresOn list on the platform server.",
         match: (d, id, field) =>

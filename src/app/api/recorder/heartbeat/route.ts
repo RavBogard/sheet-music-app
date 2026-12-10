@@ -5,17 +5,29 @@ import { getFirestore } from "@/lib/firebase-admin"
 import { checkUserRateLimit } from "@/lib/rate-limit"
 import { authenticateRecorder, deviceError, deviceJson, readCappedJson } from "@/lib/service-recordings/device-auth"
 import { anyTenantOn } from "@/lib/service-recordings/device-routes"
-import { RECORDERS, nowIso } from "@/lib/service-recordings/store"
+import { RECORDERS, nowIso, recorderControlRef } from "@/lib/service-recordings/store"
 import type { RecorderSelfCheck } from "@/types/service-recording"
 
 export const dynamic = "force-dynamic"
 
 const MAX_BODY = 16 * 1024
 const word = z.string().max(64)
+/** An ISO time within a year either side of now; null clears it. */
+const nextAt = z
+    .string()
+    .max(40)
+    .refine((v) => {
+        const ms = Date.parse(v)
+        return Number.isFinite(ms) && Math.abs(ms - Date.now()) <= 366 * 24 * 60 * 60 * 1000
+    }, "iso time")
 const Body = z
     .object({
         agentVersion: word.optional(),
         state: word.optional(),
+        recording: z.boolean().optional(),
+        nextRecordingAt: nextAt.nullable().optional(),
+        recordingOrgId: z.string().max(40).nullable().optional(),
+        nextRecordingOrgId: z.string().max(40).nullable().optional(),
         freeDiskBytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
         uploadQueue: z
             .object({ count: z.number().int().min(0).max(1_000_000), bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER) })
@@ -34,7 +46,9 @@ const Body = z
 /**
  * POST /api/recorder/heartbeat
  *
- * The recorder's status: version, state, disk, upload queue, last self-check.
+ * The recorder's status: version, state, disk, upload queue, last self-check,
+ * and (slice A2a) whether it is recording and when it next will, and for which
+ * of its tenants (each must be one it lists).
  * Recorder-level (no tenant in the body); answers 404 when the feature is off
  * for every tenant the recorder lists. Body capped at 16 KB, strings capped.
  * Its own limit: 6 a minute per recorder.
@@ -52,17 +66,31 @@ export async function POST(req: NextRequest) {
     const parsed = Body.safeParse(read.data)
     if (!parsed.success) return deviceError("invalid_body", 400)
     const b = parsed.data
+    // Which tenant a recording is for must be one the recorder lists.
+    for (const t of [b.recordingOrgId, b.nextRecordingOrgId]) {
+        if (typeof t === "string" && !(recorder.tenants ?? []).includes(t)) return deviceError("tenant_not_allowed", 400)
+    }
 
     const at = nowIso()
     const patch: Record<string, unknown> = { lastHeartbeatAt: at }
     if (b.agentVersion !== undefined) patch.agentVersion = b.agentVersion
     if (b.state !== undefined) patch.state = b.state
+    if (b.recording !== undefined) patch.recording = b.recording
+    if (b.nextRecordingAt !== undefined) patch.nextRecordingAt = b.nextRecordingAt === null ? null : new Date(b.nextRecordingAt).toISOString()
     if (b.freeDiskBytes !== undefined) patch.freeDiskBytes = b.freeDiskBytes
     if (b.uploadQueue !== undefined) patch.uploadQueue = b.uploadQueue
     if (b.selfCheck !== undefined) {
         const selfCheck: RecorderSelfCheck = { ok: b.selfCheck.ok, items: b.selfCheck.items, at }
         patch.lastSelfCheck = selfCheck
     }
-    await getFirestore().collection(RECORDERS).doc(recorder.id).update(patch)
+    const db = getFirestore()
+    // Which tenant a recording is for is server-only (private/control), never on the readable doc.
+    const owners: Record<string, unknown> = {}
+    if (b.recordingOrgId !== undefined) owners.recordingOrgId = b.recordingOrgId
+    // A report of recording (or not) that names no owner clears the last one, so an old owner never sticks to a new recording.
+    else if (b.recording !== undefined) owners.recordingOrgId = null
+    if (b.nextRecordingOrgId !== undefined) owners.nextRecordingOrgId = b.nextRecordingOrgId
+    if (Object.keys(owners).length) await recorderControlRef(db, recorder.id).set(owners, { merge: true })
+    await db.collection(RECORDERS).doc(recorder.id).update(patch)
     return deviceJson({ ok: true, at })
 }

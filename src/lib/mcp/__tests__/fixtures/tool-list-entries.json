@@ -4586,6 +4586,102 @@
    "annotations/destructiveHint": false,
    "annotations/openWorldHint": false
   },
+  "e4e2f8d104dc78effd55acd703338b9c9aca4c0900c370d5cdf741a9b8e9deb2": {
+   "name": "list_recorders",
+   "title": "List recorders",
+   "description": "sha256:7112b5d21ea00723",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties": "{}",
+   "annotations/title": "List recorders",
+   "annotations/readOnlyHint": true,
+   "annotations/openWorldHint": false
+  },
+  "505f16d3ec98eee88748a4f1398c22ff950c9c3f998e4caa9ed830c47b7fc181": {
+   "name": "get_recorder_status",
+   "title": "Get a recorder's status",
+   "description": "sha256:756ffc9cc9e8094b",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties/recorderId/type": "string",
+   "inputSchema/properties/recorderId/minLength": 1,
+   "inputSchema/properties/recorderId/maxLength": 64,
+   "inputSchema/properties/recorderId/description": "The recorder's id (rcdr-…), from list_recorders.",
+   "inputSchema/required/0": "recorderId",
+   "annotations/title": "Get a recorder's status",
+   "annotations/readOnlyHint": true,
+   "annotations/openWorldHint": false
+  },
+  "9e728a6bd153c2fe0f244b517c828de82061296c40a909eeee8d73f3dd7dcd02": {
+   "name": "get_recorder_logs",
+   "title": "Read a recorder's logs",
+   "description": "sha256:ecc0ee6b523979e8",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties/recorderId/type": "string",
+   "inputSchema/properties/recorderId/minLength": 1,
+   "inputSchema/properties/recorderId/maxLength": 64,
+   "inputSchema/properties/recorderId/description": "The recorder's id (rcdr-…), from list_recorders.",
+   "inputSchema/properties/source/type": "string",
+   "inputSchema/properties/source/enum/0": "agent",
+   "inputSchema/properties/source/enum/1": "reaper",
+   "inputSchema/properties/source/enum/2": "upload",
+   "inputSchema/properties/limit/description": "Lines to return, newest last. Default 100, at most 300.",
+   "inputSchema/properties/limit/type": "integer",
+   "inputSchema/properties/limit/minimum": 1,
+   "inputSchema/properties/limit/maximum": 300,
+   "inputSchema/required/0": "recorderId",
+   "inputSchema/required/1": "source",
+   "annotations/title": "Read a recorder's logs",
+   "annotations/readOnlyHint": true,
+   "annotations/openWorldHint": false
+  },
+  "ca6c115d876bbb49274b23962904b41c4ba65c10cb98b7b8b4520ae6fe642a3e": {
+   "name": "run_recorder_action",
+   "title": "Ask a recorder to do something",
+   "description": "sha256:92b9d0dc78e2312f",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties/recorderId/type": "string",
+   "inputSchema/properties/recorderId/minLength": 1,
+   "inputSchema/properties/recorderId/maxLength": 64,
+   "inputSchema/properties/recorderId/description": "The recorder's id (rcdr-…), from list_recorders.",
+   "inputSchema/properties/action/type": "string",
+   "inputSchema/properties/action/enum/0": "start_recording",
+   "inputSchema/properties/action/enum/1": "stop_recording",
+   "inputSchema/properties/action/enum/2": "self_check",
+   "inputSchema/properties/action/enum/3": "restart_audio",
+   "inputSchema/properties/action/enum/4": "restart_agent",
+   "inputSchema/properties/action/enum/5": "reboot",
+   "inputSchema/properties/action/enum/6": "retry_uploads",
+   "inputSchema/properties/action/enum/7": "reprocess",
+   "inputSchema/properties/action/enum/8": "update_agent",
+   "inputSchema/properties/setlistId/description": "start_recording only: the setlist being recorded.",
+   "inputSchema/properties/setlistId/type": "string",
+   "inputSchema/properties/setlistId/minLength": 1,
+   "inputSchema/properties/setlistId/maxLength": 128,
+   "inputSchema/properties/name/description": "sha256:69dba12e24e9c53d",
+   "inputSchema/properties/name/type": "string",
+   "inputSchema/properties/name/minLength": 1,
+   "inputSchema/properties/name/maxLength": 80,
+   "inputSchema/properties/name/pattern": "^[\\p{L}\\p{M}\\p{N} _.,'()&-]+$",
+   "inputSchema/properties/serviceRecordingId/description": "reprocess only: the service recording to process again.",
+   "inputSchema/properties/serviceRecordingId/type": "string",
+   "inputSchema/properties/serviceRecordingId/minLength": 1,
+   "inputSchema/properties/serviceRecordingId/maxLength": 64,
+   "inputSchema/properties/override/description": "Only when the person has said to go ahead during or close to a recording.",
+   "inputSchema/properties/override/type": "boolean",
+   "inputSchema/properties/dryRun/description": "Default true: make every check and send nothing.",
+   "inputSchema/properties/dryRun/type": "boolean",
+   "inputSchema/properties/force/description": "Required (with dryRun:false) to send.",
+   "inputSchema/properties/force/type": "boolean",
+   "inputSchema/required/0": "recorderId",
+   "inputSchema/required/1": "action",
+   "annotations/title": "Ask a recorder to do something",
+   "annotations/readOnlyHint": false,
+   "annotations/destructiveHint": true,
+   "annotations/openWorldHint": false
+  },
   "84356b9fca2fcf8dc1c225aa5046b9912df6a731d29e57bf1b5879d6b611c797": {
    "name": "list_setlists",
    "title": "List sets",
@@ -6255,7 +6351,7 @@
    "annotations/readOnlyHint": true,
    "annotations/openWorldHint": false
   },
-  "f3d6c2a83e87f5bdb0686100d82f659502a2fc4f9b345d36a3c865d722c59d9a": {
+  "bd70c5c17c9e1cb2d2cfba63830bad77816df61730f64599f56b16f043e55cd3": {
    "name": "create_tenant",
    "title": "Create a tenant",
    "description": "sha256:d3e4fe4557696306",
@@ -6292,7 +6388,7 @@
    "inputSchema/properties/calendar/type": "string",
    "inputSchema/properties/calendar/enum/0": "diaspora",
    "inputSchema/properties/calendar/enum/1": "israel",
-   "inputSchema/properties/features/description": "sha256:9adb369deabb5417",
+   "inputSchema/properties/features/description": "sha256:6f1c5d302b2e7d3e",
    "inputSchema/properties/features/type": "object",
    "inputSchema/properties/features/properties/mixer/type": "boolean",
    "inputSchema/properties/features/properties/driveInbox/type": "boolean",
@@ -6301,6 +6397,7 @@
    "inputSchema/properties/features/properties/notifyBand/type": "boolean",
    "inputSchema/properties/features/properties/perform/type": "boolean",
    "inputSchema/properties/features/properties/stageMaps/type": "boolean",
+   "inputSchema/properties/features/properties/serviceRecordings/type": "boolean",
    "inputSchema/properties/copyLiturgyFrom/description": "A tenant id to copy service types, rabbi slots and books from.",
    "inputSchema/properties/copyLiturgyFrom/type": "string",
    "inputSchema/properties/dryRun/description": "Default true: show what would change and write nothing. Pass false to apply.",
@@ -6337,10 +6434,10 @@
    "annotations/openWorldHint": false,
    "annotations/idempotentHint": true
   },
-  "4a69e85a07d74f66eea2af49b1085a02248f760f4f237f4aa658dfb36baf6748": {
+  "3240b1617e0104830ad550c3def29022fa904cd8061e20fcf9e8a5de482331c5": {
    "name": "set_tenant_features",
    "title": "Switch tenant features",
-   "description": "sha256:8d582652caa72287",
+   "description": "sha256:47d39b784d6ca7fc",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/orgId/type": "string",
@@ -7182,6 +7279,22 @@
    {
     "name": "undo_usual_mix",
     "sha": "c3a909d0ccb7922ff4eb1c8ddc6e77200314c7e6095c50dec3373f7b4265a14f"
+   },
+   {
+    "name": "list_recorders",
+    "sha": "e4e2f8d104dc78effd55acd703338b9c9aca4c0900c370d5cdf741a9b8e9deb2"
+   },
+   {
+    "name": "get_recorder_status",
+    "sha": "505f16d3ec98eee88748a4f1398c22ff950c9c3f998e4caa9ed830c47b7fc181"
+   },
+   {
+    "name": "get_recorder_logs",
+    "sha": "9e728a6bd153c2fe0f244b517c828de82061296c40a909eeee8d73f3dd7dcd02"
+   },
+   {
+    "name": "run_recorder_action",
+    "sha": "ca6c115d876bbb49274b23962904b41c4ba65c10cb98b7b8b4520ae6fe642a3e"
    }
   ],
   "authoring:brotherslazaroff": [
@@ -7652,6 +7765,22 @@
    {
     "name": "generate_stage_sheet",
     "sha": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b"
+   },
+   {
+    "name": "list_recorders",
+    "sha": "e4e2f8d104dc78effd55acd703338b9c9aca4c0900c370d5cdf741a9b8e9deb2"
+   },
+   {
+    "name": "get_recorder_status",
+    "sha": "505f16d3ec98eee88748a4f1398c22ff950c9c3f998e4caa9ed830c47b7fc181"
+   },
+   {
+    "name": "get_recorder_logs",
+    "sha": "9e728a6bd153c2fe0f244b517c828de82061296c40a909eeee8d73f3dd7dcd02"
+   },
+   {
+    "name": "run_recorder_action",
+    "sha": "ca6c115d876bbb49274b23962904b41c4ba65c10cb98b7b8b4520ae6fe642a3e"
    }
   ],
   "ops": [
@@ -7875,7 +8004,7 @@
    },
    {
     "name": "create_tenant",
-    "sha": "f3d6c2a83e87f5bdb0686100d82f659502a2fc4f9b345d36a3c865d722c59d9a"
+    "sha": "bd70c5c17c9e1cb2d2cfba63830bad77816df61730f64599f56b16f043e55cd3"
    },
    {
     "name": "update_tenant",
@@ -7883,7 +8012,7 @@
    },
    {
     "name": "set_tenant_features",
-    "sha": "4a69e85a07d74f66eea2af49b1085a02248f760f4f237f4aa658dfb36baf6748"
+    "sha": "3240b1617e0104830ad550c3def29022fa904cd8061e20fcf9e8a5de482331c5"
    },
    {
     "name": "add_tenant_domain",

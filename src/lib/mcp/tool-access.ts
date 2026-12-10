@@ -62,6 +62,10 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
     "get_stage_layout",
     "get_stage_plan",
     "preview_stage_map",
+    // service recorders (reads)
+    "list_recorders",
+    "get_recorder_status",
+    "get_recorder_logs",
     // monitor (reads)
     "list_monitor_buses",
     "get_mix",
@@ -93,6 +97,8 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
 ])
 
 export const WRITE_TOOLS: ReadonlySet<string> = new Set([
+    // service recorders: leaves a request or action for the recorder to collect
+    "run_recorder_action",
     // setlists, tracks, templates
     "create_setlist",
     "clone_setlist",

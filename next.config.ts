@@ -37,8 +37,12 @@ const nextConfig: NextConfig = {
   // GB after the MCP transport swap, and the 8 GB build container killed it.
   // The worker exits before the TypeScript check: same build, ~6.6 GB.
   // mcp-build-config.test.ts guards this.
+  // 2026-12-10: the compile worker itself was killed on Vercel (8 GB) once the
+  // recorder routes landed (PR #110, four previews in a row). Next's own
+  // memory switch lowers webpack's peak at a small cost in compile time.
   experimental: {
     webpackBuildWorker: true,
+    webpackMemoryOptimizations: true,
   },
   // The MCP stack (@modelcontextprotocol/server + core, mcp-handler, ext-apps)
   // is loaded by Node at runtime rather than bundled into the MCP routes: 849

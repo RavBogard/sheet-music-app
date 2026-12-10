@@ -242,6 +242,13 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolHints>> = {
     finalize_stage_plan: write("Finalize a stage plan", "O"),
     set_stage_recipients: write("Set stage email recipients", "I"),
     enable_stage_emails: write("Switch stage emails on or off", "I"),
+
+    // ── Service recorders ───────────────────────────────────────────────────
+    list_recorders: read("List recorders"),
+    get_recorder_status: read("Get a recorder's status"),
+    get_recorder_logs: read("Read a recorder's logs"),
+    // A reboot or restart can interrupt a recording (refused near one without override).
+    run_recorder_action: write("Ask a recorder to do something", "D"),
     list_musicians: read("List musicians"),
     find_user: read("Find a person"),
     get_musician_profile: read("Get a musician's profile"),

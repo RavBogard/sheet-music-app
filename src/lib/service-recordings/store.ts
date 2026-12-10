@@ -31,6 +31,33 @@ export function stemRef(db: Firestore, serviceRecordingId: string, stemId: strin
     return db.collection(SERVICE_RECORDINGS).doc(serviceRecordingId).collection(STEMS).doc(stemId)
 }
 
+/** Slice A2a subcollections of `recorders/{id}`, all server-only. */
+export const REQUESTS = "requests"
+export const ACTIONS = "actions"
+export const AUDIT = "audit"
+export const LOGS = "logs"
+
+export function recorderSub(db: Firestore, recorderId: string, sub: typeof REQUESTS | typeof ACTIONS | typeof AUDIT | typeof LOGS) {
+    return db.collection(RECORDERS).doc(recorderId).collection(sub)
+}
+
+/**
+ * `recorders/{id}/private/control` (RecorderControl): read and bumped inside
+ * every transaction that creates a start, stop or action, and inside every
+ * delivery, so control of one recorder is serialised. The heartbeat writes
+ * the recording owners here.
+ */
+export function recorderControlRef(db: Firestore, recorderId: string) {
+    return db.collection(RECORDERS).doc(recorderId).collection("private").doc("control")
+}
+
+/**
+ * 180 days: requests, actions and audit rows carry `expireAt` = written + this.
+ * A Firestore TTL policy on `expireAt` (collection groups requests, actions,
+ * audit) is to be enabled by the lead; until then the field is inert.
+ */
+export const RETENTION_MS = 180 * 24 * 60 * 60 * 1000
+
 /** auto → public, members → members. */
 export function visibilityFor(orgId: string): ServiceRecordingVisibility {
     return recordingReleaseFor(orgId) === "auto" ? "public" : "members"

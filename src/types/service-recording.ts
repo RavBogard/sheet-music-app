@@ -41,6 +41,12 @@ export interface Recorder {
     uploadQueue: { count: number; bytes: number } | null
     /** The agent's own state word ("idle", "recording", "uploading"…). */
     state: string | null
+    /** From the heartbeat (slice A2a): the agent says it is recording now. */
+    recording?: boolean | null
+    /** From the heartbeat: when the agent will next start recording (ISO). */
+    nextRecordingAt?: string | null
+    /** Set and cleared by the recorder-watch cron. */
+    alert?: RecorderAlert | null
     createdAt: string
     createdBy: string
     pairedAt?: string | null
@@ -55,6 +61,21 @@ export interface RecorderAuth {
     tokenIssuedAt: string | null
     /** Bumped on every new pairing code and on revoke: only the newest code redeems. */
     pairGeneration: number
+}
+
+/**
+ * `recorders/{id}/private/control`: server-only. Read and written by every
+ * transaction that creates a start, stop or action, so control of a recorder
+ * is serialised. Also holds which tenant the heartbeat says a recording is
+ * for (never on the client-readable recorder doc).
+ */
+export interface RecorderControl {
+    seq?: number
+    updatedAt?: string
+    /** From the heartbeat: the tenant the recording in progress is for (one of `tenants`). */
+    recordingOrgId?: string | null
+    /** From the heartbeat: the tenant the next scheduled recording is for (one of `tenants`). */
+    nextRecordingOrgId?: string | null
 }
 
 /** `recorders/{id}/private/limits`: server-only. ISO times of session starts in the last 24 hours. */
@@ -173,20 +194,154 @@ export interface PendingServiceUpload {
     completedAt?: string
 }
 
-/** A request from the app's Record button (next slice; always empty here). */
+/**
+ * Slice A2a: what people can ask a recorder to do. A recorder only makes
+ * outbound calls, so a request or action is a server-only document under
+ * `recorders/{id}` that the recorder collects on its next config poll and
+ * acknowledges. Nothing free-form ever reaches it: every item is a word from
+ * a closed list plus ids the server checked.
+ */
+export const RECORD_REQUEST_KINDS = ["start", "stop"] as const
+export type RecordRequestKind = (typeof RECORD_REQUEST_KINDS)[number]
+
+export const RECORDER_ACTIONS = [
+    "self_check",
+    "restart_audio",
+    "restart_agent",
+    "reboot",
+    "retry_uploads",
+    "reprocess",
+    "update_agent",
+] as const
+export type RecorderActionName = (typeof RECORDER_ACTIONS)[number]
+
+/** Actions refused while the recorder records or is about to, unless `override`. */
+export const DISRUPTIVE_ACTIONS: ReadonlySet<RecorderActionName> = new Set(["restart_audio", "restart_agent", "reboot", "update_agent"])
+
+/** `open` until the recorder acks it; `expired` when nobody collected it in time (set by the watch cron). */
+export const RECORDER_ITEM_STATUSES = ["open", "started", "done", "failed", "refused", "expired"] as const
+export type RecorderItemStatus = (typeof RECORDER_ITEM_STATUSES)[number]
+
+/** What a recorder may report back on an item. */
+export const RECORDER_ACK_STATUSES = ["started", "done", "failed", "refused"] as const
+export type RecorderAckStatus = (typeof RECORDER_ACK_STATUSES)[number]
+
+/** `recorders/{id}/requests/{requestId}`: server-only. */
+export interface StoredRecordRequest {
+    id: string
+    orgId: string
+    recorderId: string
+    kind: RecordRequestKind
+    setlistId?: string
+    name?: string
+    requestedBy: string
+    via: "app" | "mcp"
+    createdAt: string
+    /** Epoch ms: an uncollected request never starts a recording after this. */
+    expiresAt: number
+    status: RecorderItemStatus
+    ackedAt?: string
+    message?: string
+    /** Tenants whose recording a cross-tenant stop was authorised against at creation. */
+    stopFor?: string[]
+    /** First and last delivery to the recorder (ISO), and how many times. */
+    deliveredAt?: string
+    lastDeliveredAt?: string
+    deliveries?: number
+    /** Firestore TTL field (180 days); the lead enables the TTL policy. */
+    expireAt?: Date
+}
+
+/** `recorders/{id}/actions/{actionId}`: server-only. */
+export interface StoredRecorderAction {
+    id: string
+    orgId: string
+    recorderId: string
+    action: RecorderActionName
+    serviceRecordingId?: string
+    /** True only when an override was needed and accepted at creation. */
+    override: boolean
+    /** The tenants the accepted override covered; delivery re-checks against them. */
+    overrideFor?: string[]
+    requestedBy: string
+    via: "app" | "mcp"
+    createdAt: string
+    /** Epoch ms. */
+    expiresAt: number
+    status: RecorderItemStatus
+    ackedAt?: string
+    message?: string
+    deliveredAt?: string
+    lastDeliveredAt?: string
+    deliveries?: number
+    /** Firestore TTL field (180 days); the lead enables the TTL policy. */
+    expireAt?: Date
+}
+
+/** `recorders/{id}/audit/{auditId}`: server-only. One row per thing asked, refused, acked or expired. */
+export interface RecorderAuditRecord {
+    id: string
+    orgId: string
+    recorderId: string
+    at: string
+    event: "requested" | "refused" | "acked" | "expired"
+    item: "request" | "action"
+    itemId?: string
+    /** start / stop, or the action name. */
+    what: string
+    /** A uid, or "recorder" for an ack, or "watch" for an expiry. */
+    by: string
+    status?: RecorderItemStatus
+    override?: boolean
+    reason?: string
+    message?: string
+    /** On a row written under the tenant whose recording another tenant's member stopped or overrode: that member's host tenant. */
+    actingFrom?: string
+    /** Firestore TTL field (180 days); the lead enables the TTL policy. */
+    expireAt?: Date
+}
+
+export const RECORDER_LOG_SOURCES = ["agent", "reaper", "upload"] as const
+export type RecorderLogSource = (typeof RECORDER_LOG_SOURCES)[number]
+
+/** One stored log line; `tenant` when the recorder tagged it as about that tenant's session. */
+export interface RecorderLogLine {
+    text: string
+    tenant?: string
+}
+
+/** `recorders/{id}/logs/{source}`: server-only. The newest lines, oldest first. `lines` is not indexed. */
+export interface RecorderLogDoc {
+    source: RecorderLogSource
+    lines: RecorderLogLine[]
+    updatedAt: string
+}
+
+/** Set by the recorder-watch cron near a service. */
+export interface RecorderAlert {
+    kind: "stale_heartbeat" | "self_check_failed"
+    since: string
+}
+
+/** A start or stop request as the recorder receives it. */
 export interface RecorderRequest {
     id: string
     tenant: string
-    kind: "start" | "stop"
+    kind: RecordRequestKind
     setlistId?: string
+    name?: string
     at: string
+    expiresAt: number
 }
 
-/** An admin action for the agent (next slice; always empty here). */
+/** An admin action as the recorder receives it. */
 export interface RecorderAction {
     id: string
-    action: string
+    tenant: string
+    action: RecorderActionName
+    serviceRecordingId?: string
     at: string
+    expiresAt: number
 }
 
 export interface RecorderConfigResponse {
