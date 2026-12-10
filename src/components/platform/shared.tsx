@@ -224,6 +224,7 @@ export const FEATURE_LABELS: Record<string, { label: string; hint: string }> = {
     notifyBand: { label: "Notify band", hint: "Send a setlist to the band" },
     perform: { label: "Perform mode", hint: "Charts full screen on iPads" },
     stageMaps: { label: "Stage maps", hint: "Room set-up and sound maps for each service" },
+    serviceRecordings: { label: "Service recording", hint: "Recorders at your sites record services and upload them" },
 }
 
 export const ROLE_LABELS: Record<string, string> = {

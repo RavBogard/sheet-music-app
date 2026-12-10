@@ -345,6 +345,47 @@ service cloud.firestore {
       // /api/recordings/upload and changes through the server (admin SDK).
       allow create, update, delete: if false;
     }
+    // ── Service recording (2026-12-10) ─────────────────────────────────────
+    // Every write is server-only (the device routes under /api/recorder and
+    // the admin routes under /api/recorders, Admin SDK). Clients only read.
+    //
+    // recorders/{id}: a SITE, not a tenant. It carries `tenants` (at most 4,
+    // enforced by the server) instead of `orgId`. A band leader or higher, or a
+    // sound engineer, of ANY listed tenant may get it. No list rule: a query
+    // cannot prove a position in `tenants`, so listing goes through the server.
+    // The device token's hash is in private/auth, closed to every client.
+    function recorderStaffAt(d, i) {
+      return d.tenants.size() > i && (atLeast(d.tenants[i], 'bl') || se(d.tenants[i]));
+    }
+    function recorderStaff(d) {
+      return d.get('tenants', null) is list
+        && (recorderStaffAt(d, 0) || recorderStaffAt(d, 1)
+            || recorderStaffAt(d, 2) || recorderStaffAt(d, 3));
+    }
+    match /recorders/{recorderId} {
+      allow get: if recorderStaff(resource.data);
+      allow list, create, update, delete: if false;
+      match /private/{docId} { allow read, write: if false; }
+    }
+    // service_recordings/{id}: released + public → anyone; released → members
+    // of the tenant; any state → the tenant's leaders and sound engineers.
+    // orgId is strict (no crc default): every row is stamped at creation.
+    function serviceRecReadable(d, org) {
+      return (d.get('state', '') == 'released' && d.get('visibility', '') == 'public')
+        || (d.get('state', '') == 'released' && atLeast(org, 'me'))
+        || atLeast(org, 'bl') || se(org);
+    }
+    match /service_recordings/{serviceRecordingId} {
+      allow get: if serviceRecReadable(resource.data, strictDocOrg());
+      allow list: if serviceRecReadable(resource.data, listOrg());
+      allow create, update, delete: if false;
+      // Stems: the tenant's leaders and sound engineers only, never public.
+      match /stems/{stemId} {
+        allow get: if atLeast(strictDocOrg(), 'bl') || se(strictDocOrg());
+        allow list: if atLeast(listOrg(), 'bl') || se(listOrg());
+        allow create, update, delete: if false;
+      }
+    }
     // library_index: read by the same visibility as songs (P5; server-only
     // before). Writes stay server-only.
     match /library_index/{fileId} {
@@ -607,6 +648,8 @@ service cloud.firestore {
     match /mcpOAuthRefreshTokens/{tokenHash} { allow read, write: if false; }
     match /mcpTestUsers/{testUid}        { allow read, write: if false; }
     match /upload_batches/{batchId}      { allow read, write: if false; }
+    match /recorder_pairing_codes/{h}    { allow read, write: if false; }
+    match /service_recording_uploads/{id} { allow read, write: if false; }
     match /aiEnrichmentCache/{h}         { allow read, write: if false; }
     match /aiEnrichmentRetryQueue/{id}   { allow read, write: if false; }
     match /aiCorrectionSignals/{id}      { allow read, write: if false; }

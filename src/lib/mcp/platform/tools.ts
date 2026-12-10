@@ -31,6 +31,15 @@ import { addTenantDomain, checkTenantDomain, removeTenantDomain } from "@/lib/pl
 import { logger } from "@/lib/logger"
 
 /**
+ * The features these tools name. serviceRecordings (2026-12-10, slice A1) is
+ * left out until its MCP tools land: that slice re-captures the MCP tool-list
+ * goldens anyway, and drops this filter. It can still be switched here
+ * (set_tenant_features validates against every FEATURE_KEY), in the platform
+ * console, or with scripts/ops/multitenant/set-tenant-features.
+ */
+const ADVERTISED_FEATURE_KEYS = FEATURE_KEYS.filter((k) => k !== "serviceRecordings")
+
+/**
  * Multi-tenant phase 4: the 17 tools of the platform MCP server
  * (/api/platform/mcp). Each is a thin call into src/lib/platform/, the same
  * library the /platform console's routes call.
@@ -129,9 +138,9 @@ export function registerPlatformTools(server: McpServer): void {
                 language: z.enum(["en", "he"]).optional().describe("Default 'en'. 'he' also sets right-to-left."),
                 calendar: z.enum(["diaspora", "israel"]).optional().describe("Torah reading schedule. Default 'diaspora'."),
                 features: z
-                    .object(Object.fromEntries(FEATURE_KEYS.map((k) => [k, z.boolean().optional()])))
+                    .object(Object.fromEntries(ADVERTISED_FEATURE_KEYS.map((k) => [k, z.boolean().optional()])))
                     .optional()
-                    .describe(`Feature switches (${FEATURE_KEYS.join(", ")}). Default: only perform on.`),
+                    .describe(`Feature switches (${ADVERTISED_FEATURE_KEYS.join(", ")}). Default: only perform on.`),
                 copyLiturgyFrom: z.string().optional().describe("A tenant id to copy service types, rabbi slots and books from."),
                 dryRun,
             },
@@ -181,7 +190,7 @@ export function registerPlatformTools(server: McpServer): void {
     server.registerTool(
         "set_tenant_features",
         {
-            description: `Switch a tenant's features on or off: ${FEATURE_KEYS.join(", ")}. Only the ones you name change. Dry run by default.`,
+            description: `Switch a tenant's features on or off: ${ADVERTISED_FEATURE_KEYS.join(", ")}. Only the ones you name change. Dry run by default.`,
             inputSchema: {
                 orgId,
                 features: z.record(z.string(), z.boolean()).describe("e.g. {\"mixer\": false, \"perform\": true}"),

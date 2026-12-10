@@ -1,0 +1,112 @@
+/**
+ * A path-keyed in-memory Firestore stand-in for the service-recording route
+ * tests: nested collections, doc get / set (merge) / update / create / delete,
+ * `where ==` + `limit`, and transactions that buffer writes until the
+ * callback returns (like the real one). Not a test file itself.
+ */
+type Data = Record<string, unknown>
+
+export class PathFirestore {
+    readonly docs = new Map<string, Data>()
+
+    seed(path: string, data: Data): this {
+        this.docs.set(path, structuredClone(data))
+        return this
+    }
+
+    read(path: string): Data | undefined {
+        const d = this.docs.get(path)
+        return d ? structuredClone(d) : undefined
+    }
+
+    collection(name: string) {
+        return new FakeCollection(this, name)
+    }
+
+    async runTransaction<T>(fn: (tx: FakeTx) => Promise<T>): Promise<T> {
+        const tx = new FakeTx()
+        const out = await fn(tx)
+        for (const w of tx.writes) await w()
+        return out
+    }
+}
+
+class FakeCollection {
+    constructor(
+        private db: PathFirestore,
+        readonly path: string,
+        private filters: Array<[string, unknown]> = [],
+        private lim: number | null = null,
+    ) {}
+    doc(id: string) {
+        return new FakeDoc(this.db, `${this.path}/${id}`)
+    }
+    where(field: string, op: string, value: unknown) {
+        if (op !== "==") throw new Error(`fake: op ${op}`)
+        return new FakeCollection(this.db, this.path, [...this.filters, [field, value]], this.lim)
+    }
+    limit(n: number) {
+        return new FakeCollection(this.db, this.path, this.filters, n)
+    }
+    async get() {
+        const depth = this.path.split("/").length + 1
+        let hits = [...this.db.docs.entries()].filter(
+            ([p, d]) => p.startsWith(`${this.path}/`) && p.split("/").length === depth && this.filters.every(([f, v]) => d[f] === v),
+        )
+        if (this.lim !== null) hits = hits.slice(0, this.lim)
+        const docs = hits.map(([p, d]) => ({ id: p.split("/").pop()!, exists: true, data: () => structuredClone(d), ref: new FakeDoc(this.db, p) }))
+        return { docs, empty: docs.length === 0, size: docs.length }
+    }
+}
+
+export class FakeDoc {
+    constructor(
+        private db: PathFirestore,
+        readonly path: string,
+    ) {}
+    get id() {
+        return this.path.split("/").pop()!
+    }
+    collection(name: string) {
+        return new FakeCollection(this.db, `${this.path}/${name}`)
+    }
+    async get() {
+        const d = this.db.docs.get(this.path)
+        return { id: this.id, exists: d !== undefined, data: () => (d ? structuredClone(d) : undefined), ref: this }
+    }
+    async set(data: Data, opts?: { merge?: boolean }) {
+        const prev = opts?.merge ? (this.db.docs.get(this.path) ?? {}) : {}
+        this.db.docs.set(this.path, { ...prev, ...structuredClone(data) })
+    }
+    async update(data: Data) {
+        const prev = this.db.docs.get(this.path)
+        if (!prev) throw Object.assign(new Error(`no doc ${this.path}`), { code: 5 })
+        this.db.docs.set(this.path, { ...prev, ...structuredClone(data) })
+    }
+    async create(data: Data) {
+        if (this.db.docs.has(this.path)) throw Object.assign(new Error(`exists ${this.path}`), { code: 6 })
+        this.db.docs.set(this.path, structuredClone(data))
+    }
+    async delete() {
+        this.db.docs.delete(this.path)
+    }
+}
+
+class FakeTx {
+    readonly writes: Array<() => Promise<void>> = []
+    get(ref: FakeDoc) {
+        return ref.get()
+    }
+    set(ref: FakeDoc, data: Data, opts?: { merge?: boolean }) {
+        this.writes.push(() => ref.set(data, opts))
+    }
+    update(ref: FakeDoc, data: Data) {
+        this.writes.push(() => ref.update(data))
+    }
+    create(ref: FakeDoc, data: Data) {
+        this.writes.push(() => ref.create(data))
+    }
+    delete(ref: FakeDoc) {
+        this.writes.push(() => ref.delete())
+    }
+}

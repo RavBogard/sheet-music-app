@@ -301,6 +301,13 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
     },
     {
         why:
+            "Service recording (2026-12-10): the serviceRecordings feature is on for crc and Brothers Lazaroff, so " +
+            "it appears once, last (after stageMaps), in each tenant's featuresOn list on the platform server.",
+        match: (d, id, field) =>
+            id.startsWith("platform:") && /\/featuresOn\/\d+$/.test(field) && d.from === undefined && d.to === "serviceRecordings",
+    },
+    {
+        why:
             "The drop-zone resource's HTML is the committed MCP App bundle, rebuilt with ext-apps 2.x " +
             "(npm run build:mcp-apps; its sources are unchanged, so its src-hash banner is too). The served " +
             "text must be exactly the committed file; the resource's uri, mimeType and _meta (CSP) are unchanged.",
