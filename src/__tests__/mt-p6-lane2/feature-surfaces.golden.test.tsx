@@ -258,6 +258,10 @@ function withFlags(capture: Print, f: OrgFeatures): Print {
         out.desktopNav = without(out.desktopNav, "Stage maps -> /stage")
         out.drawer = without(out.drawer, "Stage maps -> /stage")
     }
+    if (!f.serviceRecordings) {
+        out.desktopNav = without(out.desktopNav, "Recorders -> /recorders")
+        out.drawer = without(out.drawer, "Recorders -> /recorders")
+    }
     // todayFeed has no browser UI (the feed is a cron and a public file).
     return out
 }
@@ -266,13 +270,14 @@ const ALL_ON: OrgFeatures = { mixer: true, driveInbox: true, schedulingEmails: t
 const TODAY = today as Record<"crc" | "brotherslazaroff", Record<Viewer, Print>>
 
 function throwaway(features: Partial<OrgFeatures>, id = "throwaway"): OrgConfig {
-    return OrgConfigSchema.parse({ ...CRC, id, domains: { primary: `${id}.vercel.app`, aliases: [] }, features: { ...ALL_ON, ...features } })
+    return OrgConfigSchema.parse({ ...CRC, id, domains: { primary: `${id}.vercel.app`, aliases: [] }, features: { ...ALL_ON, serviceRecordings: false, ...features } })
 }
 
 describe("phase 6 golden: CRC renders exactly as before", () => {
     for (const v of VIEWERS) {
         it(`crc / ${v}`, async () => {
-            expect(featuresOf(CRC)).toEqual(ALL_ON)
+            // serviceRecordings is off in code for both tenants until hardware exists.
+            expect(featuresOf(CRC)).toEqual({ ...ALL_ON, serviceRecordings: false })
             expect(await fingerprint(CRC, v)).toEqual(TODAY.crc[v])
         })
     }
@@ -338,4 +343,18 @@ describe("phase 6: each flag switched off on a throwaway tenant removes its UI",
             expect(p.openSetlistGoesTo).toBe("/setlists")
         }
     })
+})
+
+describe("service recording: the Recorders nav entry follows its flag, for both tenants", () => {
+    for (const id of ["crc", "brotherslazaroff"]) {
+        it(`${id}: on shows it to a leader and not to a musician; off hides it`, async () => {
+            const on = await fingerprint(throwaway({ serviceRecordings: true }, id), "admin")
+            expect(on.desktopNav).toContain("Recorders -> /recorders")
+            expect(on.drawer).toContain("Recorders -> /recorders")
+            const member = await fingerprint(throwaway({ serviceRecordings: true }, id), "musician")
+            expect(member.desktopNav).not.toContain("Recorders -> /recorders")
+            const off = await fingerprint(throwaway({ serviceRecordings: false }, id), "admin")
+            expect(off.desktopNav).not.toContain("Recorders -> /recorders")
+        })
+    }
 })

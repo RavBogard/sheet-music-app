@@ -59,7 +59,7 @@ function buildCsp(nonce: string): string {
         `frame-src 'self' https://accounts.google.com https://*.firebaseapp.com`,
         `worker-src 'self' blob:`,
         `manifest-src 'self'`,
-        `media-src 'self' blob: https://*.firebasestorage.app`,
+        `media-src 'self' blob: https://*.firebasestorage.app https://storage.googleapis.com`,
         `base-uri 'self'`,
         `form-action 'self'`,
     ].join('; ')
@@ -116,7 +116,9 @@ const publicExactRoutes = [
 //                  exact match missed them and link previews got a 307 to /login.
 // /stage/s/*     — a stage plan's share link (stage maps): read-only, the link is
 //                  the key, looked up server-side by its share id.
-const publicPrefixes = ['/perform', '/qr', '/.well-known', '/invite', '/listen/', '/rehearse/', '/opengraph-image', '/twitter-image', '/stage/s/']
+// /media/*      — released service-recording audio: a redirect to the public
+//                  bucket (podcast apps and embeds carry no session).
+const publicPrefixes = ['/perform', '/qr', '/.well-known', '/invite', '/listen/', '/rehearse/', '/opengraph-image', '/twitter-image', '/stage/s/', '/media/']
 
 // Vestigial paths — these used to be the catch-all defaults the proxy
 // matcher couldn't avoid, and Next.js answered them with either a 307→/login

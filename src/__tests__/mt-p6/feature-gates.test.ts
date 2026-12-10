@@ -259,10 +259,18 @@ describe("MCP: tools dropped, and refused at the handler", () => {
             t.features = { [key]: false }
             expect(droppedToolsFor("throwaway", throwaway())).toEqual(new Set([...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS[key]]))
         }
-        expect(droppedToolsFor("crc", codeOrgConfig("crc"))).toEqual(new Set())
+        // serviceRecordings is off in code for both tenants (production stays off until hardware exists).
+        const recorders = new Set(FEATURE_TOOLS.serviceRecordings)
+        expect(droppedToolsFor("crc", codeOrgConfig("crc"))).toEqual(recorders)
         expect(droppedToolsFor("brotherslazaroff", codeOrgConfig("brotherslazaroff"))).toEqual(
-            new Set([...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS.driveInbox]),
+            new Set([...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS.driveInbox, ...recorders]),
         )
+        // Switched on explicitly, both tenants keep the recorder tools.
+        for (const id of ["crc", "brotherslazaroff"] as const) {
+            const base = codeOrgConfig(id)!
+            const on = { ...base, features: { ...base.features, serviceRecordings: true } }
+            for (const tool of FEATURE_TOOLS.serviceRecordings) expect(droppedToolsFor(id, on).has(tool), `${id} ${tool}`).toBe(false)
+        }
     })
 
     it("withFeatureGates: a feature tool returns isError feature_off; other tools untouched", async () => {

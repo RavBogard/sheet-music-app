@@ -103,6 +103,7 @@ import { SetlistMetaEditSheet } from './SetlistMetaEditSheet'
 import { SetlistFamilyHead } from '@/components/family/SetlistFamilyHead'
 import { GigPanel } from '@/components/setlist/gig/GigPanel'
 import { useOrg } from '@/lib/org/org-context'
+import { RecordButton } from '@/components/service-recordings/RecordButton'
 import { isBandTenant } from '@/lib/org/vocab'
 import { readGig } from '@/lib/gig/model'
 import { formatDuration, setTotalsByHeader, showsTiming } from '@/lib/gig/display'
@@ -1516,6 +1517,7 @@ export function SetlistGrid({
                 performHref={performOn ? `/perform/setlist/${setlistId}` : undefined}
                 listenHref={hasAnyTake ? `/rehearse/${setlistId}` : undefined}
                 stageHref={stageMapsOn && liveSetlist ? `/stage/${encodeURIComponent(setlistId)}` : undefined}
+                recordSlot={liveSetlist ? <RecordButton setlistId={setlistId} /> : undefined}
                 modeSlot={
                     performOn ? (
                         <SetlistModeSwitch setlistId={setlistId} current="edit" eventDate={liveSetlist?.eventDate ?? null} setlistOrg={(liveSetlist as { orgId?: string } | undefined)?.orgId} />

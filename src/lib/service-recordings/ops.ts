@@ -266,24 +266,8 @@ const subset = (a: Iterable<string>, b: Set<string>) => [...a].every((x) => b.ha
 
 // ── reading recorders ─────────────────────────────────────────────────────
 
-/** What a person of a tenant sees of a recorder. Never the token hash, never another tenant's ids, names or requests. */
-export interface RecorderSummary {
-    id: string
-    name: string
-    site: string
-    status: Recorder["status"]
-    agentVersion: string | null
-    lastHeartbeatAt: string | null
-    lastSelfCheck: Recorder["lastSelfCheck"]
-    freeDiskBytes: number | null
-    uploadQueue: Recorder["uploadQueue"]
-    recording: boolean | null
-    nextRecordingAt: string | null
-    alert: Recorder["alert"] | null
-    /** Whether the recording now / the next one is the caller's tenant's (null when unknown or none). */
-    recordingIsYours: boolean | null
-    nextRecordingIsYours: boolean | null
-}
+import type { RecorderSummary } from "@/types/service-recording"
+export type { RecorderSummary }
 
 export function summarize(r: Recorder, control: RecorderControl, org: string): RecorderSummary {
     const owner = isRecording(r) ? listed(r, control.recordingOrgId) : null

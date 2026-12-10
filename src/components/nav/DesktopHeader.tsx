@@ -24,6 +24,8 @@ import { DriveFile } from "@/types/models"
 import { NotificationBell } from "@/components/nav/NotificationBell"
 import { useT } from "@/i18n/client"
 import { OrgLogo } from "@/components/nav/OrgLogo"
+import { RecorderNavAlert } from "@/components/service-recordings/RecorderNavAlert"
+import { S as RECORDER_STRINGS } from "@/lib/service-recordings/ui-strings"
 
 import { AppNavigationProps } from "./AppNavigation"
 
@@ -41,11 +43,12 @@ export function DesktopHeader(props: AppNavigationProps) {
     const t = useT()
     const pathname = usePathname()
     const router = useRouter()
-    const { user, profile, role, isMember: authIsMember, isBandLeader: authIsBandLeader, isPlatformOwner: authIsPlatformOwner, signIn, signOut } = useAuth()
+    const { user, profile, role, isMember: authIsMember, isBandLeader: authIsBandLeader, isSoundEngineer: authIsSoundEngineer, isPlatformOwner: authIsPlatformOwner, signIn, signOut } = useAuth()
     
     // Use server overrides to prevent UI flashing
     const isMember = authIsMember || !!props.serverIsMember
     const isBandLeader = authIsBandLeader || !!props.serverIsBandLeader
+    const isRecorderStaff = isBandLeader || authIsSoundEngineer || !!props.serverIsSoundEngineer
     // Multi-tenant phase 4: the platform console link, for the platform owner only.
     const isPlatformOwner = !!authIsPlatformOwner || !!props.serverIsPlatformOwner
 
@@ -62,6 +65,7 @@ export function DesktopHeader(props: AppNavigationProps) {
     const mixerOn = useFeature("mixer")
     const performOn = useFeature("perform")
     const stageMapsOn = useFeature("stageMaps")
+    const recordersOn = useFeature("serviceRecordings")
 
     // Search
     const [searchQuery, setSearchQuery] = useState("")
@@ -86,6 +90,7 @@ export function DesktopHeader(props: AppNavigationProps) {
         { label: t("nav.manage"), href: "/manage", show: isBandLeader },
         { label: t("nav.monitor"), href: "/monitor", show: mixerOn && hasMonitorAccess },
         { label: t("nav.stageMaps"), href: "/stage", show: stageMapsOn && isBandLeader },
+        { label: RECORDER_STRINGS.nav, href: "/recorders", show: recordersOn && isRecorderStaff, badge: <RecorderNavAlert /> },
     ]
 
     const searchResults = searchQuery.length > 1
@@ -163,6 +168,7 @@ export function DesktopHeader(props: AppNavigationProps) {
                                     isActive ? "text-shell-active after:bg-shell-active" : "text-shell-muted hover:text-shell-foreground after:bg-transparent"
                                 )}>
                                 {link.label}
+                                {"badge" in link ? link.badge : null}
                             </Link>
                         )
                     })}

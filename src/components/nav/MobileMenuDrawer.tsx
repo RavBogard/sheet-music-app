@@ -24,23 +24,28 @@ interface MobileMenuDrawerProps {
     onOpenChange: (open: boolean) => void
 }
 
+import { RecorderNavAlert } from "@/components/service-recordings/RecorderNavAlert"
+import { S as RECORDER_STRINGS } from "@/lib/service-recordings/ui-strings"
+
 interface MenuItem {
     label: string
     href: string
     icon: typeof Home
     show: boolean
+    badge?: React.ReactNode
 }
 
 export function MobileMenuDrawer({ open, onOpenChange }: MobileMenuDrawerProps) {
     const { t, isRtl } = useI18n()
     const pathname = usePathname()
-    const { user, profile, role, isMember, isBandLeader, isPlatformOwner, signOut } = useAuth()
+    const { user, profile, role, isMember, isBandLeader, isSoundEngineer, isPlatformOwner, signOut } = useAuth()
     const { hasAccess: hasMonitorAccess } = useMonitorAccess()
     const congregation = useCongregation()
     // Multi-tenant phase 6: the mixer (crc only) and Perform are tenant flags.
     const mixerOn = useFeature("mixer")
     const performOn = useFeature("perform")
     const stageMapsOn = useFeature("stageMaps")
+    const recordersOn = useFeature("serviceRecordings")
 
     // Tenant role from useAuth (multi-tenant phase 2)
 
@@ -68,6 +73,7 @@ export function MobileMenuDrawer({ open, onOpenChange }: MobileMenuDrawerProps) 
         { label: t("nav.library"), href: "/library", icon: Library, show: isMember },
         { label: t("nav.monitor"), href: "/monitor", icon: Radio, show: mixerOn && hasMonitorAccess },
         { label: t("nav.stageMaps"), href: "/stage", icon: LayoutDashboard, show: stageMapsOn && isBandLeader },
+        { label: RECORDER_STRINGS.nav, href: "/recorders", icon: Radio, show: recordersOn && (isBandLeader || isSoundEngineer), badge: <RecorderNavAlert /> },
     ]
 
     const secondaryItems: MenuItem[] = [
@@ -99,6 +105,7 @@ export function MobileMenuDrawer({ open, onOpenChange }: MobileMenuDrawerProps) 
             >
                 <Icon className={cn("w-5 h-5 shrink-0", isActive && "text-brand")} />
                 {item.label}
+                {item.badge}
             </Link>
         )
     }

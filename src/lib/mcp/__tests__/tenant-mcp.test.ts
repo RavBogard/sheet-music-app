@@ -76,11 +76,11 @@ const P5_ADDED = ["create_collection", "set_collection_sharing"]
 const STAGE_ADDED = [...FEATURE_TOOLS.stageMaps]
 // Monitors from the map (2026-12-06): three mixer tools (crc only), registered last.
 const MONITOR_MAP_ADDED = ["get_usual_mix", "get_desk_sync", "undo_usual_mix"]
-// Service recording A2a (2026-12-10): the four recorder tools, on for both tenants, registered last.
-const RECORDERS_ADDED = [...FEATURE_TOOLS.serviceRecordings]
+// Service recording: the four recorder tools exist but the flag is off in code for both tenants
+// (production stays off until hardware exists), so neither tenant lists them.
 const BEFORE = {
-    crc: [...P4_BEFORE.crc, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED, ...RECORDERS_ADDED],
-    brotherslazaroff: [...P4_BEFORE.brotherslazaroff, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED, ...RECORDERS_ADDED],
+    crc: [...P4_BEFORE.crc, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED],
+    brotherslazaroff: [...P4_BEFORE.brotherslazaroff, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED],
 }
 
 const GOLDEN_CRC = fs
@@ -198,7 +198,7 @@ describe("per-tenant MCP tool lists", () => {
 
     it("every feature-mapped tool exists on a surface (no stale names)", () => {
         for (const names of Object.values(FEATURE_TOOLS)) {
-            for (const t of names) expect(BEFORE.crc.includes(t) || OPS_TOOLS.has(t), t).toBe(true)
+            for (const t of names) expect(BEFORE.crc.includes(t) || FEATURE_TOOLS.serviceRecordings.includes(t) || OPS_TOOLS.has(t), t).toBe(true)
         }
     })
 })
