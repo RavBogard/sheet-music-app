@@ -87,3 +87,12 @@ Not confirmed by the research (carried into the plan as checks)
 - Still open on B before the box goes into service: update signing (checksums prove integrity, not origin); the server does not deliver `stopFor`, so an authorised cross-tenant stop is refused on the box.
 - Wording for the pages wave (Daniel, popup): the section is "Archive"; a recorded performance of a song is a "take"; spoken items are "teachings".
 - D1 (public read side: archive, service page, song takes, past-setlist takes, read MCP tools) started on fixtures. D2 (review screen, featured take, stems) follows.
+
+## 2026-12-10, D1 (archive pages) reviewed
+
+- PR #113 (D1: `/archive`, service page, song takes, search index, past-setlist takes, two read MCP tools) built on fixtures with the flag off. Adversarial review: no blocker.
+- Fixed by the lead in `6f223831`: a chapter mark whose row has only held or hidden items is no longer sent (hiding an item hides its title), and no marks are sent when there is no whole-service audio; only mp3/m4a names are linked as audio; ids are encoded in links; the MCP tools check the role before the flag.
+- GATE: members-only audio — the public media bucket serves any object by name with no sign-in, so a members-only item must never get a public copy. Decided: the release step (slice C) writes `publicMedia`/`publicMix` only for items and services whose visibility is public, with a test; Brothers Lazaroff audio needs a signed-in route (short-lived signed links from the private bucket), built with D2. Until then a members-only item lists without play or download. Proceeded because Daniel chose band-only for Brothers Lazaroff and an unguessable public link is not band-only.
+- Also for the release step: the existing Rehearse featured-take lookup matches by title, so a members-only clip must not be marked featured on a public page.
+- Not done in D1: the Archive is not in the nav (added at switch-on); service types show their raw word in the filter until display names exist.
+- Wording still to confirm with Daniel at the end of the wave: "Other takes", "Open the service", "Open that service in the Archive".
