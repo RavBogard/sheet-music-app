@@ -115,3 +115,13 @@ Not confirmed by the research (carried into the plan as checks)
 - D2 (leaders' review screen, change featured take, stems list and downloads) started on branch `service-recording/review`. Boundary edits are saved on the server and queue a re-cut for the recorder; the recorder-side re-cut handler is a later piece.
 - GATE: D2 builder runs on the strongest model — proceeded because the slice is mostly gated routes and signed links (auth and data access).
 - Left open from C2 review (nits): skip-copy reuse is keyed on the hash the box claims; no timeout for slowly sent request bodies.
+
+## D2 merged; E started (2026-12-10)
+
+- D2 (leaders' review screen, "Make featured", stems list and downloads) merged as `7f0d02d2` (PR #116). Not viewed in a browser.
+- Review found one blocker: one Release click published the whole-service mix and every live item with the release rule off. Fixed by the lead in `cff44e12`.
+- GATE: Release on the review screen only approves an item; publishing follows `releaseRuleOn` — proceeded because Daniel's gate says switching the rule on is the launch of public service audio, so no button may bypass it.
+- Also fixed: release refused on an unprocessed service; a clip waiting for a re-cut is never published by any run; a hidden or held teaching's chapter mark is withheld by time.
+- Carry: nothing on the recorder collects re-cut requests yet (an edited clip stays held); services processed before the rule is switched on need a one-time release run at switch-on (not built); rename only to a row of the service's own setlist; "all channels for a time range" not built; stems download works in any service state for staff; "To review" lists a processed service until it is released with nothing held.
+- E (two podcast feeds, embeds, oEmbed, private test feed) started on branch `service-recording/feeds`.
+- GATE: B'nai Mitzvah episodes carry no speaker name in feed titles or descriptions — proceeded because students are minors and Daniel has not ruled; show names, artwork and owner email are placeholders for him.
