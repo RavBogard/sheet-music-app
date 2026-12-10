@@ -21,10 +21,11 @@ export interface PruneResult {
 }
 
 /** Deletes confirmed (or discarded) files past the keep time; marks their items `pruned`. */
-export function pruneUploads(items: UploadItem[], now: number, discardedAt: (localId: string) => number | null): PruneResult {
+export function pruneUploads(items: UploadItem[], now: number, discardedAt: (localId: string) => number | null, endedAt: (localId: string) => number | null = () => null): PruneResult {
     const out: PruneResult = { files: 0, bytes: 0 }
     for (const i of items) {
-        const since = i.state === "confirmed" ? (i.confirmedAt ?? null) : i.state === "discarded" ? discardedAt(i.localId) : null
+        // `local` (raw parts kept on this box, never uploaded): four weeks from the end of the recording.
+        const since = i.state === "confirmed" ? (i.confirmedAt ?? null) : i.state === "discarded" ? discardedAt(i.localId) : i.state === "local" ? endedAt(i.localId) : null
         if (since === null || now - since < KEEP_AFTER_CONFIRM_MS) continue
         try {
             if (existsSync(i.path)) {

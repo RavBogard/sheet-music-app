@@ -12,6 +12,7 @@ import { mergeSchedule, parseToday, type ScheduleCacheEntry, type ScheduledServi
 import { diskNeeded, runSelfCheck } from "./self-check"
 import type { ServerApi } from "./server-api"
 import { SILENCE_PEAK, type SoundSource } from "./sound"
+import type { ProcessJob, Processor } from "./process/processor"
 import { mayUploadNow } from "./upload-policy"
 import type { Uploader } from "./uploader"
 import type { Updater } from "./updater"
@@ -47,6 +48,7 @@ export const UPDATE_QUIET_BEFORE_MS = 2 * HOUR
 /** Disruptive admin actions are refused this close to the next recording (the app's own busy window). */
 export const ACTION_QUIET_BEFORE_MS = 30 * MINUTE
 export const PENDING_CHECK_EVERY_MS = 60 * SECOND
+export const PROCESS_EVERY_MS = 30 * SECOND
 export const KEEP_UNKEPT_RECORDINGS_MS = 28 * DAY
 
 export interface LocalRecording {
@@ -74,6 +76,8 @@ export interface LocalRecording {
     outcome?: "kept" | "console_off" | "abandoned"
     endSent?: boolean
     uploadedSent?: boolean
+    /** After-the-service processing finished: manifest sent, stems only (no board mix), or given up. */
+    processed?: "posted" | "stems_only" | "failed"
     /** The disk guard removed this (discarded or abandoned) recording's folder. */
     pruned?: boolean
 }
@@ -127,6 +131,8 @@ export interface AgentDeps {
     platform: Platform
     log: Logger
     uploader: Uploader
+    /** After-the-service processing; absent or null when the site has no `process` config. */
+    processor?: Processor | null
     updater: Updater | null
     version: string
     installDir: string | null
@@ -358,6 +364,7 @@ export class Agent {
         if (this.due("logs", LOGS_EVERY_MS)) await this.d.log.flush(this.d.api)
         if (this.due("disk", DISK_EVERY_MS)) await this.diskGuard()
         this.kickUploader()
+        if (this.due("process", PROCESS_EVERY_MS)) this.kickProcessor()
         if (this.d.updater && cfg.autoUpdate && this.due("update", UPDATE_EVERY_MS)) await this.autoUpdate()
     }
 
@@ -460,6 +467,8 @@ export class Agent {
     }
 
     async beginRecording(dcs: StartDecision): Promise<void> {
+        // Processing never competes with a recording: stop its running child now; the step is redone later.
+        this.d.processor?.yield()
         const now = this.now()
         const cfg = this.d.config
         const eventDate = dcs.eventDate ?? localDate(now, cfg.timeZone)
@@ -615,7 +624,8 @@ export class Agent {
             }
             moved.push({ channel: f.channel, file: `p${String(rec.part).padStart(3, "0")}/${name}`, bytes: f.size })
             if (byNumber.get(f.channel)!.kept && rec.outcome !== "console_off" && rec.outcome !== "abandoned") {
-                this.d.uploader.enqueue({ localId: rec.localId, tenant: rec.tenant, kind: "stem", channel: f.channel, part: rec.part, ext: "wav", path: dest })
+                // With processing set up on this box, the raw parts stay here ("local", never sent): the processed FLAC stems go up instead.
+                this.d.uploader.enqueue({ localId: rec.localId, tenant: rec.tenant, kind: "stem", channel: f.channel, part: rec.part, ext: "wav", path: dest }, { local: !!this.d.config.process })
             }
         }
         this.updateSidecar(rec, (s) =>
@@ -693,7 +703,9 @@ export class Agent {
                 this.save()
             }
         }
-        if (rec.outcome === "kept" && rec.endSent && !rec.uploadedSent && this.d.uploader.allConfirmed(rec.localId)) {
+        // With processing on this box the raw parts are never uploaded: "uploaded" means the processed files are confirmed.
+        const processedOk = !this.d.config.process || rec.processed === "posted" || rec.processed === "stems_only"
+        if (rec.outcome === "kept" && rec.endSent && !rec.uploadedSent && processedOk && this.d.uploader.allConfirmed(rec.localId)) {
             const res = await this.d.api.updateSession({ action: "update", tenant: rec.tenant, serviceRecordingId: sid, state: "uploaded" })
             if (res.ok || !res.retryable) {
                 rec.uploadedSent = true
@@ -843,6 +855,40 @@ export class Agent {
         void up.runOnce().catch((err) => this.d.log.machine(`uploader stopped: ${(err as Error).message}`, "upload"))
     }
 
+    /** Processing may run: no recording, and not in the quiet half hour before the next one (the upload rule). */
+    mayProcess = (): boolean => !this.active() && !this.rebooting && this.mayUpload("mix", this.now())
+
+    private kickProcessor(): void {
+        const p = this.d.processor
+        if (!p) return
+        // Not now (recording, the quiet half hour before one, a reboot): stop a running child at once, every tick.
+        if (!this.mayProcess()) {
+            p.yield()
+            return
+        }
+        if (p.busy) return
+        // The first recording that is not backing off: one that waits (manifest retry, stems in the night window) must not hold up the others.
+        const rec = this.state.recordings.find((r) => r.outcome === "kept" && r.endSent && r.serviceRecordingId && r.endedAt !== undefined && !r.processed && !r.pruned && !p.isWaiting(r.localId))
+        if (!rec) return
+        const job: ProcessJob = {
+            localId: rec.localId,
+            tenant: rec.tenant,
+            serviceRecordingId: rec.serviceRecordingId!,
+            eventDate: rec.eventDate,
+            ...(rec.serviceType ? { serviceType: rec.serviceType } : {}),
+            startedAt: rec.startedAt,
+            endedAt: rec.endedAt!,
+        }
+        void p
+            .run(job)
+            .then((outcome) => {
+                if (!outcome) return
+                rec.processed = outcome
+                this.save()
+            })
+            .catch((err) => this.d.log.machine(`processing stopped: ${(err as Error).message.slice(0, 160)}`))
+    }
+
     /** Recordings the app refused (never uploaded): held until the disk needs the space. */
     heldRefused(): LocalRecording[] {
         return this.state.recordings.filter((r) => r.outcome === "abandoned" && !r.pruned)
@@ -853,7 +899,12 @@ export class Agent {
             const r = this.state.recordings.find((x) => x.localId === localId)
             return r && r.outcome === "console_off" && r.endedAt !== undefined ? r.endedAt : null
         }
-        const res = pruneUploads(this.d.uploader.items, this.now(), discardedAt)
+        // Raw parts kept on this box are still read by processing: they go four weeks after the end, but never before processing has finished.
+        const endedAtOf = (localId: string) => {
+            const r = this.state.recordings.find((x) => x.localId === localId)
+            return r && r.processed ? (r.endedAt ?? null) : null
+        }
+        const res = pruneUploads(this.d.uploader.items, this.now(), discardedAt, endedAtOf)
         if (res.files) {
             this.d.uploader.save()
             this.d.log.machine(`disk guard removed ${res.files} uploaded file(s) older than four weeks (${Math.round(res.bytes / 1e6)} MB)`)
