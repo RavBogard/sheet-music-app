@@ -631,16 +631,16 @@ function deliverable(st: RecorderState, item: StoredRecordRequest | StoredRecord
     const othersHolding = [...st.holders].filter((t) => t !== item.orgId)
     if ("kind" in item) {
         if (item.kind === "start") return othersHolding.length === 0 && !st.unknownRecording
-        // A stop goes only when every other holder was authorised at creation.
-        return subset(othersHolding, new Set(item.stopFor ?? []))
+        // A stop goes only when every other holder was authorised at creation;
+        // when nobody knows whom it records for, that means every other tenant.
+        const need = st.unknownRecording ? st.recorder.tenants.filter((t) => t !== item.orgId) : othersHolding
+        return subset(need, new Set(item.stopFor ?? []))
     }
     if (!DISRUPTIVE_ACTIONS.has(item.action)) return true
-    const otherStart = st.holdingStarts.some((r) => r.orgId !== item.orgId)
-    if (!(st.recordingActive || st.unknownRecording || otherStart)) return true
-    // Held unless an override accepted at creation covers everyone holding it now.
-    if (!item.override || !item.overrideFor?.length) return false
-    const cover = new Set(item.overrideFor)
-    return !st.unknownRecording ? subset(st.holders, cover) : subset(st.recorder.tenants, cover)
+    // The same gate as at creation (recording, a waiting start, or a recording
+    // within 30 minutes): held unless the override accepted then covers
+    // everyone affected now.
+    return decideDisruptive(st, !!item.override, new Set(item.overrideFor ?? [])).busy === null
 }
 
 /**

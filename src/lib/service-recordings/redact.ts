@@ -23,7 +23,15 @@
  */
 
 const CODE = "[A-HJ-NP-Z2-9]"
-const SECRET_KEY = String.raw`[A-Za-z0-9_.-]*(?:token|secret|password|passwd|private_?key|client_?secret|api_?key|apikey)`
+const SECRET_KEY = String.raw`[A-Za-z0-9_.-]{0,40}(?:token|secret|password|passwd|pwd|passphrase|credentials?|private_?key|client_?secret|api_?key|apikey)`
+
+/**
+ * No line is redacted past this length: the rules are regular expressions run
+ * on text a device sends, and a few are slow on a very long crafted line.
+ * Stored lines are cut far shorter than this afterwards.
+ */
+export const REDACT_LINE_MAX = 1024
+const cut = (l: string) => (l.length > REDACT_LINE_MAX ? l.slice(0, REDACT_LINE_MAX) : l)
 
 const RULES: Array<[RegExp, string]> = [
     [/-----BEGIN [^-\r\n]*-----[\s\S]*?(?:-----END [^-\r\n]*-----|$)/g, "[pem redacted]"],
@@ -65,7 +73,8 @@ const TOKEN_TAIL_NEXT = /^\s*[A-Za-z0-9._-]{8,}/
  * that starts with a long token-alphabet run right after a line ending in
  * `crrec_…` loses that run (the second half of a split device token).
  */
-export function redactLines(lines: readonly string[]): string[] {
+export function redactLines(input: readonly string[]): string[] {
+    const lines = input.map(cut)
     const out: string[] = []
     let inPem = false
     for (let i = 0; i < lines.length; i++) {
@@ -91,7 +100,7 @@ export function redactLines(lines: readonly string[]): string[] {
 
 /** Redacts one piece of text; text with line breaks is redacted line-aware. */
 export function redactSecrets(text: string): string {
-    if (!/[\r\n]/.test(text)) return redactOne(text)
+    if (!/[\r\n]/.test(text)) return redactOne(cut(text))
     return redactLines(text.split(/\r?\n/)).join("\n")
 }
 

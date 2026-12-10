@@ -709,6 +709,31 @@ describe("control of a shared recorder is serialised", () => {
         expect(requestsIn(await config(token))).toEqual([`${CRC}:start`])
     })
 
+    it("a stop left while idle is not delivered into a recording whose owner is unknown", async () => {
+        const { id, token } = recorder([CRC, BL])
+        expect((await record({ recorderId: id, action: "stop" }, { token: blLeader, org: BL })).status).toBe(201)
+        expect((await hbAs(token, { recording: true })).status).toBe(200)
+        expect(requestsIn(await config(token))).toEqual([])
+    })
+
+    it("a reboot queued while idle is held once a recording is due within 30 minutes", async () => {
+        const { id, token } = recorder([CRC, BL])
+        expect((await act(id, { action: "reboot" }, { token: blAdmin, org: BL })).status).toBe(201)
+        const soon = new Date(Date.now() + 5 * 60_000).toISOString()
+        expect((await hbAs(token, { recording: false, nextRecordingAt: soon, nextRecordingOrgId: CRC })).status).toBe(200)
+        expect(actionsIn(await config(token))).toEqual([])
+    })
+
+    it("a heartbeat that names no owner clears the last recording's owner", async () => {
+        const { id, token } = recorder([CRC, BL])
+        expect((await hbAs(token, { recording: true, recordingOrgId: BL })).status).toBe(200)
+        expect((await hbAs(token, { recording: false })).status).toBe(200)
+        expect(db.read(`recorders/${id}/private/control`)).toMatchObject({ recordingOrgId: null })
+        expect((await hbAs(token, { recording: true, recordingOrgId: BL })).status).toBe(200)
+        expect((await hbAs(token, { recording: true })).status).toBe(200)
+        expect(db.read(`recorders/${id}/private/control`)).toMatchObject({ recordingOrgId: null })
+    })
+
     it("a held stop is not delivered while another tenant holds the recorder", async () => {
         const { id, token } = recorder([CRC, BL])
         // BL's stop on an idle recorder is accepted...

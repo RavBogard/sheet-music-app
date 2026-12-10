@@ -87,6 +87,8 @@ export async function POST(req: NextRequest) {
     // Which tenant a recording is for is server-only (private/control), never on the readable doc.
     const owners: Record<string, unknown> = {}
     if (b.recordingOrgId !== undefined) owners.recordingOrgId = b.recordingOrgId
+    // A report of recording (or not) that names no owner clears the last one, so an old owner never sticks to a new recording.
+    else if (b.recording !== undefined) owners.recordingOrgId = null
     if (b.nextRecordingOrgId !== undefined) owners.nextRecordingOrgId = b.nextRecordingOrgId
     if (Object.keys(owners).length) await recorderControlRef(db, recorder.id).set(owners, { merge: true })
     await db.collection(RECORDERS).doc(recorder.id).update(patch)
