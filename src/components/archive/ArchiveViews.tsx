@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { Download } from "lucide-react"
 
 import { PAGE_WIDTH_CLASS } from "@/components/layout/Page"
@@ -9,6 +10,9 @@ import { cn } from "@/lib/utils"
 import { filterIndex } from "@/lib/archive/fold"
 import { S } from "@/lib/archive/ui-strings"
 import type { ArchiveIndexEntry, ArchiveItem, ArchiveServicePage, ArchiveSongPage } from "@/lib/archive/types"
+import { featureRecording } from "@/lib/recordings/recordings-client"
+import { formatBytes } from "@/lib/service-recordings/ui-format"
+import type { ReviewQueueEntry, StemRow } from "@/lib/service-recordings/review-types"
 
 import { PlayButton, clock } from "./ArchivePlayer"
 
@@ -49,7 +53,29 @@ function DownloadLink({ url, title }: { url: string; title: string }) {
 
 // ── Archive list ───────────────────────────────────────────────────────────
 
-export function ArchiveListView({ services }: { services: ArchiveIndexEntry[] }) {
+/** Slice D2: services waiting for a leader's review (leaders only; the page passes nothing to anyone else). */
+function ReviewQueue({ entries }: { entries: ReviewQueueEntry[] }) {
+    if (entries.length === 0) return null
+    return (
+        <section aria-labelledby="archive-review-queue" className="mt-3">
+            <h2 id="archive-review-queue" className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                {S.toReviewHeading}
+            </h2>
+            <ul className="mt-1 border-t border-rule" data-testid="archive-review-queue">
+                {entries.map((e) => (
+                    <li key={e.id} className={ROW}>
+                        <span className="tnum w-24 shrink-0 text-sm text-muted-foreground">{e.eventDate}</span>
+                        <Link href={`/archive/s/${encodeURIComponent(e.id)}/review`} className={cn(LINK, "min-h-11 min-w-0 flex-1 truncate py-2.5")} data-testid="archive-review-link">
+                            {e.name}
+                        </Link>
+                    </li>
+                ))}
+            </ul>
+        </section>
+    )
+}
+
+export function ArchiveListView({ services, review = [] }: { services: ArchiveIndexEntry[]; review?: ReviewQueueEntry[] }) {
     const [query, setQuery] = useState("")
     const [year, setYear] = useState<number | null>(null)
     const [kind, setKind] = useState<string | null>(null)
@@ -59,6 +85,7 @@ export function ArchiveListView({ services }: { services: ArchiveIndexEntry[] })
 
     return (
         <Shell title={S.title} meta={S.pageMeta(services.length)}>
+            <ReviewQueue entries={review} />
             {services.length === 0 ? (
                 <p data-testid="archive-empty" className="mt-6 text-base text-muted-foreground">
                     {S.empty}
@@ -155,13 +182,62 @@ function ItemRow({ item, songLink }: { item: ArchiveItem; songLink: boolean }) {
     )
 }
 
-export function ServicePageView({ page }: { page: ArchiveServicePage }) {
+/** Slice D2: the service's stored channels, for its band leaders, admins and sound engineers. */
+function StemsSection({ serviceId, stems }: { serviceId: string; stems: StemRow[] }) {
+    return (
+        <section aria-labelledby="archive-stems" className="mt-4">
+            <h2 id="archive-stems" className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                {S.stemsHeading}
+            </h2>
+            {stems.length === 0 ? (
+                <p data-testid="archive-no-stems" className="mt-1 text-sm text-muted-foreground">
+                    {S.noStems}
+                </p>
+            ) : (
+                <>
+                    {stems.some((s) => s.cold) ? <p className="mt-1 text-xs text-muted-foreground">{S.stemsNote}</p> : null}
+                    <ul className="mt-1 border-t border-rule" data-testid="archive-stems">
+                        {stems.map((st) => {
+                            const name = st.part !== null ? `${st.name} (${S.stemPart(st.part)})` : st.name
+                            const meta = [st.peakDb !== null ? S.stemPeak(Math.round(st.peakDb)) : null, formatBytes(st.size)].filter(Boolean).join(" · ")
+                            return (
+                                <li key={st.id} className={ROW} data-testid="archive-stem">
+                                    <span className="tnum w-8 shrink-0 text-end text-xs text-muted-foreground">{st.channel}</span>
+                                    <div className="min-w-0 flex-1">
+                                        <p className="truncate text-sm font-semibold">{name}</p>
+                                        {meta ? <p className="tnum truncate text-xs text-muted-foreground">{meta}</p> : null}
+                                    </div>
+                                    <a
+                                        href={`/api/archive/stems/${encodeURIComponent(serviceId)}/${encodeURIComponent(st.id)}`}
+                                        download
+                                        aria-label={S.downloadStem(name)}
+                                        data-testid="archive-stem-download"
+                                        className={DL}
+                                    >
+                                        <Download aria-hidden className="h-4 w-4" />
+                                    </a>
+                                </li>
+                            )
+                        })}
+                    </ul>
+                </>
+            )}
+        </section>
+    )
+}
+
+export function ServicePageView({ page, stems = null, canReview = false }: { page: ArchiveServicePage; stems?: StemRow[] | null; canReview?: boolean }) {
     const { service, songs, teachings } = page
     const whole = service.mediaUrl ? { id: service.id, title: service.name, src: service.mediaUrl } : null
     // Chapters are named in the service's own order; opening one plays the whole service from there.
     const meta = [service.eventDate, service.ledBy ? S.ledBy(service.ledBy) : null].filter(Boolean).join(" · ")
     return (
         <Shell title={service.name} meta={meta} back>
+            {canReview ? (
+                <Link href={`/archive/s/${encodeURIComponent(service.id)}/review`} data-testid="archive-review" className={cn(LINK, "mt-1 inline-flex min-h-11 items-center font-medium")}>
+                    {S.review}
+                </Link>
+            ) : null}
             <section aria-label={S.wholeService} className="mt-3">
                 <div className={cn(ROW, "border-t")}>
                     {whole ? <PlayButton track={whole} /> : <span className="w-11 shrink-0" aria-hidden />}
@@ -215,13 +291,52 @@ export function ServicePageView({ page }: { page: ArchiveServicePage }) {
                     </ul>
                 )}
             </section>
+            {stems ? <StemsSection serviceId={service.id} stems={stems} /> : null}
         </Shell>
     )
 }
 
 // ── Song takes ─────────────────────────────────────────────────────────────
 
-export function SongPageView({ page }: { page: ArchiveSongPage }) {
+/** Slice D2: a band leader moves the featured mark to this take. */
+function FeatureButton({ take }: { take: ArchiveItem }) {
+    const router = useRouter()
+    const [busy, setBusy] = useState(false)
+    const [failed, setFailed] = useState(false)
+    const when = take.eventDate ?? take.createdAt.slice(0, 10)
+    return (
+        <>
+            <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                    setBusy(true)
+                    setFailed(false)
+                    try {
+                        await featureRecording(take.id)
+                        router.refresh()
+                    } catch {
+                        setFailed(true)
+                    } finally {
+                        setBusy(false)
+                    }
+                }}
+                aria-label={S.makeFeaturedOf(when)}
+                data-testid="archive-make-featured"
+                className="touch-hit inline-flex h-11 shrink-0 cursor-pointer items-center rounded-md border border-input bg-background px-3 text-xs font-semibold text-foreground transition-colors duration-150 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none"
+            >
+                {S.makeFeatured}
+            </button>
+            {failed ? (
+                <span role="alert" className="text-xs text-destructive">
+                    {S.featureFailed}
+                </span>
+            ) : null}
+        </>
+    )
+}
+
+export function SongPageView({ page, canFeature = false }: { page: ArchiveSongPage; canFeature?: boolean }) {
     return (
         <Shell title={page.title} meta={S.takesCount(page.takes.length)} back>
             {page.takes.length === 0 ? (
@@ -251,6 +366,7 @@ export function SongPageView({ page }: { page: ArchiveSongPage }) {
                                         {S.openService}
                                     </Link>
                                 ) : null}
+                                {canFeature && !t.featured ? <FeatureButton take={t} /> : null}
                                 {t.mediaUrl ? <DownloadLink url={t.mediaUrl} title={t.title} /> : null}
                             </li>
                         )

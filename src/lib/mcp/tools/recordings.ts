@@ -298,6 +298,15 @@ export async function updateRecordingTool(
         }
 
         const status = args.status ?? before.status
+        // Service recording D2: an item whose boundaries changed stays held until the recorder has cut it again.
+        if (status === "live" && before.status !== "live" && (data.recut as { status?: unknown } | undefined)?.status === "pending") {
+            return richError(
+                "recut_pending",
+                `Recording '${recordingId}' is waiting for the recorder to cut it again; it can be set live after that.`,
+                { recordingId, errorCode: 409 },
+                "Try again once the new clip has arrived.",
+            )
+        }
         if (args.featured === true && status !== "live") {
             return richError(
                 "recording_not_playable",

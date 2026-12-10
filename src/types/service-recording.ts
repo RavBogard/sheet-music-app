@@ -297,6 +297,44 @@ export interface StoredRecorderAction {
     expireAt?: Date
 }
 
+/**
+ * Slice D2: a leader changed an item's boundaries on the review screen, so the
+ * recorder that cut it must cut the clip again. `recorders/{id}/recuts/{recordingId}`,
+ * server-only (the rules' default deny). One document per item: a newer edit
+ * replaces an open one and bumps `rev`. The only action is `recut`; the rest
+ * are ids and seconds the server checked. The recorder's handler (collect,
+ * cut, upload, ack) is a later slice; until then the request waits here.
+ */
+export const RECUT_ACTION = "recut" as const
+
+export interface StoredRecutRequest {
+    id: string
+    orgId: string
+    recorderId: string
+    action: typeof RECUT_ACTION
+    serviceRecordingId: string
+    recordingId: string
+    startSec: number
+    endSec: number
+    /** Bumped on every new edit of the same item; an ack names the rev it cut. */
+    rev: number
+    requestedBy: string
+    via: "app" | "mcp"
+    createdAt: string
+    status: RecorderItemStatus
+    /** Firestore TTL field (180 days); the lead enables the TTL policy. */
+    expireAt?: Date
+}
+
+/** On a service item (`recordings/{id}.recut`): a re-cut is waiting; the item stays held until it lands. */
+export interface RecordingRecut {
+    status: "pending"
+    startSec: number
+    endSec: number
+    rev: number
+    requestedAt: string
+}
+
 /** `recorders/{id}/audit/{auditId}`: server-only. One row per thing asked, refused, acked or expired. */
 export interface RecorderAuditRecord {
     id: string

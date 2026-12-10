@@ -132,6 +132,11 @@ async function deletePublic(db: Firestore, pub: string, serviceRecordingId: stri
     }
 }
 
+/** A clip whose boundaries a leader changed and the recorder has not cut again: the stored audio is the old cut, so it is never published. */
+function recutPending(r: Record<string, unknown>): boolean {
+    return (r.recut as { status?: unknown } | undefined)?.status === "pending"
+}
+
 export async function releaseServiceRecording(db: Firestore, serviceRecordingId: string, expectedOrg?: string): Promise<ReleaseOutcome> {
     const ref = db.collection(SERVICE_RECORDINGS).doc(serviceRecordingId)
     const snap = await ref.get()
@@ -172,7 +177,7 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
     const sources: Source[] = []
     for (const d of itemsSnap.docs) {
         const r = d.data() as Record<string, unknown>
-        if (r.orgId !== org || r.status !== "live") continue
+        if (r.orgId !== org || r.status !== "live" || recutPending(r)) continue
         const m = await recordingPrivateRef(db, d.id).get()
         const media = m.exists ? (m.data() as RecordingPrivateMedia) : null
         if (!media || media.orgId !== org || media.serviceRecordingId !== serviceRecordingId) continue
@@ -266,7 +271,7 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
             const dref = db.collection("recordings").doc(s.id) as unknown as DocumentReference
             const d = await tx.get(dref)
             const r = d.exists ? (d.data() as Record<string, unknown>) : null
-            if (!r || r.orgId !== org || r.serviceRecordingId !== serviceRecordingId || r.status !== "live") continue
+            if (!r || r.orgId !== org || r.serviceRecordingId !== serviceRecordingId || r.status !== "live" || recutPending(r)) continue
             if (typeof r.publicMedia === "string") oldLinks.push(r.publicMedia)
             if (badItems.has(s.id)) toHold.push({ ref: dref, r })
             else linked.push(s)
