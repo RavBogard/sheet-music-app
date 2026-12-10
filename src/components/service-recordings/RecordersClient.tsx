@@ -279,7 +279,7 @@ function RecorderRow(props: {
             ) : null}
 
             {mine ? (
-                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-background p-2" role="alertdialog" aria-label="Confirm" data-testid={`recorder-${r.id}-confirm`}>
+                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-background p-2" role="alertdialog" aria-label={S.confirmLabel} data-testid={`recorder-${r.id}-confirm`}>
                     <p className="text-[13px]">
                         {mine.kind === "revoke" ? S.revokeConfirm(r.name) : S.actionConfirm(S.action[mine.action] ?? mine.action, r.name)}
                     </p>

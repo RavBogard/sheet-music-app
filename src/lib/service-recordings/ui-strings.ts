@@ -66,6 +66,7 @@ export const S = {
     } as Record<string, string>,
     actionConfirm: (label: string, name: string) => `${label} on ${name}?`,
     actionYes: "Yes, do it",
+    confirmLabel: "Confirm",
     actionNo: "Cancel",
     actionSent: (label: string) => `${label} requested. The recorder picks it up soon.`,
     actionRefused: "The recorder cannot do that now.",
