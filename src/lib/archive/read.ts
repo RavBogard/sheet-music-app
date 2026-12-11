@@ -130,7 +130,7 @@ async function ledByOf(db: Firestore, orgId: string, setlistId: unknown): Promis
     return str(d.rabbi)
 }
 
-function itemOf(
+export function itemOf(
     id: string,
     d: Doc,
     viewer: ArchiveViewer,

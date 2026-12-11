@@ -27,6 +27,26 @@ function pdfjsVersion(): string {
   return ''
 }
 
+// Headers every route carries. X-Frame-Options is added per rule below: DENY
+// everywhere except the embed pages (service recording E).
+// C5D-003: Content-Security-Policy is emitted per-request from `src/proxy.ts`
+// so each response carries a unique script-src nonce paired with
+// `'strict-dynamic'`. Setting it here too would produce two CSP headers
+// (browsers enforce the intersection) and the static one would override the nonce.
+const SECURITY_HEADERS = [
+  { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  {
+    key: 'Strict-Transport-Security',
+    value: 'max-age=31536000; includeSubDomains',
+  },
+  {
+    key: 'Permissions-Policy',
+    value: 'camera=(), microphone=(self), geolocation=(), payment=()',
+  },
+];
+
 const nextConfig: NextConfig = {
   turbopack: {},
   // 2026-11-29: Vercel's build OOM. With Sentry configured (Vercel only),
@@ -135,26 +155,17 @@ const nextConfig: NextConfig = {
         headers: [{ key: 'Cache-Control', value: 'public, max-age=604800, stale-while-revalidate=86400' }],
       },
       {
-        source: '/(.*)',
-        headers: [
-          { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
-          { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
-          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          // C5D-003: Content-Security-Policy is emitted per-request from
-          // `src/proxy.ts` so each response carries a unique script-src
-          // nonce paired with `'strict-dynamic'`. Setting it here too
-          // would produce two CSP headers (browsers enforce the
-          // intersection) and the static one would override the nonce.
-          {
-            key: 'Strict-Transport-Security',
-            value: 'max-age=31536000; includeSubDomains',
-          },
-          {
-            key: 'Permissions-Policy',
-            value: 'camera=(), microphone=(self), geolocation=(), payment=()',
-          },
-        ],
+        // Every route except the embed pages: no framing at all.
+        source: '/((?!embed/).*)',
+        headers: [{ key: 'X-Frame-Options', value: 'DENY' }, ...SECURITY_HEADERS],
+      },
+      {
+        // Service recording E: the Archive's embed pages are the ONLY routes that may be
+        // framed, and only by the tenant's own allowed origins. They carry no
+        // X-Frame-Options (it cannot name an allowed origin); the proxy sends their
+        // `Content-Security-Policy: frame-ancestors <origins>` (src/proxy.ts).
+        source: '/embed/:path*',
+        headers: SECURITY_HEADERS,
       },
     ];
   },

@@ -8,6 +8,7 @@ import { getHostList } from '@/lib/org/host-list-client'
 import { noSuchSiteResponse, startingUpResponse } from '@/lib/org/no-such-site'
 import { tenantRoleFromClaims } from '@/lib/org/membership-types'
 import { isCrcOnlyPath } from '@/lib/org/crc-only-routes'
+import { embedFrameAncestors } from '@/lib/org/embed-origins'
 
 // Base64Url decode for Edge Runtime without Buffer
 function decodeJwtPayload(token: string) {
@@ -124,9 +125,12 @@ const publicExactRoutes = [
 //                  members-only tenant (Brothers Lazaroff) unless a member is signed in,
 //                  so a signed-out visit is never redirected to /login (that would confirm
 //                  the page exists). Public here only means "reaches the page".
+// /embed/*      — the Archive's embed pages (service recording E): bare pages for an iframe
+//                  on the congregation's site; each answers 404 itself unless the tenant has
+//                  public recordings and an allowed embedding origin.
 // /media/*      — released service-recording audio: a redirect to the public
 //                  bucket (podcast apps and embeds carry no session).
-const publicPrefixes = ['/perform', '/qr', '/.well-known', '/invite', '/listen/', '/rehearse/', '/opengraph-image', '/twitter-image', '/stage/s/', '/media/', '/archive/']
+const publicPrefixes = ['/perform', '/qr', '/.well-known', '/invite', '/listen/', '/rehearse/', '/opengraph-image', '/twitter-image', '/stage/s/', '/media/', '/archive/', '/embed/']
 
 // Vestigial paths — these used to be the catch-all defaults the proxy
 // matcher couldn't avoid, and Next.js answered them with either a 307→/login
@@ -221,8 +225,12 @@ export async function proxy(request: NextRequest) {
     // Attach CSP + Permissions-Policy boundary headers to any response we
     // return. (HSTS / COOP / X-Frame-Options / Referrer-Policy /
     // X-Content-Type-Options are still set statically in next.config.ts.)
+    // Service recording E: the embed pages are the one place that may be framed, and
+    // only by the tenant's own allowed origins (none: 'none'). Every other route's
+    // policy is unchanged (X-Frame-Options DENY comes from next.config.ts).
+    const responseCsp = pathname.startsWith('/embed/') ? `${cspHeader}; ${embedFrameAncestors(orgId)}` : cspHeader
     const withSecurityHeaders = (response: NextResponse) => {
-        response.headers.set('Content-Security-Policy', cspHeader)
+        response.headers.set('Content-Security-Policy', responseCsp)
         return response
     }
 

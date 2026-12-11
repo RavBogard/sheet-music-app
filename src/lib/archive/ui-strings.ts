@@ -113,4 +113,18 @@ export const S = {
     makeFeatured: "Make featured",
     makeFeaturedOf: (when: string) => `Make the take from ${when} the featured take`,
     featureFailed: "Could not change the featured take. Try again.",
+
+    // Slice E: feeds, embeds and the embed snippet.
+    feedServiceDescription: (name: string, date: string) => `${name}, ${date}. The whole service.`,
+    feedSermonDescription: (title: string, service: string, date: string) => `${title}. From ${service}, ${date}.`,
+    feedBneiMitzvahDescription: (date: string) => `A B'nei Mitzvah teaching from ${date}.`,
+    feedLinkTitle: (name: string) => `${name} (podcast feed)`,
+    oembedLinkTitle: (name: string) => `${name} (embed)`,
+    embedTitle: (name: string) => `${name} (from the archive)`,
+    embedCodeButton: "Copy embed code",
+    embedCodeCopied: "Embed code copied",
+    embedCodeFailed: "Could not copy. Select the code and copy it.",
+    embedCodeLabel: "Embed code",
+    embedOpenArchive: "Open in the archive",
+    embedNoAudio: "This audio is not available.",
 } as const
