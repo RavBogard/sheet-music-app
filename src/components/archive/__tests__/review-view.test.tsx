@@ -36,6 +36,7 @@ const base: ReviewItem = {
     trackId: "t2",
     songId: "song-lecha",
     recutPending: false,
+    recutFailed: false,
 }
 
 const page = (items: ReviewItem[]): ReviewPage => ({

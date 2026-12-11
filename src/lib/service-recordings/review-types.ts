@@ -19,6 +19,8 @@ export interface ReviewItem {
     songId: string | null
     /** A boundary change is waiting for the recorder to cut the clip again; the item cannot be released until then. */
     recutPending: boolean
+    /** The recorder gave up cutting the pending edit (it is still held); a new edit asks again. */
+    recutFailed: boolean
 }
 
 /** A row of the service's own setlist, offered as a new name for a take. */

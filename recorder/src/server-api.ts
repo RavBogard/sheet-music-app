@@ -7,6 +7,8 @@ import type {
     ManifestAnswer,
     PairResponse,
     RecorderConfigResponse,
+    RecorderRecut,
+    RecutReportBody,
     ServiceManifest,
     SessionStartBody,
     SessionUpdateBody,
@@ -36,6 +38,8 @@ export interface HeartbeatAnswer {
     ok: boolean
     /** Server time (ISO, ms precision); used for the clock check. */
     at: string
+    /** Open re-cuts for this recorder (untrusted: checked before use). Absent from an older app. */
+    recuts?: RecorderRecut[]
 }
 
 export interface ServerApi {
@@ -46,6 +50,8 @@ export interface ServerApi {
     uploadSession(body: UploadSessionBody): Promise<ApiResult<{ sessionUri: string }>>
     uploadComplete(body: UploadTargetBody): Promise<ApiResult<{ ok: true; object: string; already?: boolean }>>
     ack(body: AckBody): Promise<ApiResult<{ ok: true; status: string }>>
+    /** POST /api/recorder/recut: a re-cut is done (its clip uploaded) or failed. `stale` = a newer edit replaced it. */
+    recut(body: RecutReportBody): Promise<ApiResult<{ ok: true; status: string; stale?: boolean; already?: boolean }>>
     logs(body: LogsBody): Promise<ApiResult<{ ok: true; stored: number; kept: number }>>
     /** GET /api/recorder/brief?service=<id>. 404 = no brief (process without a setlist). The body is untrusted: `process/brief.ts` validates it. */
     brief(serviceRecordingId: string): Promise<ApiResult<unknown>>
@@ -142,6 +148,9 @@ export class HttpServerApi implements ServerApi {
     }
     ack(body: AckBody) {
         return this.call<{ ok: true; status: string }>("POST", "/api/recorder/ack", body)
+    }
+    recut(body: RecutReportBody) {
+        return this.call<{ ok: true; status: string; stale?: boolean; already?: boolean }>("POST", "/api/recorder/recut", body)
     }
     logs(body: LogsBody) {
         return this.call<{ ok: true; stored: number; kept: number }>("POST", "/api/recorder/logs", body)

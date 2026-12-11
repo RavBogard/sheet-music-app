@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { Agent } from "../agent"
 import type { AnalysisRunner } from "../process/analysis-worker"
 import { Processor } from "../process/processor"
+import { Recutter } from "../process/recut"
 import type { ProcessRunner } from "../process/runner"
 import { NoneTranscriber, type Transcriber } from "../process/transcript"
 import { parseConfig, type LocalConfig } from "../config"
@@ -24,7 +25,9 @@ import type {
     ManifestAnswer,
     RecorderAction,
     RecorderConfigResponse,
+    RecorderRecut,
     RecorderRequest,
+    RecutReportBody,
     ServiceManifest,
     SessionStartBody,
     SessionUpdateBody,
@@ -100,7 +103,19 @@ export class FakeServer implements ServerApi {
         for (const t of [body.recordingOrgId, body.nextRecordingOrgId]) if (typeof t === "string" && !listed.includes(t)) return err(400, "tenant_not_allowed")
         this.heartbeats.push(JSON.parse(JSON.stringify(body)))
         this.events.push(`heartbeat:${body.recording}`)
-        return ok({ ok: true, at: new Date(this.now() + this.skewMs).toISOString() })
+        return ok({ ok: true, at: new Date(this.now() + this.skewMs).toISOString(), recuts: body.recording ? [] : this.recuts })
+    }
+
+    /** Open re-cuts handed out in the heartbeat answer. */
+    recuts: RecorderRecut[] = []
+    recutReports: RecutReportBody[] = []
+    recutAnswer: (b: RecutReportBody) => ApiResult<{ ok: true; status: string; stale?: boolean }> = (b) => ok({ ok: true as const, status: b.status === "done" ? "done" : "open" })
+    async recut(body: RecutReportBody) {
+        const g = this.gate<{ ok: true; status: string; stale?: boolean }>()
+        if (g) return g
+        this.recutReports.push(body)
+        this.events.push(`recut:${body.recordingId}:${body.rev}:${body.status}`)
+        return this.recutAnswer(body)
     }
 
     async startSession(body: SessionStartBody) {
@@ -346,6 +361,7 @@ export interface Rig {
     log: Logger
     uploader: Uploader
     processor: Processor | null
+    recutter: Recutter | null
     agent: Agent
     config: LocalConfig
     /** A fresh agent on the same disk (a restart). */
@@ -375,7 +391,8 @@ export function makeRig(opts: { start?: number; dataDir?: string; config?: Recor
         shouldPause: () => !!agent?.active(),
     })
     const processor = opts.runner && config.process ? new Processor({ config, clock, api: server, runner: opts.runner, platform, log, uploader, transcriber: opts.transcriber ?? new NoneTranscriber(), mayRun: () => agent?.mayProcess() ?? false, analysisRunner: opts.analysisRunner }) : null
-    agent = new Agent({ config, clock, api: server, reaper, sound, platform, log, uploader, processor, updater: null, version: opts.version ?? "1.0.0", installDir: null })
+    const recutter = opts.runner && config.process ? new Recutter({ config, clock, api: server, runner: opts.runner, log, uploader, localFor: (id) => agent?.recutSourceFor(id) ?? null, mayRun: () => agent?.mayRecut() ?? false }) : null
+    agent = new Agent({ config, clock, api: server, reaper, sound, platform, log, uploader, processor, recutter, updater: null, version: opts.version ?? "1.0.0", installDir: null })
     const rig: Rig = {
         clock,
         server,
@@ -386,6 +403,7 @@ export function makeRig(opts: { start?: number; dataDir?: string; config?: Recor
         log,
         uploader,
         processor,
+        recutter,
         agent,
         config,
         restart: () => makeRig({ ...opts, start: clock.now(), dataDir, server }),

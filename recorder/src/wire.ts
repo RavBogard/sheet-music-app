@@ -124,6 +124,9 @@ export interface UploadTargetBody {
     channel?: number
     part?: number
     ext: string
+    /** A re-cut clip (both or neither): the item and the request's rev. The app names the object. */
+    recordingId?: string
+    rev?: number
 }
 
 export interface UploadSessionBody extends UploadTargetBody {
@@ -153,6 +156,31 @@ export const MAX_PART = 999
 export const SELF_CHECK_ITEMS_MAX = 32
 export const SELF_CHECK_DETAIL_MAX = 200
 export const ACK_MESSAGE_MAX = 500
+
+// ── Re-cuts: a leader moved an item's start/end; the box cuts its clip again ──
+
+export const RECUT_STATUSES = ["done", "failed"] as const
+export type RecutReportStatus = (typeof RECUT_STATUSES)[number]
+/** The app marks a re-cut failed after this many `failed` reports. */
+export const RECUT_MAX_FAILURES = 5
+export const MAX_RECUT_REV = 999_999
+
+/** An open re-cut in the heartbeat answer: ids and seconds only (untrusted; `process/recut.ts` checks it). */
+export interface RecorderRecut {
+    recordingId: string
+    serviceRecordingId: string
+    startSec: number
+    endSec: number
+    rev: number
+}
+
+/** POST /api/recorder/recut. */
+export interface RecutReportBody {
+    recordingId: string
+    rev: number
+    status: RecutReportStatus
+    message?: string
+}
 
 /** `today.json`, only the fields the agent reads. */
 export interface TodayService {

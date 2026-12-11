@@ -9,6 +9,7 @@ import { Logger } from "./logger"
 import { NodePlatform, RESTART_AUDIO_FLAG, RestartWatch, controlDir } from "./platform"
 import { analysisWorkerMain, isAnalysisWorker, workerRunner } from "./process/analysis-worker"
 import { Processor } from "./process/processor"
+import { Recutter } from "./process/recut"
 import { ExecRunner } from "./process/runner"
 import { NoneTranscriber, WhisperCppTranscriber, type Transcriber } from "./process/transcript"
 import { OscReaperDriver } from "./reaper"
@@ -123,7 +124,8 @@ async function build(c: LocalConfig) {
     const runner = new ExecRunner()
     const transcriber: Transcriber = c.process?.transcript.engine === "whisper" ? new WhisperCppTranscriber(c.process.transcript, runner) : new NoneTranscriber()
     const processor = c.process ? new Processor({ config: c, clock, api, runner, platform, log, uploader, transcriber, mayRun: () => agent?.mayProcess() ?? false, analysisRunner: workerRunner(__filename) }) : null
-    agent = new Agent({ config: c, clock, api, reaper, sound: new UnavailableSoundSource(), platform, log, uploader, processor, updater, version: VERSION, installDir })
+    const recutter = c.process ? new Recutter({ config: c, clock, api, runner, log, uploader, localFor: (id) => agent?.recutSourceFor(id) ?? null, mayRun: () => agent?.mayRecut() ?? false }) : null
+    agent = new Agent({ config: c, clock, api, reaper, sound: new UnavailableSoundSource(), platform, log, uploader, processor, recutter, updater, version: VERSION, installDir })
     return { agent, log, api, reaper, store, refreshToken: async () => (token = await store.read().catch(() => null)) }
 }
 

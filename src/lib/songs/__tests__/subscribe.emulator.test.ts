@@ -187,7 +187,9 @@ describe('v60-09-01 subscribeSongsLibrary (real Firestore emulator)', () => {
         unsubscribe()
     })
 
-    it('unsubscribe stops further Dexie writes', async () => {
+    // retry: the emulator now and then answers an admin write with gRPC UNKNOWN (seen in CI 2026-12-11);
+    // that is the emulator, not the subscription under test.
+    it('unsubscribe stops further Dexie writes', { retry: 2 }, async () => {
         await adminDb.collection('songs').doc('foo').set({
             title: 'Before',
             normalizedTitle: 'before',

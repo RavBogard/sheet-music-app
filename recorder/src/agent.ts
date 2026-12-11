@@ -13,6 +13,7 @@ import { diskNeeded, runSelfCheck } from "./self-check"
 import type { ServerApi } from "./server-api"
 import { SILENCE_PEAK, type SoundSource } from "./sound"
 import type { ProcessJob, Processor } from "./process/processor"
+import { RECUT_EVERY_MS, RECUT_QUIET_BEFORE_MS, type Recutter } from "./process/recut"
 import { mayUploadNow } from "./upload-policy"
 import type { Uploader } from "./uploader"
 import type { Updater } from "./updater"
@@ -133,6 +134,8 @@ export interface AgentDeps {
     uploader: Uploader
     /** After-the-service processing; absent or null when the site has no `process` config. */
     processor?: Processor | null
+    /** Re-cuts a leader asked for on the review screen; absent or null without processing. */
+    recutter?: Recutter | null
     updater: Updater | null
     version: string
     installDir: string | null
@@ -365,6 +368,7 @@ export class Agent {
         if (this.due("disk", DISK_EVERY_MS)) await this.diskGuard()
         this.kickUploader()
         if (this.due("process", PROCESS_EVERY_MS)) this.kickProcessor()
+        if (this.due("recut", RECUT_EVERY_MS)) this.kickRecutter()
         if (this.d.updater && cfg.autoUpdate && this.due("update", UPDATE_EVERY_MS)) await this.autoUpdate()
     }
 
@@ -467,8 +471,9 @@ export class Agent {
     }
 
     async beginRecording(dcs: StartDecision): Promise<void> {
-        // Processing never competes with a recording: stop its running child now; the step is redone later.
+        // Processing and re-cuts never compete with a recording: stop their running child now; the step is redone later.
         this.d.processor?.yield()
+        this.d.recutter?.yield()
         const now = this.now()
         const cfg = this.d.config
         const eventDate = dcs.eventDate ?? localDate(now, cfg.timeZone)
@@ -778,6 +783,8 @@ export class Agent {
         }
         this.hbDirty = false
         if (sc === this.pendingSelfCheck) this.pendingSelfCheck = null
+        // Untrusted: the recutter checks every id and number. Never collected while recording.
+        if (!this.active()) this.d.recutter?.offer(res.data?.recuts)
         const serverAt = Date.parse(res.data?.at ?? "")
         if (Number.isFinite(serverAt)) {
             this.offsetSamples = [...this.offsetSamples, serverAt - (sent + got) / 2].slice(-3)
@@ -856,7 +863,31 @@ export class Agent {
     }
 
     /** Processing may run: no recording, and not in the quiet half hour before the next one (the upload rule). */
-    mayProcess = (): boolean => !this.active() && !this.rebooting && this.mayUpload("mix", this.now())
+    mayProcess = (): boolean => !this.active() && !this.rebooting && !this.d.recutter?.busy && this.mayUpload("mix", this.now())
+
+    /** A re-cut may run: no recording, none due within 15 minutes, no processing running, not restarting. */
+    mayRecut = (): boolean => {
+        if (this.active() || this.rebooting || this.d.processor?.busy) return false
+        const next = this.next()
+        return !(next && next.at - this.now() < RECUT_QUIET_BEFORE_MS)
+    }
+
+    /** The local recording whose processing posted this service's manifest (its master is the re-cut source). */
+    recutSourceFor = (serviceRecordingId: string): { localId: string; tenant: string } | null => {
+        const r = this.state.recordings.find((x) => x.serviceRecordingId === serviceRecordingId && x.processed === "posted" && !x.pruned && LOCAL_ID_RE.test(x.localId))
+        return r ? { localId: r.localId, tenant: r.tenant } : null
+    }
+
+    private kickRecutter(): void {
+        const r = this.d.recutter
+        if (!r) return
+        if (!this.mayRecut()) {
+            r.yield()
+            return
+        }
+        if (r.busy) return
+        void r.tick().catch((err) => this.d.log.machine(`re-cut stopped: ${(err as Error).message.slice(0, 160)}`))
+    }
 
     private kickProcessor(): void {
         const p = this.d.processor

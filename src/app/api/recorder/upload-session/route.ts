@@ -11,11 +11,13 @@ import {
     requireRecorderTenant,
 } from "@/lib/service-recordings/device-auth"
 import { KIND_POLICY, contentTypeFor, objectPath, targetName, targetProblem } from "@/lib/service-recordings/media"
+import { recutUploadRefusal } from "@/lib/service-recordings/recut"
 import { privateMediaBucket, startResumableUpload, statObject } from "@/lib/service-recordings/storage"
 import { PENDING_UPLOADS, SERVICE_RECORDINGS, nowIso, stemRef } from "@/lib/service-recordings/store"
 import {
     CRC32C_RE,
     MAX_UPLOAD_RECORDS_PER_SESSION,
+    RECUT_UPLOAD_STATES,
     SHA256_RE,
     TargetFields,
     UPLOADABLE_STATES,
@@ -52,6 +54,12 @@ const Body = z
  * has MAX_UPLOAD_RECORDS_PER_SESSION upload records (429). A pending record
  * that never finished (same extension, object absent) is replaced, so a
  * recorder that lost its session URI can ask again.
+ *
+ * A re-cut clip (slice E) also names `recordingId` and `rev`: only for the
+ * recorder's own OPEN re-cut request of that item at exactly that rev (404
+ * otherwise, so a stale rev is dropped), with `part` the item's number, and
+ * only once the service is processed or released. Its object gets a new name
+ * carrying the rev (`clip/clip-p003-r002.mp3`), never the first cut's.
  */
 export async function POST(req: NextRequest) {
     const authed = await authenticateRecorder(req)
@@ -67,7 +75,9 @@ export async function POST(req: NextRequest) {
     const refused = await requireRecorderTenant(recorder, b.tenant)
     if (refused) return refused
 
-    const target = { kind: b.kind, channel: b.channel, part: b.part, ext: b.ext }
+    const isRecut = b.recordingId !== undefined || b.rev !== undefined
+    if (isRecut && (b.recordingId === undefined || b.rev === undefined || b.kind !== "clip")) return deviceError("invalid_body", 400)
+    const target = { kind: b.kind, channel: b.channel, part: b.part, ext: b.ext, ...(isRecut ? { rev: b.rev } : {}) }
     const problem = targetProblem(target)
     if (problem) return deviceError(problem, 400)
     const policy = KIND_POLICY[b.kind]
@@ -80,7 +90,10 @@ export async function POST(req: NextRequest) {
     const sessionSnap = await db.collection(SERVICE_RECORDINGS).doc(b.serviceRecordingId).get()
     const session = sessionSnap.exists ? (sessionSnap.data() as ServiceRecording) : null
     if (!session || session.recorderId !== recorder.id || session.orgId !== b.tenant) return deviceError("not_found", 404)
-    if (!UPLOADABLE_STATES.has(session.state)) return deviceError("state_locked", 409)
+    if (isRecut) {
+        if (await recutUploadRefusal(db, recorder.id, b.tenant, b.serviceRecordingId, b.recordingId!, b.rev!, b.part)) return deviceError("not_found", 404)
+        if (!RECUT_UPLOAD_STATES.has(session.state)) return deviceError("state_locked", 409)
+    } else if (!UPLOADABLE_STATES.has(session.state)) return deviceError("state_locked", 409)
 
     const object = objectPath(session.orgId, b.serviceRecordingId, target)
     const uploadId = pendingUploadId(b.serviceRecordingId, target)
@@ -134,6 +147,7 @@ export async function POST(req: NextRequest) {
         contentType,
         storageClass: policy.storageClass,
         createdAt: nowIso(),
+        ...(isRecut ? { recordingId: b.recordingId, rev: b.rev } : {}),
     }
     const sessionRef = db.collection(SERVICE_RECORDINGS).doc(b.serviceRecordingId)
     const saved = await db.runTransaction(async (tx) => {

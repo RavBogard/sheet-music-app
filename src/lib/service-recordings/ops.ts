@@ -121,7 +121,7 @@ function newId(prefix: "rq" | "ra"): string {
 
 const retention = (now: number) => new Date(now + RETENTION_MS)
 
-function auditRow(recorderId: string, now: number, row: Omit<RecorderAuditRecord, "id" | "recorderId" | "at" | "expireAt">): RecorderAuditRecord {
+export function auditRow(recorderId: string, now: number, row: Omit<RecorderAuditRecord, "id" | "recorderId" | "at" | "expireAt">): RecorderAuditRecord {
     // Sortable by time: au-<epoch ms, 15 digits>-<random>.
     const id = `au-${String(now).padStart(15, "0")}-${randomBytes(4).toString("hex")}`
     return { id, recorderId, at: new Date(now).toISOString(), expireAt: retention(now), ...row }

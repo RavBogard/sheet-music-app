@@ -13,7 +13,7 @@ import {
 import { objectPath, targetName, targetProblem } from "@/lib/service-recordings/media"
 import { deleteObject, privateMediaBucket, statObject } from "@/lib/service-recordings/storage"
 import { PENDING_UPLOADS, SERVICE_RECORDINGS, nowIso, stemRef } from "@/lib/service-recordings/store"
-import { TargetFields, UPLOADABLE_STATES, pendingUploadId } from "@/lib/service-recordings/upload"
+import { RECUT_UPLOAD_STATES, TargetFields, UPLOADABLE_STATES, pendingUploadId } from "@/lib/service-recordings/upload"
 import type {
     PendingServiceUpload,
     ServiceMediaObject,
@@ -35,6 +35,10 @@ const Body = z.object(TargetFields).strict()
  * a mismatch it deletes the object and the pending record and answers 422, so
  * the recorder can start that upload again. A repeat after success answers
  * the same result and writes nothing.
+ *
+ * A re-cut clip (slice E) names the same `recordingId` and `rev` it was
+ * started with; it is taken while the service is processed or released and
+ * is only recorded here (an extra). /api/recorder/recut points the item at it.
  */
 export async function POST(req: NextRequest) {
     const authed = await authenticateRecorder(req)
@@ -49,7 +53,9 @@ export async function POST(req: NextRequest) {
 
     const refused = await requireRecorderTenant(recorder, b.tenant)
     if (refused) return refused
-    const target = { kind: b.kind, channel: b.channel, part: b.part, ext: b.ext }
+    const isRecut = b.recordingId !== undefined || b.rev !== undefined
+    if (isRecut && (b.recordingId === undefined || b.rev === undefined || b.kind !== "clip")) return deviceError("invalid_body", 400)
+    const target = { kind: b.kind, channel: b.channel, part: b.part, ext: b.ext, ...(isRecut ? { rev: b.rev } : {}) }
     const problem = targetProblem(target)
     if (problem) return deviceError(problem, 400)
     if (!privateMediaBucket()) return deviceError("storage_not_configured", 503)
@@ -65,7 +71,7 @@ export async function POST(req: NextRequest) {
     const pendingSnap = await pendingRef.get()
     const pending = pendingSnap.exists ? (pendingSnap.data() as PendingServiceUpload) : null
     // The pending record must be this recorder's, for this tenant, for exactly this object.
-    if (!pending || pending.recorderId !== recorder.id || pending.orgId !== b.tenant || pending.object !== object) {
+    if (!pending || pending.recorderId !== recorder.id || pending.orgId !== b.tenant || pending.object !== object || (isRecut && (pending.recordingId !== b.recordingId || pending.rev !== b.rev))) {
         return deviceError("not_found", 404)
     }
     if (pending.completedAt) return deviceJson({ ok: true, kind: b.kind, object, already: true })
@@ -103,7 +109,7 @@ export async function POST(req: NextRequest) {
             const fresh = freshSnap.exists ? (freshSnap.data() as ServiceRecording) : null
             // The session may have been failed, released or removed since the upload began.
             if (!fresh || fresh.recorderId !== recorder.id || fresh.orgId !== b.tenant) return "missing" as const
-            if (!UPLOADABLE_STATES.has(fresh.state)) return "locked" as const
+            if (!(isRecut ? RECUT_UPLOAD_STATES : UPLOADABLE_STATES).has(fresh.state)) return "locked" as const
             const counts = fresh.counts ?? { stems: 0, bytes: 0 }
             const patch: Record<string, unknown> = { updatedAt: completedAt }
             if (b.kind === "stem") {

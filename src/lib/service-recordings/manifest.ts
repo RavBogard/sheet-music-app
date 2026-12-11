@@ -6,7 +6,7 @@ import { z } from "zod"
 import { S as ARCHIVE_WORDS } from "@/lib/archive/ui-strings"
 import { releaseRuleOnFor } from "@/lib/org/config-code"
 import { cleanTitle, loadServiceSetlist, type ServiceSetlist } from "@/lib/service-recordings/brief"
-import { MAX_CHANNEL, SERVICE_RECORDING_ID_RE } from "@/lib/service-recordings/media"
+import { MAX_CHANNEL, SERVICE_ITEM_ID_RE, SERVICE_RECORDING_ID_RE } from "@/lib/service-recordings/media"
 import { logger } from "@/lib/logger"
 import { unpublishItem } from "@/lib/service-recordings/release"
 import { SERVICE_RECORDINGS, STEMS, humanEdited, nowIso, recordingPrivateRef } from "@/lib/service-recordings/store"
@@ -162,7 +162,7 @@ const MANIFEST_STATES: ReadonlySet<ServiceRecordingState> = new Set(["recording"
 export function serviceItemId(serviceRecordingId: string, index: number): string {
     return `${serviceRecordingId}-i${String(index + 1).padStart(3, "0")}`
 }
-export const SERVICE_ITEM_ID_RE = /^srec-[a-f0-9]{20}-i\d{3}$/
+export { SERVICE_ITEM_ID_RE }
 
 export function serviceItemIngestKey(serviceRecordingId: string, index: number): string {
     return `svc:${serviceRecordingId}:${index + 1}`
