@@ -146,3 +146,11 @@ Not confirmed by the research (carried into the plan as checks)
 - Daniel's rulings by popup (2026-12-11): B'nei Mitzvah teachings stay OUT of the podcast feed; review-screen state words are "Public / Needs review / Hidden"; the channel list is called "Stems"; a leader may release a clip that matched no setlist row, with a typed title.
 - GATE: on Brothers Lazaroff the first state word reads "Members", not "Public" — proceeded because released items there are members-only and the word must stay true; Daniel was told and can overrule.
 - Started on branch `service-recording/wording`: those four rulings in one PR.
+
+## Daniel's four rulings merged (2026-12-11)
+
+- Merged as `fce2326c` (PR #121): the teachings feed carries sermons only; state words "Public" (crc) / "Members" (Brothers Lazaroff) / "Needs review" / "Hidden", stored values unchanged; the channel list is "Stems"; a leader can give a take that matched no setlist row a typed title (the review `rename` action), stored with a `titleTyped` marker and no song, and Release refuses such a take until it has a title or a row (409 `needs_title`). Review found no blocker and no leak.
+- Fixed by the lead from that review: a second manifest keeps the chapter (title, row, start) of an item a person edited; release reads each item's song inside the transaction, so a take unlinked meanwhile is never stored featured.
+- GATE: the typed title reuses `rename` rather than a new action, and the release guard sits in the review action, not `release.ts` — proceeded because the manifest already never stores the box's title for an unmatched take.
+- Left open (nits): a title made only of zero-width characters passes the guard (leaders only); CRC reads "Public" for an approved item while the release rule is off (the "appears once release is switched on" note covers it); MCP `update_recording` cannot type a title, and can still set an untitled unmatched take live (it shows as "Untitled take"; true before this change); untitled teachings have no release guard.
+- All flags are still off for both tenants. Next: the small follow-ups (update signing, storage expiry policy, preview env vars), then the booth computer, which Daniel said comes last.
