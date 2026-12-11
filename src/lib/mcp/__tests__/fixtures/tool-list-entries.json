@@ -5304,6 +5304,26 @@
    "annotations/openWorldHint": false,
    "annotations/idempotentHint": true
   },
+  "34a7f72f2ef1fd043d16193ab65a4358963ccec5e7488d137517be6a6d554579": {
+   "name": "release_processed_services",
+   "title": "Release processed service recordings",
+   "description": "sha256:bab2f5e85654d14d",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties/limit/description": "At most this many services, oldest first. Default and maximum 50.",
+   "inputSchema/properties/limit/type": "integer",
+   "inputSchema/properties/limit/minimum": 1,
+   "inputSchema/properties/limit/maximum": 50,
+   "inputSchema/properties/dryRun/description": "sha256:27744f049a146efc",
+   "inputSchema/properties/dryRun/type": "boolean",
+   "inputSchema/properties/force/description": "Required for a real run. Pair with `dryRun: false`.",
+   "inputSchema/properties/force/type": "boolean",
+   "annotations/title": "Release processed service recordings",
+   "annotations/readOnlyHint": false,
+   "annotations/destructiveHint": false,
+   "annotations/openWorldHint": false,
+   "annotations/idempotentHint": true
+  },
   "7734a053760be4b13935abe438d308d22f0597d6064de88fefabb92493ab0788": {
    "name": "flag_bond",
    "title": "Flag a row for review",
@@ -7659,6 +7679,10 @@
    {
     "name": "apply_recording_tempos",
     "sha": "b20380cf4eecb6ff19700c1e79a1c5beb29e88ee7311385bfc7256729aea7639"
+   },
+   {
+    "name": "release_processed_services",
+    "sha": "34a7f72f2ef1fd043d16193ab65a4358963ccec5e7488d137517be6a6d554579"
    },
    {
     "name": "flag_bond",

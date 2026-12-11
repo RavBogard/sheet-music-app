@@ -293,8 +293,12 @@ function ItemRow({ item, page, draft, selected, busy, note, onSelect, onPlay, on
                 </span>
             </div>
             {item.recutPending ? (
-                <p className="mt-1 text-xs text-muted-foreground" data-testid="review-recut">
-                    {S.recutPending}
+                <p
+                    className={cn("mt-1 text-xs", item.recutFailed ? "text-destructive" : "text-muted-foreground")}
+                    data-testid="review-recut"
+                    data-recut={item.recutFailed ? "failed" : "pending"}
+                >
+                    {item.recutFailed ? S.recutFailed : S.recutPending}
                 </p>
             ) : null}
             {note ? (

@@ -159,6 +159,7 @@ import { setStandingChoiceTool, clearStandingChoiceTool } from "./standing"
 import { setPartPresetTool, listPartPresetsTool } from "./part-presets"
 import { listRecordingsTool, updateRecordingTool } from "./recordings"
 import { applyRecordingTemposTool } from "./recording-tempos"
+import { RELEASE_PROCESSED_MAX, releaseProcessedServicesTool } from "./release-processed"
 import { draftServiceTool, createSetlistFromDraftTool } from "./draft-service"
 import { addOpenItemTool, resolveOpenItemTool } from "./open-items"
 import { readBackSetlistTool } from "./read-back-setlist"
@@ -946,6 +947,21 @@ export function registerReadTools(server: McpServer): void {
         },
         async (args, extra) =>
             jsonResult(await applyRecordingTemposTool(uidFrom(extra), args, orgFrom(extra))),
+    )
+
+    server.registerTool(
+        "release_processed_services",
+        {
+            description:
+                `Release this organization's service recordings that finished processing while release was switched off (state processed), oldest first, at most ${RELEASE_PROCESSED_MAX} a call. For each it reports what a release publishes: live items, held, hidden and pending re-cut items (held, hidden and pending re-cut items are never published), and whether the whole-service mix goes out (public, members or none). On a members-only organization nothing is made public. A real run releases them one at a time and says for each whether it was released and why not. With release switched off for the organization, nothing is published and the answer says so. Use only when the person asks to release the waiting services. Admin / band_leader. Tenant-scoped. F-05: \`dryRun\` defaults true and writes nothing; a real run needs \`dryRun: false, force: true\`. Returns \`{ok, dryRun, applied, ruleOn, release:'auto'|'members', total, remaining, message?, released?, services:[{serviceRecordingId, name, eventDate, visibility, items:{live, liveWithoutAudio, held, hidden, pendingRecut}, mix, released?, reason?}]}\`.`,
+            inputSchema: {
+                limit: z.number().int().min(1).max(RELEASE_PROCESSED_MAX).optional().describe(`At most this many services, oldest first. Default and maximum ${RELEASE_PROCESSED_MAX}.`),
+                dryRun: z.boolean().optional().describe("When true (default), report without writing. F-05 standing rule: dryRun does NOT require force."),
+                force: z.boolean().optional().describe("Required for a real run. Pair with `dryRun: false`."),
+            },
+        },
+        async (args, extra) =>
+            jsonResult(await releaseProcessedServicesTool(uidFrom(extra), args, orgFrom(extra))),
     )
 
     server.registerTool(

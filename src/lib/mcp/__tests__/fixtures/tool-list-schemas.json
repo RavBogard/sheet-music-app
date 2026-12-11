@@ -265,9 +265,10 @@
     }
   },
   "ops": {
-    "list": "8e887387005feaba4d038f27d7e557234aaac430f71378257e0e2813fb3e0e16",
+    "list": "c2126d7a027bf0cd7408982562579ac8a10354a722c462efb73f1fb1df9776b2",
     "tools": {
       "apply_recording_tempos": "b20380cf4eecb6ff19700c1e79a1c5beb29e88ee7311385bfc7256729aea7639",
+      "release_processed_services": "34a7f72f2ef1fd043d16193ab65a4358963ccec5e7488d137517be6a6d554579",
       "flag_bond": "7734a053760be4b13935abe438d308d22f0597d6064de88fefabb92493ab0788",
       "review_flagged_bonds": "2613989f49a62036b19940108e499aaae90b1abc4566f04b7de119be0ab4e4ce",
       "review_chart_bonds": "ea689c00f7d7666f24bd1292e97b77522ea1384b54579ccf91cbe1669f54369f",

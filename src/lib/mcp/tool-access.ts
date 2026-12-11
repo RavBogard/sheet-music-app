@@ -136,6 +136,8 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
     "set_part_preset",
     "update_recording",
     "apply_recording_tempos",
+    // service recordings: releases the services that processed while release was off (ops, F-05)
+    "release_processed_services",
     "draft_service",
     "create_setlist_from_draft",
     "reseed_service_profile",

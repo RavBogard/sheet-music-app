@@ -97,6 +97,7 @@ export const S = {
     saveBounds: "Save boundaries",
     undoBounds: "Undo",
     recutPending: "Waiting for the recorder to cut this again. It can be released after that.",
+    recutFailed: "The recorder couldn't cut this again. Change the start or end to try again.",
     releasedNotPublic: "Released, but the public copy is not ready yet. Try Release again in a moment.",
     approvedRuleOff: "Approved. It appears once release is switched on.",
     actionFailed: "That did not work. Try again.",
