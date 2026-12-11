@@ -4,9 +4,10 @@ import { z } from "zod"
 import { getFirestore } from "@/lib/firebase-admin"
 import { checkUserRateLimit } from "@/lib/rate-limit"
 import { authenticateRecorder, deviceError, deviceJson, readCappedJson } from "@/lib/service-recordings/device-auth"
-import { anyTenantOn } from "@/lib/service-recordings/device-routes"
+import { tenantsOn } from "@/lib/service-recordings/device-routes"
+import { openRecutsForRecorder } from "@/lib/service-recordings/recut"
 import { RECORDERS, nowIso, recorderControlRef } from "@/lib/service-recordings/store"
-import type { RecorderSelfCheck } from "@/types/service-recording"
+import type { RecorderHeartbeatAnswer, RecorderSelfCheck } from "@/types/service-recording"
 
 export const dynamic = "force-dynamic"
 
@@ -52,13 +53,17 @@ const Body = z
  * Recorder-level (no tenant in the body); answers 404 when the feature is off
  * for every tenant the recorder lists. Body capped at 16 KB, strings capped.
  * Its own limit: 6 a minute per recorder.
+ *
+ * The answer (slice E) carries the recorder's open re-cut requests for its
+ * tenants with the feature on, oldest first, at most 10: ids, seconds and rev
+ * only. None while this heartbeat says it is recording.
  */
 export async function POST(req: NextRequest) {
     const authed = await authenticateRecorder(req)
     if (authed instanceof Response) return authed
     const { recorder } = authed
-    const off = await anyTenantOn(recorder)
-    if (off) return off
+    const on = await tenantsOn(recorder)
+    if (!on.length) return deviceError("feature_off", 404)
     if (await checkUserRateLimit(`heartbeat:${recorder.id}`, "recorderHeartbeat")) return deviceError("rate_limited", 429)
 
     const read = await readCappedJson(req, MAX_BODY)
@@ -92,5 +97,7 @@ export async function POST(req: NextRequest) {
     if (b.nextRecordingOrgId !== undefined) owners.nextRecordingOrgId = b.nextRecordingOrgId
     if (Object.keys(owners).length) await recorderControlRef(db, recorder.id).set(owners, { merge: true })
     await db.collection(RECORDERS).doc(recorder.id).update(patch)
-    return deviceJson({ ok: true, at })
+    const recuts = b.recording === true ? [] : await openRecutsForRecorder(db, recorder.id, on, Date.now())
+    const answer: RecorderHeartbeatAnswer = { ok: true, at, recuts }
+    return deviceJson(answer)
 }

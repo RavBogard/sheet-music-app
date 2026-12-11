@@ -211,6 +211,9 @@ export interface PendingServiceUpload {
     storageClass: string
     createdAt: string
     completedAt?: string
+    /** A re-cut clip (slice E): the item and the request's rev it was cut for. */
+    recordingId?: string
+    rev?: number
 }
 
 /**
@@ -302,8 +305,9 @@ export interface StoredRecorderAction {
  * recorder that cut it must cut the clip again. `recorders/{id}/recuts/{recordingId}`,
  * server-only (the rules' default deny). One document per item: a newer edit
  * replaces an open one and bumps `rev`. The only action is `recut`; the rest
- * are ids and seconds the server checked. The recorder's handler (collect,
- * cut, upload, ack) is a later slice; until then the request waits here.
+ * are ids and seconds the server checked. The recorder collects open ones in
+ * its heartbeat answer, cuts the clip again from its own master, uploads it
+ * under a new name carrying `rev`, and reports through /api/recorder/recut.
  */
 export const RECUT_ACTION = "recut" as const
 
@@ -321,7 +325,13 @@ export interface StoredRecutRequest {
     requestedBy: string
     via: "app" | "mcp"
     createdAt: string
+    /** open until the recorder reports `done`; `failed` after RECUT_MAX_FAILURES failures. */
     status: RecorderItemStatus
+    /** Failures the recorder reported for this rev, the last one's time and (redacted, capped) message. */
+    failures?: number
+    lastFailedAt?: string
+    message?: string
+    doneAt?: string
     /** Firestore TTL field (180 days); the lead enables the TTL policy. */
     expireAt?: Date
 }
@@ -333,6 +343,38 @@ export interface RecordingRecut {
     endSec: number
     rev: number
     requestedAt: string
+    /** The recorder gave up on this rev (RECUT_MAX_FAILURES failures); a new edit starts a new rev. */
+    failed?: boolean
+}
+
+/** Re-cuts a recorder may report on, and how many times it may fail one before it is marked failed. */
+export const RECUT_MAX_FAILURES = 5
+export const RECUT_STATUSES = ["done", "failed"] as const
+export type RecutReportStatus = (typeof RECUT_STATUSES)[number]
+
+/** An open re-cut as the recorder receives it (heartbeat answer): ids and seconds only. */
+export interface RecorderRecut {
+    recordingId: string
+    serviceRecordingId: string
+    startSec: number
+    endSec: number
+    rev: number
+}
+
+/** POST /api/recorder/recut. */
+export interface RecutReportBody {
+    recordingId: string
+    rev: number
+    status: RecutReportStatus
+    message?: string
+}
+
+/** POST /api/recorder/heartbeat answer. */
+export interface RecorderHeartbeatAnswer {
+    ok: true
+    at: string
+    /** Open re-cuts for this recorder, oldest first, at most RECUTS_PER_HEARTBEAT. Empty while it says it is recording. */
+    recuts: RecorderRecut[]
 }
 
 /** `recorders/{id}/audit/{auditId}`: server-only. One row per thing asked, refused, acked or expired. */
@@ -342,7 +384,7 @@ export interface RecorderAuditRecord {
     recorderId: string
     at: string
     event: "requested" | "refused" | "acked" | "expired"
-    item: "request" | "action"
+    item: "request" | "action" | "recut"
     itemId?: string
     /** start / stop, or the action name. */
     what: string
@@ -442,6 +484,8 @@ export interface RecordingPrivateMedia {
     sha256: string
     crc32c: string
     ext: string
+    /** A re-cut clip's length in seconds (its end minus its start). */
+    durationSec?: number
 }
 
 /**

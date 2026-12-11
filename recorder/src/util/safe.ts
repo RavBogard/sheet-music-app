@@ -11,6 +11,8 @@ export const SETLIST_ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 export const SERVICE_TYPE_RE = /^[A-Za-z0-9_-]{1,40}$/
 export const EVENT_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 export const SERVICE_RECORDING_ID_RE = /^srec-[a-f0-9]{20}$/
+/** A service item (`<serviceRecordingId>-i<nnn>`), as the app's SERVICE_ITEM_ID_RE. */
+export const SERVICE_ITEM_ID_RE = /^srec-[a-f0-9]{20}-i\d{3}$/
 export const ITEM_ID_RE = /^(rq|ra)-[a-f0-9]{16}$/
 /** The server's ORG_ID_PATTERN with its 2–40 length. */
 export const TENANT_RE = /^(?=.{2,40}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/

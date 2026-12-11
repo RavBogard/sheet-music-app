@@ -2,7 +2,7 @@ import "server-only"
 
 import { z } from "zod"
 
-import { MAX_CHANNEL, MAX_PART, SERVICE_RECORDING_ID_RE, targetName, type UploadTarget } from "@/lib/service-recordings/media"
+import { MAX_CHANNEL, MAX_PART, MAX_RECUT_REV, SERVICE_ITEM_ID_RE, SERVICE_RECORDING_ID_RE, targetName, type UploadTarget } from "@/lib/service-recordings/media"
 import { sha256Hex } from "@/lib/service-recordings/tokens"
 import { SERVICE_UPLOAD_KINDS } from "@/types/service-recording"
 
@@ -18,6 +18,9 @@ export const TargetFields = {
     channel: z.number().int().min(1).max(MAX_CHANNEL).optional(),
     part: z.number().int().min(0).max(MAX_PART).optional(),
     ext: z.string().regex(/^[a-z0-9]{1,8}$/),
+    /** A re-cut clip (both or neither): the item and the open request's rev. The server still builds the name. */
+    recordingId: z.string().regex(SERVICE_ITEM_ID_RE).optional(),
+    rev: z.number().int().min(1).max(MAX_RECUT_REV).optional(),
 }
 
 /** base64 of a 4-byte big-endian CRC32C, as GCS reports it. */
@@ -37,3 +40,5 @@ export const MAX_UPLOAD_RECORDS_PER_SESSION = 4000
 
 /** States in which a session still takes uploads. */
 export const UPLOADABLE_STATES = new Set(["recording", "uploaded"])
+/** States in which a session takes a re-cut clip (its items exist only once a manifest was accepted). */
+export const RECUT_UPLOAD_STATES = new Set(["processed", "released"])

@@ -206,6 +206,16 @@ describe("the review page data", () => {
         expect(JSON.stringify(page)).not.toContain("/service/")
     })
 
+    it.each(ORGS)("on %s says when the recorder gave up on a pending re-cut, and a new edit asks again", async (org) => {
+        const { getReviewPage } = await import("@/lib/service-recordings/review")
+        const rec = db.read(`recordings/${song(org)}`)!
+        db.seed(`recordings/${song(org)}`, { ...rec, recut: { status: "pending", startSec: 600, endSec: 900, rev: 1, requestedAt: "2026-12-05T00:00:00.000Z", failed: true } })
+        const item = (await getReviewPage(db as never, org, SID[org]))!.items.find((i) => i.id === song(org))!
+        expect(item).toMatchObject({ recutPending: true, recutFailed: true })
+        const r = await act(org, `tok-lead-${org}`, SID[org], song(org), { action: "bounds", startSec: 605, endSec: 900 })
+        expect(r.json).toMatchObject({ item: { recutPending: true, recutFailed: false } })
+    })
+
     it("is null for the other tenant's service and for a bad id", async () => {
         const { getReviewPage } = await import("@/lib/service-recordings/review")
         expect(await getReviewPage(db as never, BL, SID[CRC])).toBeNull()

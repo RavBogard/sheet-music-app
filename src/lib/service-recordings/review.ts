@@ -136,6 +136,7 @@ function reviewItemOf(id: string, d: Doc): ReviewItem {
         trackId: str(d.trackId),
         songId: str(d.songId),
         recutPending: recut?.status === "pending",
+        recutFailed: recut?.status === "pending" && recut.failed === true,
     }
 }
 

@@ -9,6 +9,18 @@ import type { ServiceUploadKind } from "@/types/service-recording"
  */
 
 export const SERVICE_RECORDING_ID_RE = /^srec-[a-f0-9]{20}$/
+/** A service item (`recordings/{id}`): `<serviceRecordingId>-i<nnn>`, item nnn of that service. */
+export const SERVICE_ITEM_ID_RE = /^srec-[a-f0-9]{20}-i\d{3}$/
+/** The highest re-cut rev a name may carry. */
+export const MAX_RECUT_REV = 999_999
+
+/** Item nnn of `serviceRecordingId` (its clip's part), or null when `recordingId` is not an item of that service. */
+export function serviceItemNumber(serviceRecordingId: string, recordingId: string): number | null {
+    if (!SERVICE_RECORDING_ID_RE.test(serviceRecordingId) || !SERVICE_ITEM_ID_RE.test(recordingId)) return null
+    if (!recordingId.startsWith(`${serviceRecordingId}-i`)) return null
+    const n = Number(recordingId.slice(serviceRecordingId.length + 2))
+    return Number.isInteger(n) && n >= 1 ? n : null
+}
 
 const GiB = 1024 * 1024 * 1024
 const MiB = 1024 * 1024
@@ -49,9 +61,11 @@ export interface UploadTarget {
     channel?: number
     part?: number
     ext: string
+    /** A re-cut clip: the request's rev, so a re-cut gets a NEW name and never overwrites the first cut. */
+    rev?: number
 }
 
-export type TargetProblem = "bad_ext" | "channel_required" | "channel_not_allowed" | "part_required" | "part_not_allowed"
+export type TargetProblem = "bad_ext" | "channel_required" | "channel_not_allowed" | "part_required" | "part_not_allowed" | "rev_not_allowed"
 
 /** Checks a target against its kind's rules; null when it is fine. */
 export function targetProblem(t: UploadTarget): TargetProblem | null {
@@ -61,15 +75,17 @@ export function targetProblem(t: UploadTarget): TargetProblem | null {
     if (p.channel === "forbidden" && t.channel !== undefined) return "channel_not_allowed"
     if (p.part === "required" && t.part === undefined) return "part_required"
     if (p.part === "forbidden" && t.part !== undefined) return "part_not_allowed"
+    if (t.rev !== undefined && (t.kind !== "clip" || !Number.isInteger(t.rev) || t.rev < 1 || t.rev > MAX_RECUT_REV)) return "rev_not_allowed"
     return null
 }
 
 const pad = (n: number, w: number) => String(n).padStart(w, "0")
 
-/** The file's name within its kind: `ch07`, `ch07-p002`, `mix`, `clip-p003`. Also the stem doc id. */
+/** The file's name within its kind: `ch07`, `ch07-p002`, `mix`, `clip-p003`, a re-cut `clip-p003-r002`. Also the stem doc id. */
 export function targetName(t: Omit<UploadTarget, "ext">): string {
     const base = t.channel !== undefined ? `ch${pad(t.channel, 2)}` : t.kind
-    return t.part !== undefined ? `${base}-p${pad(t.part, 3)}` : base
+    const named = t.part !== undefined ? `${base}-p${pad(t.part, 3)}` : base
+    return t.rev !== undefined ? `${named}-r${pad(t.rev, 3)}` : named
 }
 
 /** Only ever called with a stored orgId and a regex-checked session id. */

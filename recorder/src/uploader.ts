@@ -46,6 +46,9 @@ export interface UploadItem {
     /** The object name the app gave the file, from upload-complete (the manifest names it). */
     object?: string
     lastError?: string
+    /** A re-cut clip: the item it is for and the request's rev (the app gives it a new name). */
+    recordingId?: string
+    rev?: number
 }
 
 export type TransportAnswer = { state: "done" } | { state: "partial"; next: number } | { state: "gone" } | { state: "error"; detail: string }
@@ -125,8 +128,9 @@ export interface UploaderDeps {
     allowUri?: (uri: string) => boolean
 }
 
-export function itemId(localId: string, kind: ServiceUploadKind, channel?: number, part?: number): string {
-    return `${localId}:${kind}:${channel ?? "-"}:${part ?? "-"}`
+export function itemId(localId: string, kind: ServiceUploadKind, channel?: number, part?: number, rev?: number): string {
+    const base = `${localId}:${kind}:${channel ?? "-"}:${part ?? "-"}`
+    return rev !== undefined ? `${base}:r${rev}` : base
 }
 
 export class Uploader {
@@ -142,7 +146,7 @@ export class Uploader {
     }
 
     enqueue(item: Omit<UploadItem, "id" | "state" | "attempts" | "nextAttemptAt">, opts: { local?: boolean } = {}): void {
-        const id = itemId(item.localId, item.kind, item.channel, item.part)
+        const id = itemId(item.localId, item.kind, item.channel, item.part, item.rev)
         if (this.items.some((i) => i.id === id)) return
         this.items.push({ ...item, id, state: opts.local ? "local" : "waiting", attempts: 0, nextAttemptAt: 0 })
         this.save()
@@ -194,6 +198,7 @@ export class Uploader {
             ...(item.channel !== undefined ? { channel: item.channel } : {}),
             ...(item.part !== undefined ? { part: item.part } : {}),
             ext: item.ext,
+            ...(item.recordingId !== undefined && item.rev !== undefined ? { recordingId: item.recordingId, rev: item.rev } : {}),
         }
     }
 
