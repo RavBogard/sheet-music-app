@@ -318,7 +318,7 @@ const PODCASTS: Record<string, PodcastConfig> = {
         ownerName: null,
         ownerEmail: null,
         services: { title: `${CRC.name} Services`, description: "[Placeholder: description to be written by the congregation.] Recordings of services." },
-        teachings: { title: `${CRC.name} Teachings`, description: "[Placeholder: description to be written by the congregation.] Recordings of sermons and B'nei Mitzvah teachings." },
+        teachings: { title: `${CRC.name} Teachings`, description: "[Placeholder: description to be written by the congregation.] Recordings of sermons." },
     },
 }
 

@@ -112,7 +112,11 @@ export async function serviceEpisodes(db: Firestore, ctx: Pick<FeedContext, "org
     return out
 }
 
-/** One episode per released public sermon or B'nei Mitzvah teaching with a public copy of known size, newest first. Short teachings and songs are in no feed. */
+/**
+ * One episode per released public sermon with a public copy of known size, newest first.
+ * Sermons only (owner, 2026-12-11): B'nei Mitzvah teachings, short teachings and songs are in
+ * no feed. B'nei Mitzvah teachings stay on the Archive pages and in embeds.
+ */
 export async function teachingEpisodes(db: Firestore, ctx: Pick<FeedContext, "orgId" | "origin">): Promise<FeedEpisode[]> {
     const services = new Map<string, { id: string; name: string; eventDate: string }>()
     for (const { id, doc } of await listServices(db, ctx.orgId, "public")) {
@@ -128,7 +132,7 @@ export async function teachingEpisodes(db: Firestore, ctx: Pick<FeedContext, "or
         const svc = typeof sid === "string" && SERVICE_RECORDING_ID_RE.test(sid) ? services.get(sid) : undefined
         if (!svc) continue
         const item = itemOf(d.id, data, "public", svc)
-        if (!item || item.teachingKind === null || item.teachingKind === "short") continue
+        if (!item || item.teachingKind !== "sermon") continue
         const media = await recordingPrivateRef(db, d.id).get()
         const priv = media.exists ? (media.data() as Doc) : null
         if (!priv || priv.orgId !== ctx.orgId || priv.serviceRecordingId !== svc.id) continue
@@ -136,14 +140,13 @@ export async function teachingEpisodes(db: Firestore, ctx: Pick<FeedContext, "or
         if (!enc) continue
         const src = data.source as { startSec?: unknown; endSec?: unknown } | undefined
         const len = typeof src?.startSec === "number" && typeof src?.endSec === "number" ? src.endSec - src.startSec : 0
-        const sermon = item.teachingKind === "sermon"
         found.push({
             order: `${svc.eventDate}|${String(item.startSec ?? 0).padStart(8, "0")}`,
             ep: {
                 guid: episodeGuid(ctx.orgId, "teaching", d.id),
                 title: teachingTitle(item),
-                // No speaker, and for a B'nei Mitzvah no service name either: students are minors.
-                description: sermon ? S.feedSermonDescription(item.title, svc.name, svc.eventDate) : S.feedBneiMitzvahDescription(svc.eventDate),
+                // No speaker.
+                description: S.feedSermonDescription(item.title, svc.name, svc.eventDate),
                 link: `${ctx.origin}/archive/t/${encodeURIComponent(d.id)}`,
                 date: svc.eventDate,
                 enclosureUrl: `${ctx.origin}${enc.path}`,

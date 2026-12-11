@@ -410,6 +410,151 @@ describe("item actions", () => {
     })
 })
 
+describe("a take that matched no setlist row: a leader's typed title", () => {
+    const loose = (org: string) => `${SID[org]}-i004`
+    const AT = 3000
+    const TYPED = "Oseh Shalom (guest)"
+
+    /** As the manifest stores it: no row, the generic title, held, with a chapter mark of its own and no row on it. */
+    function seedLoose(org: string, over: Record<string, unknown> = {}) {
+        const sid = SID[org]
+        db.seed(`recordings/${loose(org)}`, {
+            orgId: org, serviceRecordingId: sid, kind: "song", title: "Untitled take", status: "held", featured: false, ingestKey: "k",
+            source: { startSec: AT, endSec: AT + 200, confidence: 0.3, serviceDate: "2026-12-04" }, createdBy: `recorder:${RCDR}`, ...over,
+        })
+        db.seed(`recordings/${loose(org)}/private/media`, { orgId: org, serviceRecordingId: sid, object: `${org}/service/${sid}/clip/clip-004.mp3`, size: 1, sha256: `s-${org}-4`, crc32c: "y", ext: "mp3" })
+        const svc = db.read(`service_recordings/${sid}`)!
+        db.seed(`service_recordings/${sid}`, { ...svc, chapters: [...(svc.chapters as unknown[]), { atSec: AT, title: "Untitled take", kind: "song" }] })
+    }
+    const chapterTitles = (org: string) => (db.read(`service_recordings/${SID[org]}`)!.chapters as Array<{ title: string }>).map((c) => c.title)
+
+    it.each(ORGS)("on %s: Release is refused until a typed title, which is stored with who and when, links no song, and moves its chapter title", async (org) => {
+        seedLoose(org, { songId: `song-${org}-shalom` }) // the box guessed a song; a typed title drops it
+        const tok = `tok-lead-${org}`
+        const refused = await act(org, tok, SID[org], loose(org), { action: "release" })
+        expect([refused.status, refused.json]).toEqual([409, { error: "needs_title" }])
+        expect(db.read(`recordings/${loose(org)}`)!.status).toBe("held")
+
+        const r = await act(org, tok, SID[org], loose(org), { action: "rename", title: `  Oseh \u0007Shalom   (guest) ` })
+        expect(r.status).toBe(200)
+        expect(r.json).toMatchObject({ item: { title: TYPED, trackId: null, songId: null, titleTyped: true, status: "held" } })
+        const rec = db.read(`recordings/${loose(org)}`)!
+        expect(rec).toMatchObject({ title: TYPED, titleTyped: { by: `lead-${org}` }, editedBy: `lead-${org}`, featured: false })
+        expect(typeof (rec.titleTyped as { at: unknown }).at).toBe("string")
+        expect(rec.songId).toBeUndefined()
+        expect(rec.trackId).toBeUndefined()
+        expect(chapterTitles(org)).toContain(TYPED)
+
+        const ok = await act(org, tok, SID[org], loose(org), { action: "release" })
+        expect(ok.status).toBe(200)
+        expect(ok.json).toMatchObject({ item: { status: "live", titleTyped: true } })
+    })
+
+    it("refuses a title that is empty once cleaned, or too long", async () => {
+        seedLoose(CRC)
+        for (const title of ["   ", "\u0001\u0002", "x".repeat(401)]) {
+            expect((await act(CRC, "tok-lead-crc", SID[CRC], loose(CRC), { action: "rename", title })).status).toBe(400)
+        }
+        const long = await act(CRC, "tok-lead-crc", SID[CRC], loose(CRC), { action: "rename", title: "y".repeat(300) })
+        expect((long.json.item as { title: string }).title).toHaveLength(120)
+    })
+
+    it.each(ORGS)("on %s a take with a row takes no typed title", async (org) => {
+        const r = await act(org, `tok-lead-${org}`, SID[org], song(org), { action: "rename", title: "Something else" })
+        expect(r.status).toBe(400)
+        expect(db.read(`recordings/${song(org)}`)).toMatchObject({ title: "Lecha Dodi", trackId: `t2-${org}` })
+        expect(db.read(`recordings/${song(org)}`)!.titleTyped).toBeUndefined()
+    })
+
+    it("a member is refused, and the other tenant's item answers the same 404 as a missing one; nothing changes", async () => {
+        for (const org of ORGS) seedLoose(org)
+        const missing = await act(CRC, "tok-lead-crc", SID[CRC], `${SID[CRC]}-i999`, { action: "rename", title: TYPED })
+        const cases = [
+            await act(CRC, "tok-mem-crc", SID[CRC], loose(CRC), { action: "rename", title: TYPED }),
+            await act(BL, "tok-mem-brotherslazaroff", SID[BL], loose(BL), { action: "rename", title: TYPED }),
+            await act(CRC, "tok-lead-crc", SID[CRC], loose(BL), { action: "rename", title: TYPED }),
+            await act(CRC, "tok-lead-crc", SID[BL], loose(BL), { action: "rename", title: TYPED }),
+            await act(BL, "tok-lead-brotherslazaroff", SID[CRC], loose(CRC), { action: "rename", title: TYPED }),
+        ]
+        for (const c of cases) expect([c.status, c.text]).toEqual([missing.status, missing.text])
+        expect(missing.status).toBe(404)
+        for (const org of ORGS) expect(db.read(`recordings/${loose(org)}`)).toMatchObject({ title: "Untitled take", status: "held" })
+    })
+
+    it("renaming it to a setlist row later links it normally and clears the typed-title marker", async () => {
+        seedLoose(CRC)
+        await act(CRC, "tok-lead-crc", SID[CRC], loose(CRC), { action: "rename", title: TYPED })
+        const r = await act(CRC, "tok-lead-crc", SID[CRC], loose(CRC), { action: "rename", trackId: `t1-${CRC}` })
+        expect(r.json).toMatchObject({ item: { title: "Shalom Rav", trackId: `t1-${CRC}`, songId: `song-${CRC}-shalom`, titleTyped: false } })
+        expect(db.read(`recordings/${loose(CRC)}`)!.titleTyped).toBeUndefined()
+        const mark = (db.read(`service_recordings/${SID[CRC]}`)!.chapters as Array<Record<string, unknown>>).find((c) => c.atSec === AT)
+        expect(mark).toMatchObject({ title: "Shalom Rav", trackId: `t1-${CRC}` })
+    })
+
+    describe("what the archive shows", () => {
+        async function readers(org: string) {
+            const { getServicePage, getSongPage } = await import("@/lib/archive/read")
+            const { getEmbedService } = await import("@/lib/archive/embed")
+            const { serviceEpisodes, teachingEpisodes } = await import("@/lib/archive/feeds")
+            const viewer = org === CRC ? ("public" as const) : ("members" as const)
+            const ctx = { orgId: org, origin: "https://example.test" }
+            return {
+                page: await getServicePage(db as never, org, viewer, SID[org]),
+                songs: await Promise.all([`song-${org}-shalom`, `song-${org}-lecha`].map((id) => getSongPage(db as never, org, viewer, id))),
+                embed: await getEmbedService(db as never, org, SID[org]),
+                feeds: [...(await serviceEpisodes(db as never, ctx)), ...(await teachingEpisodes(db as never, ctx))],
+            }
+        }
+
+        it.each(["held", "hidden"])("a %s typed-title take leaks neither its title nor its chapter mark", async (status) => {
+            who.ruleOn.add(CRC)
+            seedLoose(CRC)
+            await act(CRC, "tok-lead-crc", SID[CRC], loose(CRC), { action: "rename", title: TYPED })
+            await act(CRC, "tok-lead-crc", SID[CRC], song(CRC), { action: "release" }) // the service is released and public
+            if (status === "hidden") await act(CRC, "tok-lead-crc", SID[CRC], loose(CRC), { action: "hide" })
+            expect(db.read(`recordings/${loose(CRC)}`)!.status).toBe(status)
+            const r = await readers(CRC)
+            expect(r.page).not.toBeNull()
+            expect(r.page!.service.chapters.length).toBeGreaterThan(0) // the marks are sent, just not this one
+            expect(JSON.stringify(r)).not.toContain("Oseh")
+            expect(JSON.stringify(r)).not.toContain(loose(CRC))
+            expect(r.page!.service.chapters.some((c) => c.atSec === AT)).toBe(false)
+        })
+
+        it("released on crc (rule on): on its service page and in chapters with its title, under no song's takes, never featured", async () => {
+            who.ruleOn.add(CRC)
+            seedLoose(CRC)
+            await act(CRC, "tok-lead-crc", SID[CRC], loose(CRC), { action: "rename", title: TYPED })
+            const rel = await act(CRC, "tok-lead-crc", SID[CRC], loose(CRC), { action: "release" })
+            expect(rel.json).toMatchObject({ released: true })
+            expect(typeof db.read(`recordings/${loose(CRC)}`)!.publicMedia).toBe("string")
+            expect(db.read(`recordings/${loose(CRC)}`)!.featured).toBe(false)
+            const r = await readers(CRC)
+            expect(r.page!.songs.find((s) => s.id === loose(CRC))).toMatchObject({ title: TYPED, songId: null, featured: false })
+            expect(r.page!.service.chapters).toContainEqual({ atSec: AT, title: TYPED, kind: "song" })
+            expect(r.embed!.chapters.map((c) => c.title)).toContain(TYPED)
+            for (const sp of r.songs) expect(JSON.stringify(sp)).not.toContain(loose(CRC))
+            // Songs are in no feed.
+            expect(JSON.stringify(r.feeds)).not.toContain("Oseh")
+        })
+
+        it("released on brotherslazaroff (rule on): members see it; nothing is copied to the public bucket", async () => {
+            who.ruleOn.add(BL)
+            seedLoose(BL)
+            await act(BL, "tok-lead-brotherslazaroff", SID[BL], loose(BL), { action: "rename", title: TYPED })
+            const rel = await act(BL, "tok-lead-brotherslazaroff", SID[BL], loose(BL), { action: "release" })
+            expect(rel.json).toMatchObject({ item: { status: "live" }, released: true })
+            expect(who.copies).toEqual([])
+            expect(db.read(`recordings/${loose(BL)}`)!.publicMedia).toBeUndefined()
+            const r = await readers(BL)
+            expect(r.page!.songs.find((s) => s.id === loose(BL))).toMatchObject({ title: TYPED, songId: null })
+            for (const sp of r.songs) expect(JSON.stringify(sp)).not.toContain(loose(BL))
+            const { getServicePage } = await import("@/lib/archive/read")
+            expect(await getServicePage(db as never, BL, "public", SID[BL])).toBeNull()
+        })
+    })
+})
+
 describe("the leaders' queue", () => {
     it("lists only this tenant's services waiting for review", async () => {
         const { reviewQueue } = await import("@/lib/service-recordings/review")

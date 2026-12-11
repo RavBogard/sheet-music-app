@@ -118,13 +118,15 @@ describe("services feed", () => {
 })
 
 describe("teachings feed", () => {
-    it("has the sermon and the B'nei Mitzvah teaching only; no names for the latter; stable guid by recording id", async () => {
+    it("has the sermon only: a released public B'nei Mitzvah teaching with a public copy is in no feed; stable guid by recording id", async () => {
+        // The B'nei Mitzvah teaching is released, public and has a public copy of known size: only its kind keeps it out.
+        expect((await getEmbedTeaching(db as never, "crc", "crc-bm"))?.id).toBe("crc-bm")
         const xml = await (await teachingsFeed()).text()
-        expect(xml.match(/<item>/g)).toHaveLength(2)
+        expect(xml.match(/<item>/g)).toHaveLength(1)
         expect(xml).toContain("<guid isPermaLink=\"false\">crc:teaching:crc-teach</guid>")
-        expect(xml).toContain("<guid isPermaLink=\"false\">crc:teaching:crc-bm</guid>")
-        expect(xml).toContain("<title>B&apos;nei Mitzvah · 2026-12-04</title>")
-        for (const f of ["Jamie", "Short thought", "crc-short", ...FORBIDDEN.filter((x) => x !== "Withheld Song")]) expect(xml).not.toContain(f)
+        expect(xml).not.toContain("crc-bm")
+        expect(xml).not.toContain("B&apos;nei Mitzvah")
+        for (const f of ["Jamie", "bm-aaaaaa", "Short thought", "crc-short", ...FORBIDDEN.filter((x) => x !== "Withheld Song")]) expect(xml).not.toContain(f)
         expect(xml).not.toContain("podcast:chapters")
         expect(xml).toMatch(/length="555"/)
     })
@@ -138,7 +140,7 @@ describe("teachings feed", () => {
 
     it("a teaching with no size is left out", async () => {
         db.seed("recordings/crc-teach/private/media", { orgId: "crc", serviceRecordingId: crc.service, ext: "mp3" })
-        expect((await (await teachingsFeed()).text()).match(/<item>/g)).toHaveLength(1)
+        expect(await (await teachingsFeed()).text()).not.toContain("<item>")
     })
 })
 

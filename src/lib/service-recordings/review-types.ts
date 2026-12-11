@@ -21,6 +21,18 @@ export interface ReviewItem {
     recutPending: boolean
     /** The recorder gave up cutting the pending edit (it is still held); a new edit asks again. */
     recutFailed: boolean
+    /** A take that matched no setlist row and whose title a leader typed (it stays linked to no song). */
+    titleTyped: boolean
+}
+
+/** A take that matched no setlist row: it is released only once a leader gave it a title or renamed it to a row. */
+export function isUnmatchedTake(item: Pick<ReviewItem, "kind" | "trackId">): boolean {
+    return item.kind === "song" && !item.trackId
+}
+
+/** An unmatched take with no typed title yet: Release is refused (server) and disabled (screen) until it has a title or a row. */
+export function needsTitle(item: Pick<ReviewItem, "kind" | "trackId" | "titleTyped">): boolean {
+    return isUnmatchedTake(item) && !item.titleTyped
 }
 
 /** A row of the service's own setlist, offered as a new name for a take. */

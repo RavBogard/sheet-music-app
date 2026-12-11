@@ -79,7 +79,16 @@ export const S = {
     boundsHint: "Drag an edge, or use the arrow keys: 1 second, or 10 with Shift.",
     itemsHeading: "Takes and teachings",
     noItems: "Nothing was cut from this service.",
-    statusWords: { live: "Live", held: "Held", hidden: "Hidden" } as Record<string, string>,
+    /**
+     * The word for an item's state (stored as live / held / hidden; those values never change).
+     * A released item is "Public" where releases are public and "Members" where they are for
+     * signed-in members only, so the word stays true on both tenants.
+     */
+    statusWords: (release: "auto" | "members"): Record<"live" | "held" | "hidden", string> => ({
+        live: release === "members" ? "Members" : "Public",
+        held: "Needs review",
+        hidden: "Hidden",
+    }),
     take: "Take",
     teaching: "Teaching",
     sure: (pct: number) => `${pct}% sure`,
@@ -90,6 +99,8 @@ export const S = {
     rename: "Rename",
     renameTo: "Rename to",
     teachingTitle: "Teaching title",
+    takeTitle: "Title",
+    unmatchedHint: "This matched no row of the setlist. Give it a title, or rename it to a row.",
     startOf: (title: string) => `Start of ${title}`,
     endOf: (title: string) => `End of ${title}`,
     start: "Start",
@@ -102,10 +113,10 @@ export const S = {
     approvedRuleOff: "Approved. It appears once release is switched on.",
     actionFailed: "That did not work. Try again.",
 
-    // Slice D2: stems on the service page (band leaders, admins and sound engineers).
-    stemsHeading: "Channels",
-    stemsNote: "Some channels are in cold storage: a download can take a while to start.",
-    noStems: "No channels are stored for this service.",
+    // Slice D2: stems (the separately recorded channels) on the service page (band leaders, admins and sound engineers).
+    stemsHeading: "Stems",
+    stemsNote: "Some stems are in cold storage: a download can take a while to start.",
+    noStems: "No stems are stored for this service.",
     stemPart: (n: number) => `part ${n}`,
     stemPeak: (db: number) => `peak ${db} dB`,
     downloadStem: (name: string) => `Download ${name}`,
@@ -118,7 +129,6 @@ export const S = {
     // Slice E: feeds, embeds and the embed snippet.
     feedServiceDescription: (name: string, date: string) => `${name}, ${date}. The whole service.`,
     feedSermonDescription: (title: string, service: string, date: string) => `${title}. From ${service}, ${date}.`,
-    feedBneiMitzvahDescription: (date: string) => `A B'nei Mitzvah teaching from ${date}.`,
     feedLinkTitle: (name: string) => `${name} (podcast feed)`,
     oembedLinkTitle: (name: string) => `${name} (embed)`,
     embedTitle: (name: string) => `${name} (from the archive)`,

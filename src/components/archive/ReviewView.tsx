@@ -8,7 +8,7 @@ import { PAGE_WIDTH_CLASS } from "@/components/layout/Page"
 import { apiFetch } from "@/lib/api-client"
 import { S } from "@/lib/archive/ui-strings"
 import { claimPlayback, releasePlayback } from "@/lib/recordings/now-playing"
-import { clampBounds, parseClock, sortReviewItems, type ReviewItem, type ReviewPage, type ReviewPeaks } from "@/lib/service-recordings/review-types"
+import { clampBounds, isUnmatchedTake, needsTitle, parseClock, sortReviewItems, type ReviewItem, type ReviewPage, type ReviewPeaks } from "@/lib/service-recordings/review-types"
 import { cn } from "@/lib/utils"
 
 import { clock } from "./ArchivePlayer"
@@ -82,8 +82,11 @@ function drawPeaks(canvas: HTMLCanvasElement, peaks: ReviewPeaks, durationSec: n
     }
 }
 
+type StatusWords = ReturnType<typeof S.statusWords>
+
 interface WaveProps {
     peaks: ReviewPeaks | null
+    words: StatusWords
     state: "loading" | "missing" | "ready"
     durationSec: number
     items: ReviewItem[]
@@ -96,7 +99,7 @@ interface WaveProps {
     onSeek: (sec: number) => void
 }
 
-function Waveform({ peaks, state, durationSec, items, bounds, selectedId, zoom, time, onSelect, onEdge, onSeek }: WaveProps) {
+function Waveform({ peaks, words, state, durationSec, items, bounds, selectedId, zoom, time, onSelect, onEdge, onSeek }: WaveProps) {
     const boxRef = useRef<HTMLDivElement>(null)
     const innerRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -161,7 +164,7 @@ function Waveform({ peaks, state, durationSec, items, bounds, selectedId, zoom, 
                             style={{ left: pct(b.startSec), width: `calc(${pct(b.endSec)} - ${pct(b.startSec)})` }}
                         >
                             <span className="block truncate">{it.title}</span>
-                            <span className="block truncate font-normal">{S.statusWords[it.status]}</span>
+                            <span className="block truncate font-normal">{words[it.status]}</span>
                         </button>
                     )
                 })}
@@ -222,6 +225,7 @@ function Waveform({ peaks, state, durationSec, items, bounds, selectedId, zoom, 
 interface RowProps {
     item: ReviewItem
     page: ReviewPage
+    words: StatusWords
     draft: Bounds | null
     selected: boolean
     busy: boolean
@@ -260,10 +264,13 @@ function TimeInput({ label, value, onCommit, testId }: { label: string; value: n
     )
 }
 
-function ItemRow({ item, page, draft, selected, busy, note, onSelect, onPlay, onAct, onDraft, onUndo }: RowProps) {
-    const [renaming, setRenaming] = useState(false)
+function ItemRow({ item, page, words, draft, selected, busy, note, onSelect, onPlay, onAct, onDraft, onUndo }: RowProps) {
+    // A take that matched no setlist row: a typed title or a row, and only then Release.
+    const unmatched = isUnmatchedTake(item)
+    const untitled = needsTitle(item)
+    const [renaming, setRenaming] = useState(untitled)
     const [trackId, setTrackId] = useState(item.trackId ?? "")
-    const [title, setTitle] = useState(item.title)
+    const [title, setTitle] = useState(unmatched && !item.titleTyped ? "" : item.title)
     const b = draft ?? { startSec: item.startSec, endSec: item.endSec }
     const changed = !!draft && (draft.startSec !== item.startSec || draft.endSec !== item.endSec)
     const meta = [
@@ -289,7 +296,7 @@ function ItemRow({ item, page, draft, selected, busy, note, onSelect, onPlay, on
                     <span className="tnum block truncate text-xs text-muted-foreground">{meta}</span>
                 </button>
                 <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide" data-testid="review-status">
-                    {S.statusWords[item.status]}
+                    {words[item.status]}
                 </span>
             </div>
             {item.recutPending ? (
@@ -301,13 +308,18 @@ function ItemRow({ item, page, draft, selected, busy, note, onSelect, onPlay, on
                     {item.recutFailed ? S.recutFailed : S.recutPending}
                 </p>
             ) : null}
+            {untitled ? (
+                <p className="mt-1 text-xs text-muted-foreground" data-testid="review-unmatched">
+                    {S.unmatchedHint}
+                </p>
+            ) : null}
             {note ? (
                 <p role="status" className="mt-1 text-xs text-muted-foreground">
                     {note}
                 </p>
             ) : null}
             <div className="mt-2 flex flex-wrap items-center gap-2">
-                <button type="button" className={BTN} disabled={busy || item.status === "live" || item.recutPending} onClick={() => onAct({ action: "release" })} data-testid="review-release">
+                <button type="button" className={BTN} disabled={busy || item.status === "live" || item.recutPending || untitled} onClick={() => onAct({ action: "release" })} data-testid="review-release">
                     {S.release}
                 </button>
                 <button type="button" className={BTN} disabled={busy || item.status === "hidden"} onClick={() => onAct({ action: "hide" })} data-testid="review-hide">
@@ -338,6 +350,7 @@ function ItemRow({ item, page, draft, selected, busy, note, onSelect, onPlay, on
                         e.preventDefault()
                         if (item.kind === "teaching") onAct({ action: "rename", title })
                         else if (trackId) onAct({ action: "rename", trackId })
+                        else if (unmatched && title.trim()) onAct({ action: "rename", title })
                         setRenaming(false)
                     }}
                 >
@@ -347,21 +360,46 @@ function ItemRow({ item, page, draft, selected, busy, note, onSelect, onPlay, on
                             <input value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} className={FIELD} data-testid="review-rename-title" />
                         </label>
                     ) : (
-                        <label className="flex min-w-[12rem] flex-1 flex-col gap-1 text-xs font-semibold text-muted-foreground">
-                            {S.renameTo}
-                            <select value={trackId} onChange={(e) => setTrackId(e.target.value)} className={FIELD} data-testid="review-rename-row">
-                                <option value="" disabled>
-                                    —
-                                </option>
-                                {page.rows.map((r) => (
-                                    <option key={r.trackId} value={r.trackId}>
-                                        {r.title}
+                        <>
+                            {unmatched ? (
+                                <label className="flex min-w-[12rem] flex-1 flex-col gap-1 text-xs font-semibold text-muted-foreground">
+                                    {S.takeTitle}
+                                    <input
+                                        value={title}
+                                        maxLength={120}
+                                        onChange={(e) => {
+                                            setTitle(e.target.value)
+                                            if (e.target.value) setTrackId("")
+                                        }}
+                                        className={FIELD}
+                                        data-testid="review-take-title"
+                                    />
+                                </label>
+                            ) : null}
+                            <label className="flex min-w-[12rem] flex-1 flex-col gap-1 text-xs font-semibold text-muted-foreground">
+                                {S.renameTo}
+                                <select
+                                    value={trackId}
+                                    onChange={(e) => {
+                                        setTrackId(e.target.value)
+                                        if (e.target.value) setTitle("")
+                                    }}
+                                    className={FIELD}
+                                    data-testid="review-rename-row"
+                                >
+                                    <option value="" disabled>
+                                        —
                                     </option>
-                                ))}
-                            </select>
-                        </label>
+                                    {page.rows.map((r) => (
+                                        <option key={r.trackId} value={r.trackId}>
+                                            {r.title}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+                        </>
                     )}
-                    <button type="submit" className={BTN} disabled={busy || (item.kind === "teaching" ? !title.trim() : !trackId)}>
+                    <button type="submit" className={BTN} disabled={busy || (item.kind === "teaching" ? !title.trim() : !trackId && !(unmatched && title.trim()))}>
                         {S.rename}
                     </button>
                 </form>
@@ -464,6 +502,8 @@ export function ReviewView({ page }: { page: ReviewPage }) {
 
     const zoomAt = ZOOMS.indexOf(zoom as (typeof ZOOMS)[number])
     const meta = S.reviewMeta(page.service.eventDate)
+    // The state words follow the tenant's release mode from the page model: "Public" or "Members" for a released item.
+    const words = S.statusWords(page.release)
     return (
         <main id="main-content" className="min-h-[calc(100dvh-5rem)] bg-background pt-14 text-foreground" data-testid="review-page">
             <div className={cn(PAGE_WIDTH_CLASS, "py-3")}>
@@ -508,6 +548,7 @@ export function ReviewView({ page }: { page: ReviewPage }) {
                     </div>
                     <Waveform
                         peaks={peaks}
+                        words={words}
                         state={waveState}
                         durationSec={durationSec}
                         items={sorted}
@@ -552,6 +593,7 @@ export function ReviewView({ page }: { page: ReviewPage }) {
                                     key={it.id}
                                     item={it}
                                     page={page}
+                                    words={words}
                                     draft={drafts[it.id] ?? null}
                                     selected={selectedId === it.id}
                                     busy={busy === it.id}
