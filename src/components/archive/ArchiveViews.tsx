@@ -226,7 +226,47 @@ function StemsSection({ serviceId, stems }: { serviceId: string; stems: StemRow[
     )
 }
 
-export function ServicePageView({ page, stems = null, canReview = false }: { page: ArchiveServicePage; stems?: StemRow[] | null; canReview?: boolean }) {
+/** Slice E: a leader copies the iframe snippet for this service. */
+function EmbedCodeButton({ code }: { code: string }) {
+    const [state, setState] = useState<"idle" | "copied" | "failed">("idle")
+    return (
+        <div className="mt-1">
+            <button
+                type="button"
+                data-testid="archive-embed-copy"
+                onClick={async () => {
+                    try {
+                        await navigator.clipboard.writeText(code)
+                        setState("copied")
+                    } catch {
+                        setState("failed")
+                    }
+                }}
+                className={cn(LINK, "inline-flex min-h-11 items-center font-medium")}
+            >
+                {S.embedCodeButton}
+            </button>
+            <span role="status" className="ms-2 text-xs text-muted-foreground">
+                {state === "copied" ? S.embedCodeCopied : state === "failed" ? S.embedCodeFailed : ""}
+            </span>
+            {state === "failed" ? (
+                <textarea readOnly aria-label={S.embedCodeLabel} value={code} rows={3} onFocus={(e) => e.currentTarget.select()} className={cn(FIELD, "mt-1 h-auto w-full py-2 font-mono text-xs")} />
+            ) : null}
+        </div>
+    )
+}
+
+export function ServicePageView({
+    page,
+    stems = null,
+    canReview = false,
+    embedCode = null,
+}: {
+    page: ArchiveServicePage
+    stems?: StemRow[] | null
+    canReview?: boolean
+    embedCode?: string | null
+}) {
     const { service, songs, teachings } = page
     const whole = service.mediaUrl ? { id: service.id, title: service.name, src: service.mediaUrl } : null
     // Chapters are named in the service's own order; opening one plays the whole service from there.
@@ -238,6 +278,7 @@ export function ServicePageView({ page, stems = null, canReview = false }: { pag
                     {S.review}
                 </Link>
             ) : null}
+            {embedCode ? <EmbedCodeButton code={embedCode} /> : null}
             <section aria-label={S.wholeService} className="mt-3">
                 <div className={cn(ROW, "border-t")}>
                     {whole ? <PlayButton track={whole} /> : <span className="w-11 shrink-0" aria-hidden />}

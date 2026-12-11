@@ -280,3 +280,49 @@ const RELEASE_RULE_ON: Record<OrgId, boolean> = {
 export function releaseRuleOnFor(orgId: OrgId): boolean {
     return Object.prototype.hasOwnProperty.call(RELEASE_RULE_ON, orgId) ? RELEASE_RULE_ON[orgId] === true : false
 }
+
+export { embedOriginsFor } from "@/lib/org/embed-origins"
+
+/**
+ * Service recording E: the podcast block of a tenant's two feeds. EVERY VALUE
+ * HERE IS A PLACEHOLDER until the owner decides: the titles are the tenant's
+ * display name plus a word, there is no artwork and no owner email (so the
+ * feed carries neither tag). A tenant with no entry has no feeds.
+ */
+export interface PodcastShow {
+    title: string
+    description: string
+}
+export interface PodcastConfig {
+    author: string
+    language: string
+    explicit: boolean
+    /** iTunes category, then its subcategory. */
+    category: [string, string | null]
+    /** Absolute https URL of square artwork; null leaves the image tags out. */
+    artworkUrl: string | null
+    ownerName: string | null
+    /** Null leaves the owner tag out. */
+    ownerEmail: string | null
+    services: PodcastShow
+    teachings: PodcastShow
+}
+
+const PODCASTS: Record<string, PodcastConfig> = {
+    crc: {
+        author: CRC.name,
+        language: "en",
+        explicit: false,
+        category: ["Religion & Spirituality", "Judaism"],
+        artworkUrl: null,
+        ownerName: null,
+        ownerEmail: null,
+        services: { title: `${CRC.name} Services`, description: "[Placeholder: description to be written by the congregation.] Recordings of services." },
+        teachings: { title: `${CRC.name} Teachings`, description: "[Placeholder: description to be written by the congregation.] Recordings of sermons and B'nei Mitzvah teachings." },
+    },
+}
+
+/** The tenant's podcast block, or null when it has none. */
+export function podcastFor(orgId: OrgId): PodcastConfig | null {
+    return Object.prototype.hasOwnProperty.call(PODCASTS, orgId) ? PODCASTS[orgId] : null
+}

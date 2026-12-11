@@ -112,6 +112,8 @@ export const env = createEnv({
         OVERLAYS_BASE_URL: z.string().optional(),
         /** Bearer for the Overlays history API. Unset: history reads are unauthenticated and will fail. */
         OVERLAYS_HISTORY_TOKEN: z.string().optional(),
+        // Service recording E: the private test podcast feed (unset or under 16 characters = no test feed).
+        ARCHIVE_FEED_TEST_TOKEN: z.string().optional(),
         /** Org whose charts the public reader endpoint serves. Unset: DEFAULT_ORG_ID. */
         READER_MUSIC_ORG_ID: z.string().optional(),
         /** Where tenant config is read: "code" (the tables in src/lib/org/config-code.ts) or "firestore" (orgs/{id}, code fallback for crc/BL). Unset: code. */
@@ -212,6 +214,7 @@ export const env = createEnv({
         OVERLAYS_WORKSPACE: process.env.OVERLAYS_WORKSPACE,
         OVERLAYS_BASE_URL: process.env.OVERLAYS_BASE_URL,
         OVERLAYS_HISTORY_TOKEN: process.env.OVERLAYS_HISTORY_TOKEN,
+        ARCHIVE_FEED_TEST_TOKEN: process.env.ARCHIVE_FEED_TEST_TOKEN,
         READER_MUSIC_ORG_ID: process.env.READER_MUSIC_ORG_ID,
         ORG_CONFIG_SOURCE: process.env.ORG_CONFIG_SOURCE,
         I18N_PSEUDO: process.env.I18N_PSEUDO,
