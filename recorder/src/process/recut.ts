@@ -155,6 +155,7 @@ export class Recutter {
             const job: RecutJob = { ...p, stage: "cut", nextAt: 0 }
             if (i >= 0) {
                 if (this.busy && this.jobs[i] === this.running) this.yield()
+                this.removeCut(this.jobs[i])
                 this.jobs[i] = job
             } else if (this.jobs.length < MAX_JOBS) this.jobs.push(job)
             else continue
@@ -192,7 +193,23 @@ export class Recutter {
         if (message) job.message = message
         else delete job.message
         job.nextAt = 0
+        if (result === "failed") this.removeCut(job)
         this.save()
+    }
+
+    /** A cut file nobody will take (refused, failed or replaced by a newer edit) is removed, so re-cuts never pile up on disk. */
+    private removeCut(job: RecutJob): void {
+        if (!job.localId || !LOCAL_ID_RE.test(job.localId)) return
+        const root = join(this.d.config.dataDir, "recordings")
+        const name = `${String(job.item).padStart(3, "0")}-r${job.rev}.mp3`
+        const dir = join(root, job.localId, "process", "recuts")
+        if (!isInside(dir, root)) return
+        try {
+            rmSync(join(dir, name), { force: true })
+            rmSync(join(dir, `.tmp-${name}`), { force: true })
+        } catch {
+            // In use (an upload still has it open): the next failure or replacement tries again.
+        }
     }
 
     private drop(job: RecutJob): void {

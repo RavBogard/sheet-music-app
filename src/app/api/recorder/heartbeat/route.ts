@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server"
 import { z } from "zod"
 
 import { getFirestore } from "@/lib/firebase-admin"
+import { logger } from "@/lib/logger"
 import { checkUserRateLimit } from "@/lib/rate-limit"
 import { authenticateRecorder, deviceError, deviceJson, readCappedJson } from "@/lib/service-recordings/device-auth"
 import { tenantsOn } from "@/lib/service-recordings/device-routes"
@@ -97,7 +98,15 @@ export async function POST(req: NextRequest) {
     if (b.nextRecordingOrgId !== undefined) owners.nextRecordingOrgId = b.nextRecordingOrgId
     if (Object.keys(owners).length) await recorderControlRef(db, recorder.id).set(owners, { merge: true })
     await db.collection(RECORDERS).doc(recorder.id).update(patch)
-    const recuts = b.recording === true ? [] : await openRecutsForRecorder(db, recorder.id, on, Date.now())
+    // Re-cut delivery is extra: if its query fails, the heartbeat (clock check, last seen) still answers.
+    let recuts: RecorderHeartbeatAnswer["recuts"] = []
+    if (b.recording !== true) {
+        try {
+            recuts = await openRecutsForRecorder(db, recorder.id, on, Date.now())
+        } catch {
+            logger.warn("[recorder] heartbeat: re-cut lookup failed", { recorderId: recorder.id })
+        }
+    }
     const answer: RecorderHeartbeatAnswer = { ok: true, at, recuts }
     return deviceJson(answer)
 }

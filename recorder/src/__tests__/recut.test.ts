@@ -137,6 +137,17 @@ describe("cutting, uploading and reporting", () => {
         expect(rig.recutter!.pending).toEqual([])
     })
 
+    it("removes a cut file that a newer edit replaced", async () => {
+        const { rig, dir } = setup()
+        rig.recutter!.offer([recut()])
+        await rig.recutter!.tick()
+        const old = join(dir, "recuts", "002-r2.mp3")
+        expect(existsSync(old)).toBe(true)
+        rig.recutter!.offer([recut({ rev: 3, endSec: 950 })])
+        expect(existsSync(old)).toBe(false)
+        expect(rig.recutter!.pending.map((j) => j.rev)).toEqual([3])
+    })
+
     it("never runs while recording or with a recording due within 15 minutes", async () => {
         const { rig, runner } = setup()
         rig.recutter!.offer([recut()])
