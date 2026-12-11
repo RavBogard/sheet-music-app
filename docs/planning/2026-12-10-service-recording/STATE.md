@@ -137,3 +137,12 @@ Not confirmed by the research (carried into the plan as checks)
 - CI: `ARCHIVE_FEED_TEST_TOKEN` declared in `src/env.mjs` and `.env.example`; one songs-library emulator test given two retries (emulator gRPC UNKNOWN on an admin write); the gated unit suite's limit raised from 10 to 20 minutes (cancelled while still passing on a slow runner).
 - Left open (nits): the test-feed token is in the URL path, so it appears in request logs, and the test feed needs `serviceRecordings` on; `itunes:duration` for a service is end minus start; a chapters link can point at an empty list; `/api/recorder/recut` shares the device rate limit; a `done` after five failures still lands.
 - Started on branch `service-recording/switch-on`: an ops tool that releases services processed while the rule was off, the review screen's failed-re-cut message, a cron retry of orphans if a sweep exists.
+
+## Switch-on tool merged; Daniel's end-of-wave rulings (2026-12-11)
+
+- The switch-on work merged as `7bf00306` (PR #120): ops tool `release_processed_services` (dry run by default; a real run needs `dryRun:false, force:true`, publishes nothing with the rule off, reports each service on its own and stops starting new ones after 40 s), the failed-re-cut message on the review screen, a daily orphan retry in the `recorder-watch` cron. Review found no blocker.
+- Left open from that review: the daily orphan pass reads every released service's plan (fine at today's size; needs a per-service flag when the archive grows) and looks only at released services.
+- CI: `transport-parity.json` must not be regenerated on Windows (it rewrites unrelated entries); a new tool is added by inserting its `{name, sha}` entry into each list. One preview build failed fetching a Google font and passed on a rebuild.
+- Daniel's rulings by popup (2026-12-11): B'nei Mitzvah teachings stay OUT of the podcast feed; review-screen state words are "Public / Needs review / Hidden"; the channel list is called "Stems"; a leader may release a clip that matched no setlist row, with a typed title.
+- GATE: on Brothers Lazaroff the first state word reads "Members", not "Public" — proceeded because released items there are members-only and the word must stay true; Daniel was told and can overrule.
+- Started on branch `service-recording/wording`: those four rulings in one PR.
