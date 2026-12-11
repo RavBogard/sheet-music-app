@@ -160,6 +160,8 @@ const pad2 = (n: number) => String(n).padStart(2, "0")
 
 export class Processor {
     busy = false
+    /** The recording being worked on while `busy`. */
+    runningLocalId: string | null = null
     private abort: AbortController | null = null
     /** Per recording: do not look at it again before this time (nothing can have changed). */
     private readonly sleepUntil = new Map<string, number>()
@@ -193,6 +195,7 @@ export class Processor {
         if (this.busy || !this.d.config.process) return null
         if ((this.sleepUntil.get(job.localId) ?? 0) > this.d.clock.now()) return null
         this.busy = true
+        this.runningLocalId = job.localId
         const ac = new AbortController()
         this.abort = ac
         try {
@@ -205,8 +208,31 @@ export class Processor {
             return null
         } finally {
             this.busy = false
+            this.runningLocalId = null
             this.abort = null
         }
+    }
+
+    /**
+     * The `reprocess` action: clears what ended the last run (gave up, posted, back-off,
+     * the manifest step's result) so the same pipeline runs again from its first
+     * unfinished step and posts the manifest again. Finished steps keep their outputs:
+     * the app's objects are write-once, so a remade clip or mix could not be uploaded
+     * over the one the manifest already names. The caller makes sure this recording is
+     * not being processed now.
+     */
+    resetForReprocess(localId: string): void {
+        const dir = join(this.d.config.dataDir, "recordings", localId, "process")
+        this.sleepUntil.delete(localId)
+        if (!existsSync(dir)) return
+        const statusPath = join(dir, "status.json")
+        const status = readJson<Status>(statusPath, { steps: {} })
+        delete status.failed
+        delete status.posted
+        delete status.manifestTries
+        status.steps = {}
+        writeJsonAtomic(statusPath, status)
+        rmSync(join(dir, "step-manifest.json"), { force: true })
     }
 
     // ── the sequence ─────────────────────────────────────────────────────

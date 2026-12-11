@@ -301,6 +301,10 @@ describe("POST /api/recorders/{id}/actions", () => {
         const ok = await act(id, { action: "reprocess", serviceRecordingId: mine }, { token: crcAdmin })
         expect(ok.status).toBe(201)
         expect(ok.json.action).toMatchObject({ action: "reprocess", serviceRecordingId: mine })
+        // A released service is never processed again (a re-sent manifest would drop its public links).
+        const out = "srec-" + "3".repeat(20)
+        db.seed(`service_recordings/${out}`, { orgId: CRC, recorderId: id, state: "released" })
+        expect((await act(id, { action: "reprocess", serviceRecordingId: out }, { token: crcAdmin })).status).toBe(409)
     })
 
     it("holds at most 5 open actions per recorder", async () => {
@@ -666,6 +670,38 @@ describe("a recorder shared by two tenants", () => {
         // The recorder itself sees BL's request; nothing of CRC's was stored.
         const c = await config(token)
         expect((c.json.requests as Array<{ tenant: string }>).map((r) => r.tenant)).toEqual([BL])
+    })
+
+    it("an authorised cross-tenant stop reaches the box with stopFor; the leaders' views never carry it", async () => {
+        const bothLeader = person("both-leader", { [CRC]: "band_leader", [BL]: "band_leader" })
+        for (const [owner, asker] of [[BL, CRC], [CRC, BL]]) {
+            const { id, token } = recorder([CRC, BL], { recording: true, recordingOrgId: owner })
+            const stop = await record({ recorderId: id, action: "stop" }, { token: bothLeader, org: asker })
+            expect(stop.status).toBe(201)
+            expect(stop.json.request).not.toHaveProperty("stopFor")
+            const delivered = (await config(token)).json.requests as Array<Record<string, unknown>>
+            expect(delivered).toEqual([expect.objectContaining({ tenant: asker, kind: "stop", stopFor: [owner] })])
+            const status = (await getRecorderStatusTool("both-leader", { recorderId: id }, asker)) as Record<string, unknown>
+            expect(JSON.stringify(status)).not.toContain("stopFor")
+        }
+    })
+
+    it("a stop for the caller's own recording carries no stopFor, and a stored stopFor is cut to tenants the recorder lists", async () => {
+        const own = recorder([CRC, BL], { recording: true, recordingOrgId: CRC })
+        expect((await record({ recorderId: own.id, action: "stop" }, { token: crcLeader })).status).toBe(201)
+        const mine = (await config(own.token)).json.requests as Array<Record<string, unknown>>
+        expect(mine).toHaveLength(1)
+        expect(mine[0]).not.toHaveProperty("stopFor")
+
+        // A stored value the server would never compute: only the listed other tenant survives delivery.
+        const { id, token } = recorder([CRC, BL], { recording: true, recordingOrgId: BL })
+        const at = Date.now()
+        db.seed(`recorders/${id}/requests/rq-00000000000000aa`, {
+            id: "rq-00000000000000aa", orgId: CRC, recorderId: id, kind: "stop", requestedBy: "both-leader", via: "app",
+            createdAt: new Date(at).toISOString(), expiresAt: at + 120_000, status: "open", stopFor: [BL, CRC, "othertenant", 7],
+        })
+        const delivered = (await config(token)).json.requests as Array<Record<string, unknown>>
+        expect(delivered).toEqual([expect.objectContaining({ tenant: CRC, stopFor: [BL] })])
     })
 
     it("the list says whether the recording is the caller's, without naming the other tenant", async () => {

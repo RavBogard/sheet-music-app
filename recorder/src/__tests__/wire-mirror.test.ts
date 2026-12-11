@@ -18,6 +18,13 @@ describe("wire mirror", () => {
         expect(wire.MAX_PART).toBe(APP_MAX_PART)
     })
 
+    it("matches the app's delivered request, stopFor included", () => {
+        const delivered: app.RecorderRequest = { id: "rq-0000000000000001", tenant: "crc", kind: "stop", at: "x", expiresAt: 1, stopFor: ["brotherslazaroff"] }
+        const box: wire.RecorderRequest = delivered
+        const back: app.RecorderRequest = box
+        expect(back.stopFor).toEqual(["brotherslazaroff"])
+    })
+
     it("matches the app's re-cut contract", () => {
         expect([...wire.RECUT_STATUSES]).toEqual([...app.RECUT_STATUSES])
         expect(wire.RECUT_MAX_FAILURES).toBe(app.RECUT_MAX_FAILURES)

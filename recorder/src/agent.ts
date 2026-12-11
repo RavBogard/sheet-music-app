@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
-import { finishPending, handleAction, type AckOutcome, type PendingFinish } from "./actions"
+import { finishPending, handleAction, type AckOutcome, type PendingFinish, type ReprocessRefusal } from "./actions"
 import type { LocalConfig } from "./config"
 import { decide, nextRecording, selfChecksDue, type ActiveRecording, type Origin, type StartDecision, type StopReason } from "./controller"
 import { pruneLogs, pruneUploads } from "./disk-guard"
@@ -827,6 +827,7 @@ export class Agent {
                 throw new Error("Reaper did not answer after the restart")
             },
             retryUploads: () => this.d.uploader.retryNow(),
+            reprocess: (tenant, id) => this.reprocess(tenant, id),
             prepareUpdate: async () => (this.d.updater ? this.d.updater.prepare() : { kind: "error", message: "updates are not set up on this machine" }),
             installUpdate: (p) => this.d.updater!.install(p),
             addPendingFinish: (p) => {
@@ -918,6 +919,39 @@ export class Agent {
                 this.save()
             })
             .catch((err) => this.d.log.machine(`processing stopped: ${(err as Error).message.slice(0, 160)}`))
+    }
+
+    /**
+     * The `reprocess` action: a kept recording this box made for `tenant`, finished and
+     * closed out, whose raw parts are all still on disk, goes back to the processing
+     * queue (`kickProcessor` runs the usual pipeline and posts the manifest through the
+     * usual route). Refused with a fixed code otherwise.
+     */
+    reprocess(tenant: string, serviceRecordingId: unknown): "queued" | ReprocessRefusal {
+        const p = this.d.processor
+        if (!p || !this.d.config.process) return "processing_off"
+        if (typeof serviceRecordingId !== "string" || !SERVICE_RECORDING_ID_RE.test(serviceRecordingId)) return "not_this_recorder"
+        const rec = this.state.recordings.find((r) => r.serviceRecordingId === serviceRecordingId && r.tenant === tenant)
+        if (!rec) return "not_this_recorder"
+        if (this.active()) return "recording_in_progress"
+        if (rec.outcome !== "kept" || !rec.endSent || rec.endedAt === undefined) return "not_processable"
+        if (rec.pruned || !LOCAL_ID_RE.test(rec.localId) || !this.rawPartsOnDisk(rec)) return "local_files_gone"
+        if (p.busy && p.runningLocalId === rec.localId) return "processing_busy"
+        p.resetForReprocess(rec.localId)
+        delete rec.processed
+        this.save()
+        this.d.log.session(rec.tenant, `recording ${rec.localId} queued to be processed again`)
+        return "queued"
+    }
+
+    /** Every raw part the recording's sidecar lists is still a plain file in its folder (and there is at least one). */
+    private rawPartsOnDisk(rec: LocalRecording): boolean {
+        const dir = this.recDir(rec)
+        if (!isRealDir(dir)) return false
+        const side = readJson<{ splits?: Array<{ files?: Array<{ file?: unknown }> }> } | null>(join(dir, "recording.json"), null)
+        const files = (side?.splits ?? []).flatMap((s) => s.files ?? []).map((f) => f.file)
+        if (!files.length) return false
+        return files.every((f) => typeof f === "string" && /^p\d{3}\/ch\d{2}\.wav$/.test(f) && isInside(join(dir, f), dir) && isPlainFile(join(dir, f)))
     }
 
     /** Recordings the app refused (never uploaded): held until the disk needs the space. */

@@ -324,6 +324,21 @@ export function toWireRequest(d: StoredRecordRequest): RecorderRequest {
     }
 }
 
+/**
+ * A request as the recorder itself receives it (config poll only). A stop also
+ * carries `stopFor`: the other tenants whose recording the requester was
+ * authorised to stop, taken only from the stored, server-computed field and
+ * kept only for tenants this recorder lists. Never in a leader's view of the
+ * request (`toWireRequest`), which must not name another tenant.
+ */
+export function toDeviceRequest(d: StoredRecordRequest, recorderTenants: readonly string[]): RecorderRequest {
+    const wire = toWireRequest(d)
+    if (d.kind !== "stop" || !Array.isArray(d.stopFor)) return wire
+    const listed = new Set(recorderTenants)
+    const stopFor = [...new Set(d.stopFor)].filter((t): t is string => typeof t === "string" && t !== d.orgId && listed.has(t))
+    return stopFor.length ? { ...wire, stopFor } : wire
+}
+
 export function toWireAction(d: StoredRecorderAction): RecorderAction {
     return {
         id: d.id,
@@ -532,6 +547,8 @@ export async function createAdminAction(db: Firestore, input: AdminActionInput):
         const s = await db.collection(SERVICE_RECORDINGS).doc(id).get()
         const d = s.exists ? (s.data() as ServiceRecording) : null
         if (!d || d.recorderId !== recorderId || d.orgId !== input.org) return nf
+        // A released service is not processed again: a re-sent manifest would take it back to processed and drop its public links.
+        if (d.state === "released") return fail("invalid_argument", 409, "This service is released; it cannot be reprocessed.")
     } else if (input.serviceRecordingId !== undefined) {
         return fail("invalid_argument", 400, "Only reprocess takes serviceRecordingId.")
     }
@@ -656,7 +673,7 @@ export async function openItemsForRecorder(
         for (const r of reqs) mark(REQUESTS, r)
         for (const a of acts) mark(ACTIONS, a)
         if (reqs.length || acts.length) bumpControl(tx, db, recorderId, st.control, now)
-        return { requests: reqs.map(toWireRequest), actions: acts.map(toWireAction) }
+        return { requests: reqs.map((r) => toDeviceRequest(r, st.recorder.tenants)), actions: acts.map(toWireAction) }
     })
 }
 

@@ -23,7 +23,9 @@ import type { RecorderRequest } from "./wire"
  * - A button start is refused while another tenant's scheduled service is
  *   in its window or starts recording within 30 minutes.
  * - Each recording belongs to ONE tenant, from its schedule entry or request.
- * - A stop for tenant A never stops tenant B's recording.
+ * - A stop for tenant A never stops tenant B's recording, unless the app
+ *   delivered the stop with B in its `stopFor` (a leader of both tenants,
+ *   authorised by the app) and B is a tenant this recorder serves.
  * - A start while recording is refused. Of several waiting starts the
  *   earliest-created wins; the others are refused.
  */
@@ -80,6 +82,11 @@ export type Decision =
     | StartDecision
     | { type: "ack"; id: string; status: "done" | "failed"; message: string }
     | { type: "skip"; key: string; reason: "missed" | "superseded" | "in_use" }
+
+/** A cross-tenant stop counts only when the app named the recording's tenant in `stopFor` and this recorder serves that tenant. */
+function authorisedFor(r: RecorderRequest, tenant: string, tenants: readonly string[]): boolean {
+    return Array.isArray(r.stopFor) && tenant !== r.tenant && tenants.includes(tenant) && r.stopFor.some((t) => typeof t === "string" && t === tenant)
+}
 
 export function silenceReached(a: ActiveRecording, allSilentSince: number | null, now: number): boolean {
     if (allSilentSince === null) return false
@@ -139,7 +146,7 @@ export function decide(input: ControllerInput): Decision[] {
         else live.push(r)
     }
     for (const r of live.filter((x) => x.kind === "stop")) {
-        if (active && active.tenant === r.tenant) {
+        if (active && (active.tenant === r.tenant || authorisedFor(r, active.tenant, input.tenants))) {
             out.push({ type: "stop", reason: "request", requestId: r.id })
             out.push({ type: "ack", id: r.id, status: "done", message: "Stopped." })
             active = null

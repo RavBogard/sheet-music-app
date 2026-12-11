@@ -2,9 +2,10 @@
 //
 //   recorder-agent-<version>.cjs   the agent, one file, no dependencies (Node 20+)
 //   recorder-launcher.cjs          the service's entry point; picks the installed agent version
-//   SHA256SUMS.txt                 "<sha256>  <file>" per line; the agent verifies updates against it
+//   SHA256SUMS.txt                 "<sha256>  <file>" per line (for people; the agent does not trust it)
 //
-// The workflow attaches all three to a `recorder-v<version>` release.
+// The workflow attaches all three to a `recorder-v<version>` release. The agent installs an
+// update only with the owner's signed release-manifest.json/.sig (scripts/sign-release.mjs).
 import { createHash } from "node:crypto"
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
