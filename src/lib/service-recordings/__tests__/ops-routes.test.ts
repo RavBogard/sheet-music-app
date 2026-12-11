@@ -301,6 +301,10 @@ describe("POST /api/recorders/{id}/actions", () => {
         const ok = await act(id, { action: "reprocess", serviceRecordingId: mine }, { token: crcAdmin })
         expect(ok.status).toBe(201)
         expect(ok.json.action).toMatchObject({ action: "reprocess", serviceRecordingId: mine })
+        // A released service is never processed again (a re-sent manifest would drop its public links).
+        const out = "srec-" + "3".repeat(20)
+        db.seed(`service_recordings/${out}`, { orgId: CRC, recorderId: id, state: "released" })
+        expect((await act(id, { action: "reprocess", serviceRecordingId: out }, { token: crcAdmin })).status).toBe(409)
     })
 
     it("holds at most 5 open actions per recorder", async () => {

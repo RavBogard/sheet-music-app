@@ -171,6 +171,24 @@ describe("release signing (origin, not just integrity)", () => {
         expect(src.downloads).not.toContain("recorder-agent-1.2.0.cjs")
     })
 
+    it("a higher release with a bad signature does not block the properly signed one below it", async () => {
+        const good = signed("1.2.0", "good code")
+        const bogus = signed("9.9.9", "evil code", { key: keyPair().priv })
+        const src = new FakeSource([release("9.9.9", bogus), release("1.2.0", good)], {})
+        src.download = async (url: string) => {
+            const name = url.split("/").pop()!
+            const files = url.includes("/recorder-v9.9.9/") ? bogus : good
+            src.downloads.push(name)
+            return Buffer.from(files[name])
+        }
+        const u = new Updater(src, tempDir(), "1.0.0", Date.now, PINNED)
+        expect(await u.prepare()).toMatchObject({ kind: "ready", version: "1.2.0" })
+        expect(src.downloads).not.toContain("recorder-agent-9.9.9.cjs")
+        // With nothing valid below it, the refusal is what is reported.
+        const only = new Updater(new FakeSource([release("9.9.9", bogus)], bogus), tempDir(), "1.0.0", Date.now, PINNED)
+        expect(await only.prepare()).toMatchObject({ kind: "error", message: expect.stringContaining("not from a pinned release key") })
+    })
+
     it("refuses a manifest signed by a key that is not pinned", async () => {
         const { u, src } = updater(signed("1.2.0", "code", { key: keyPair().priv }), "1.2.0")
         expect(await u.prepare()).toMatchObject({ kind: "error", message: expect.stringContaining("not from a pinned release key") })

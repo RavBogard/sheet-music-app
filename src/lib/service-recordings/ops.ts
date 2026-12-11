@@ -547,6 +547,8 @@ export async function createAdminAction(db: Firestore, input: AdminActionInput):
         const s = await db.collection(SERVICE_RECORDINGS).doc(id).get()
         const d = s.exists ? (s.data() as ServiceRecording) : null
         if (!d || d.recorderId !== recorderId || d.orgId !== input.org) return nf
+        // A released service is not processed again: a re-sent manifest would take it back to processed and drop its public links.
+        if (d.state === "released") return fail("invalid_argument", 409, "This service is released; it cannot be reprocessed.")
     } else if (input.serviceRecordingId !== undefined) {
         return fail("invalid_argument", 400, "Only reprocess takes serviceRecordingId.")
     }

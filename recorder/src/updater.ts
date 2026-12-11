@@ -237,6 +237,9 @@ export const versionFile = (installDir: string, v: string) => join(installDir, "
 
 export type Prepared = { kind: "none"; current: string } | { kind: "ready"; version: string; bytes: Buffer } | { kind: "error"; message: string }
 
+/** How many releases with a bad signature one check passes over before giving up. */
+export const REFUSED_RELEASES_MAX = 4
+
 export class Updater {
     private readonly keys: KeyObject[]
 
@@ -254,21 +257,36 @@ export class Updater {
     async prepare(): Promise<Prepared> {
         // Fail closed: an agent with no pinned release key never looks for, downloads or installs an update.
         if (!this.keys.length) return { kind: "error", message: "updates are off: no release signing key is pinned in this version" }
-        let cand: UpdateCandidate | null
+        let releases: Release[]
+        const failed = new Set<string>()
         try {
-            const failed = skippedVersions(readPointer(this.installDir), this.nowMs())
-            cand = findUpdate(await this.source.list(), this.current, failed)
+            for (const v of skippedVersions(readPointer(this.installDir), this.nowMs())) failed.add(v)
+            releases = await this.source.list()
         } catch (err) {
             return { kind: "error", message: `could not read releases (${(err as Error).message})` }
         }
-        if (!cand) return { kind: "none", current: this.current }
-        if (!SEMVER_RE.test(cand.version) || compareSemver(cand.version, this.current) <= 0) return { kind: "none", current: this.current }
+        // A release whose signature does not check is passed over for the next newest, a few times:
+        // a bogus high-numbered release must not block a properly signed one below it.
+        let refused: Prepared | null = null
+        for (let tries = 0; tries < REFUSED_RELEASES_MAX; tries++) {
+            const cand = findUpdate(releases, this.current, failed)
+            if (!cand) break
+            if (!SEMVER_RE.test(cand.version) || compareSemver(cand.version, this.current) <= 0) break
+            const got = await this.check(cand)
+            if (got.kind !== "refused") return got
+            failed.add(cand.version)
+            refused = { kind: "error", message: got.message }
+        }
+        return refused ?? { kind: "none", current: this.current }
+    }
+
+    private async check(cand: UpdateCandidate): Promise<Prepared | { kind: "refused"; message: string }> {
         try {
             // Origin first: the signed manifest is checked before the agent file is fetched.
             const manifest = await this.source.download(cand.manifest.browser_download_url, MANIFEST_MAX_BYTES)
             const signature = await this.source.download(cand.signature.browser_download_url, SIGNATURE_MAX_BYTES)
             const check = verifyReleaseManifest(manifest, signature, cand.version, this.keys)
-            if (!check.ok) return { kind: "error", message: `release ${cand.version} refused: ${check.reason}; not installed` }
+            if (!check.ok) return { kind: "refused", message: `release ${cand.version} refused: ${check.reason}; not installed` }
             const bytes = await this.source.download(cand.agent.browser_download_url, check.size)
             if (bytes.length !== check.size || sha256OfBuffer(bytes) !== check.sha256) return { kind: "error", message: `checksum mismatch for ${cand.version}; not installed` }
             return { kind: "ready", version: cand.version, bytes }
