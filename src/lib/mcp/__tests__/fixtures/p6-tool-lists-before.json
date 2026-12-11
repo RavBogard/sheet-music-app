@@ -320,6 +320,7 @@
     "mint_setlist_reader_bearer",
     "reconcile_library",
     "reject_enrichment",
+    "release_processed_services",
     "retry_enrichment",
     "review_chart_bonds",
     "review_flagged_bonds",

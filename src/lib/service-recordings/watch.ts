@@ -42,6 +42,8 @@ export interface WatchDeps {
     /** Start times (epoch ms) of a tenant's upcoming events, from the today feed. */
     startsFor: (org: string) => Promise<number[]>
     sweep: () => Promise<SweepReport>
+    /** The daily orphan pass (release.ts retryReleasedOrphans), tenants with the feature on only. */
+    orphans?: (tenantsOn: string[]) => Promise<{ retried: number }>
 }
 
 export interface WatchReport {
@@ -50,6 +52,7 @@ export interface WatchReport {
     alertsCleared: string[]
     expired: number
     sweep: { ran: boolean; deletedRecords?: number; deletedObjects?: number; errors?: number; error?: string }
+    orphans?: { retried: number } | { error: string }
 }
 
 /** The alert a recorder should carry now, or null. */
@@ -165,6 +168,14 @@ export async function runRecorderWatch(deps: WatchDeps): Promise<WatchReport> {
             report.sweep = { ran: true, deletedRecords: s.deletedRecords, deletedObjects: s.deletedObjects, errors: s.errors.length }
         } catch (err) {
             report.sweep = { ran: true, error: String(err) }
+        }
+        // Public copies a release or unpublish could not delete: retried once a day, bounded.
+        if (deps.orphans) {
+            try {
+                report.orphans = await deps.orphans([...on])
+            } catch (err) {
+                report.orphans = { error: String(err) }
+            }
         }
     }
     return report

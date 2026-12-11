@@ -251,6 +251,8 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolHints>> = {
     get_service_recording: read("Get a released service recording"),
     // A reboot or restart can interrupt a recording (refused near one without override).
     run_recorder_action: write("Ask a recorder to do something", "D"),
+    // Publishes through the release rule; a repeat finds nothing left in state processed.
+    release_processed_services: write("Release processed service recordings", "I"),
     list_musicians: read("List musicians"),
     find_user: read("Find a person"),
     get_musician_profile: read("Get a musician's profile"),

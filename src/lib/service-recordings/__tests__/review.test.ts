@@ -367,6 +367,25 @@ describe("item actions", () => {
         expect(db.read(`recorders/${RCDR}/recuts/${song(org)}`)).toMatchObject({ startSec: 612, rev: 2 })
     })
 
+    it("new bounds on an item whose re-cut failed reopen the request: a new rev, open, failures cleared", async () => {
+        const id = song(CRC)
+        const rec = db.read(`recordings/${id}`)!
+        db.seed(`recordings/${id}`, { ...rec, recut: { status: "pending", startSec: 600, endSec: 900, rev: 3, requestedAt: "2026-12-05T00:00:00.000Z", failed: true } })
+        db.seed(`recorders/${RCDR}/recuts/${id}`, {
+            id, orgId: CRC, recorderId: RCDR, action: "recut", serviceRecordingId: SID[CRC], recordingId: id,
+            startSec: 600, endSec: 900, rev: 3, requestedBy: "lead-crc", via: "app", createdAt: "2026-12-05T00:00:00.000Z",
+            status: "failed", failures: 5, lastFailedAt: "2026-12-05T01:00:00.000Z", message: "source_not_on_disk",
+        })
+        const r = await act(CRC, "tok-lead-crc", SID[CRC], id, { action: "bounds", startSec: 605, endSec: 900 })
+        expect(r.status).toBe(200)
+        expect(r.json).toMatchObject({ item: { recutPending: true, recutFailed: false } })
+        const req = db.read(`recorders/${RCDR}/recuts/${id}`)!
+        expect(req).toMatchObject({ status: "open", rev: 4, startSec: 605 })
+        expect(req.failures).toBeUndefined()
+        expect(req.lastFailedAt).toBeUndefined()
+        expect((db.read(`recordings/${id}`)!.recut as Record<string, unknown>).failed).toBeUndefined()
+    })
+
     it("refuses bad boundaries", async () => {
         for (const b of [{ startSec: 900, endSec: 600 }, { startSec: 10, endSec: 10.2 }, { startSec: 0, endSec: 99999 }]) {
             expect((await act(CRC, "tok-lead-crc", SID[CRC], song(CRC), { action: "bounds", ...b })).status).toBe(400)

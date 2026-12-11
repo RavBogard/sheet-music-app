@@ -69,6 +69,8 @@ export const OPS_TOOLS: ReadonlySet<string> = new Set([
     "backfill_week_keys",
     // 2026-11-03: recording tempos into empty bpm fields (after a publish or the tempo back-fill).
     "apply_recording_tempos",
+    // 2026-12-11: services that processed while the release rule was off, released once it is on.
+    "release_processed_services",
     "seed_service_profiles",
     "archive_nonchart_artifacts",
     "reconcile_library",

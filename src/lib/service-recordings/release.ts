@@ -347,6 +347,36 @@ export async function retryOrphans(db: Firestore, serviceRecordingId: string, or
     }
 }
 
+/** Services the daily orphan pass retries per run, across tenants. */
+export const ORPHAN_PASS_MAX = 10
+
+/**
+ * The recorder-watch cron's daily orphan pass: for each tenant with the
+ * feature on, its `released` services whose release plan still lists public
+ * copies waiting to be deleted get retryOrphans, at most `max` services a
+ * run. Strict tenant equality on the service and the plan. Never throws.
+ */
+export async function retryReleasedOrphans(db: Firestore, tenantsOn: string[], max = ORPHAN_PASS_MAX): Promise<{ retried: number }> {
+    let retried = 0
+    for (const org of tenantsOn) {
+        if (retried >= max) break
+        try {
+            const snap = await db.collection(SERVICE_RECORDINGS).where("orgId", "==", org).where("state", "==", "released").get()
+            for (const d of snap.docs) {
+                if (retried >= max) break
+                if ((d.data() as ServiceRecording).orgId !== org || !SERVICE_RECORDING_ID_RE.test(d.id)) continue
+                const p = readPlan(await releasePlanRef(db, d.id).get(), org)
+                if (!p?.orphans?.length) continue
+                await retryOrphans(db, d.id, org)
+                retried++
+            }
+        } catch {
+            logger.warn("[service-recording] orphan pass failed for a tenant", { code: "orphan_pass_failed", org })
+        }
+    }
+    return { retried }
+}
+
 export type UnpublishOutcome = { unpublished: boolean }
 
 /**

@@ -515,11 +515,12 @@ describe("recorder-watch", () => {
 
 describe("recorder MCP tools", () => {
     it("are gated by serviceRecordings and classified read/write", () => {
-        expect([...FEATURE_TOOLS.serviceRecordings].sort()).toEqual(["get_recorder_logs", "get_recorder_status", "get_service_recording", "list_recorders", "list_service_recordings", "run_recorder_action"])
+        expect([...FEATURE_TOOLS.serviceRecordings].sort()).toEqual(["get_recorder_logs", "get_recorder_status", "get_service_recording", "list_recorders", "list_service_recordings", "release_processed_services", "run_recorder_action"])
         const off = toolsForDisabledFeatures({ serviceRecordings: false } as OrgFeatures)
         for (const t of FEATURE_TOOLS.serviceRecordings) expect(off.has(t)).toBe(true)
         for (const t of ["list_recorders", "get_recorder_status", "get_recorder_logs"]) expect(READ_TOOLS.has(t)).toBe(true)
         expect(WRITE_TOOLS.has("run_recorder_action")).toBe(true)
+        expect(WRITE_TOOLS.has("release_processed_services")).toBe(true)
     })
 
     it("says plainly that it runs no commands, names the actions and the override rule", () => {

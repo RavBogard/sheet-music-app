@@ -124,7 +124,7 @@ describe("forSurface — registration is filtered, nothing else is", () => {
 
 describe("OPS_TOOLS — the list itself", () => {
     it("has no duplicates and is not accidentally empty or enormous", () => {
-        expect(OPS_TOOLS.size).toBe(52) // BET-6: + backfill_week_keys; 2026-11-03: + apply_recording_tempos
+        expect(OPS_TOOLS.size).toBe(53) // BET-6: + backfill_week_keys; 2026-11-03: + apply_recording_tempos; 2026-12-11: + release_processed_services
     })
 
     it("keeps the hygiene sweeps that still find live drift", () => {

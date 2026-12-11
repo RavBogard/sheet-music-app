@@ -65,7 +65,7 @@ export const FEATURE_TOOLS: Readonly<Record<keyof OrgFeatures, readonly string[]
     todayFeed: [],
     perform: [],
     // Service recording slice A2a: recorder status, logs and requests.
-    serviceRecordings: ["list_recorders", "get_recorder_status", "get_recorder_logs", "run_recorder_action", "list_service_recordings", "get_service_recording"],
+    serviceRecordings: ["list_recorders", "get_recorder_status", "get_recorder_logs", "run_recorder_action", "list_service_recordings", "get_service_recording", "release_processed_services"],
     stageMaps: [
         "list_stage_rooms",
         "get_stage_room",

@@ -79,6 +79,24 @@ describe("ReviewView", () => {
         expect((within(rows[2]).getByTestId("review-hide") as HTMLButtonElement).disabled).toBe(true)
     })
 
+    it("says a failed re-cut differently from a waiting one, and keeps Release off", () => {
+        render(
+            <ReviewView
+                page={page([
+                    { ...base, id: "a-i001", title: "Waiting", recutPending: true },
+                    { ...base, id: "a-i002", title: "Gave up", startSec: 1000, endSec: 1100, recutPending: true, recutFailed: true },
+                ])}
+            />,
+        )
+        const [waiting, failed] = screen.getAllByTestId("review-item")
+        const w = within(waiting).getByTestId("review-recut")
+        const f = within(failed).getByTestId("review-recut")
+        expect(w.getAttribute("data-recut")).toBe("pending")
+        expect(f.getAttribute("data-recut")).toBe("failed")
+        expect(f.textContent).not.toBe(w.textContent)
+        expect((within(failed).getByTestId("review-release") as HTMLButtonElement).disabled).toBe(true)
+    })
+
     it("moves the selected item's edges from the keyboard and saves both", async () => {
         render(<ReviewView page={page([base])} />)
         expect(screen.queryAllByRole("slider")).toHaveLength(0)

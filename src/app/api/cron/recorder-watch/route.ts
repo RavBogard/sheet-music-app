@@ -9,6 +9,7 @@ import { logger } from "@/lib/logger"
 import { tenantsWithFeature } from "@/lib/org/features"
 import { FEATURE } from "@/lib/service-recordings/device-auth"
 import { sweepAbandonedUploads } from "@/lib/service-recordings/sweep"
+import { retryReleasedOrphans } from "@/lib/service-recordings/release"
 import { claimSoftLock, startsFromToday } from "@/lib/service-recordings/watch-cron"
 import { runRecorderWatch } from "@/lib/service-recordings/watch"
 
@@ -26,7 +27,9 @@ function safeCompare(a: string, b: string): boolean {
  * Sets or clears each active recorder's `alert` (stale heartbeat or failed
  * self-check, only when one of its tenants has an event starting within 90
  * minutes, from the today feed), marks uncollected requests and actions
- * expired, and once a day sweeps abandoned uploads for real. Tenants with
+ * expired, and once a day sweeps abandoned uploads for real and retries the
+ * public copies released services still have waiting to be deleted (at most
+ * 10 services). Tenants with
  * `serviceRecordings` off are left out. A soft lock (`cronLocks/recorder-watch`,
  * 5 minutes, fail-open) keeps a double fire from doing the work twice; the work
  * is idempotent anyway (see watch.ts).
@@ -61,6 +64,7 @@ export async function GET(req: NextRequest) {
             tenantsOn,
             startsFor: (org) => startsFromToday(org, now),
             sweep: () => sweepAbandonedUploads({ dryRun: false, db }),
+            orphans: (tenants) => retryReleasedOrphans(db, tenants),
         })
         if (report.alertsSet.length) logger.warn("[recorder-watch cron] recorder alerts set", { recorders: report.alertsSet })
         return NextResponse.json({ ok: true, tenants: tenantsOn, ...report })
