@@ -2,10 +2,14 @@ import "server-only"
 
 import type { Firestore } from "firebase-admin/firestore"
 
+import { momentIdForUnit } from "@/lib/books/moments"
 import { rowOrg } from "@/lib/org/membership"
+import { DEFAULT_ORG_ID } from "@/lib/org/registry"
+import { fetchHistory, historyConfigured } from "@/lib/performed/history-client"
 import type { ServiceRecording } from "@/types/service-recording"
 import {
     BRIEF_MAX_CHANNELS,
+    BRIEF_MAX_CUES,
     BRIEF_MAX_ROWS,
     BRIEF_TITLE_MAX,
     type BriefCue,
@@ -74,13 +78,34 @@ export async function loadServiceSetlist(db: Firestore, svc: Pick<ServiceRecordi
     return { rabbi: rabbi || null, rows: kept, byTrack: new Map(kept.map((r) => [r.trackId, r])) }
 }
 
+/** The cue window: a little before the recording started to a little after it ended. */
+const CUE_LEAD_MS = 5 * 60_000
+const CUE_MAX_WINDOW_MS = 24 * 3600_000
+
 /**
- * Overlays cues for the service. The cue fetch from Overlays is a later slice;
- * until then the box gets none and cuts from channel activity and the setlist.
+ * Overlays cues for the service: when each liturgical moment went on screen,
+ * as wall-clock times and moment ids only (no cue wording). The cue history
+ * belongs to one Overlays workspace, the default tenant's, so every other
+ * tenant gets none. A service still running, an unset connection or a failed
+ * read all answer none: the box then cuts from channel activity and the setlist.
  */
-export async function overlayCuesFor(_svc: Pick<ServiceRecording, "orgId" | "startedAt" | "endedAt">): Promise<BriefCue[]> {
-    void _svc
-    return []
+export async function overlayCuesFor(svc: Pick<ServiceRecording, "orgId" | "startedAt" | "endedAt">): Promise<BriefCue[]> {
+    if (svc.orgId !== DEFAULT_ORG_ID || !historyConfigured()) return []
+    const start = Date.parse(svc.startedAt)
+    const end = typeof svc.endedAt === "string" ? Date.parse(svc.endedAt) : NaN
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > CUE_MAX_WINDOW_MS) return []
+    const history = await fetchHistory({ since: new Date(start - CUE_LEAD_MS).toISOString(), until: new Date(end + CUE_LEAD_MS).toISOString() })
+    if (!history.ok) return []
+    const out: BriefCue[] = []
+    for (const row of history.rows) {
+        const atMs = typeof row.at === "number" ? row.at : Date.parse(row.at)
+        if (!Number.isFinite(atMs) || atMs < start - CUE_LEAD_MS || atMs > end + CUE_LEAD_MS) continue
+        const moment = row.momentId ?? momentIdForUnit(row.unitId ?? null)
+        if (typeof moment !== "string" || !ID_RE.test(moment)) continue
+        out.push({ atMs: Math.round(atMs), momentId: moment, kind: "prayer" })
+    }
+    out.sort((a, b) => a.atMs - b.atMs)
+    return out.slice(0, BRIEF_MAX_CUES)
 }
 
 export async function buildServiceBrief(db: Firestore, svc: ServiceRecording): Promise<ServiceBrief> {

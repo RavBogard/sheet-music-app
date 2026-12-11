@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic"
  * The service brief the box cuts with (ServiceBrief): the service's own
  * setlist rows in the author's order (titles, song or other, song id when
  * bound), its service type, the setlist's rabbi as the speaker, the channel
- * names frozen on the service record, and the cues (none yet). Only for a
+ * names frozen on the service record, and the Overlays cues. Only for a
  * service this recorder started, for one of its tenants with the feature on;
  * any other id is 404. A service with no setlist answers a brief with no rows.
  */
