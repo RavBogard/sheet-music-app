@@ -8,7 +8,11 @@ name: Build Recorder Agent
 #
 #   recorder-agent-<version>.cjs   the agent (one file, Node 20+, no dependencies)
 #   recorder-launcher.cjs          the service entry point (installed once)
-#   SHA256SUMS.txt                 checksums the agent verifies before installing an update
+#   SHA256SUMS.txt                 checksums, for people (the agent does not trust them)
+#
+# The agent installs an update only once the owner has signed it offline and attached
+# release-manifest.json and release-manifest.sig (recorder/scripts/sign-release.mjs).
+# CI never holds the signing key.
 #
 # Pull requests that touch recorder/ get the same build as a check, read-only.
 

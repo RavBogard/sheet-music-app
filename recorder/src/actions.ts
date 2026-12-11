@@ -33,6 +33,10 @@ export interface PendingFinish {
 
 export type AckOutcome = "ok" | "retry" | "refused"
 
+/** Why a `reprocess` was not taken: a fixed code, sent as the ack's whole message (never free text). */
+export const REPROCESS_REFUSALS = ["not_this_recorder", "recording_in_progress", "local_files_gone", "not_processable", "processing_off", "processing_busy"] as const
+export type ReprocessRefusal = (typeof REPROCESS_REFUSALS)[number]
+
 export interface ActionContext {
     now(): number
     /** Our clock plus the measured offset to the server's: judges item expiry. */
@@ -51,6 +55,8 @@ export interface ActionContext {
     selfCheck(): Promise<SelfCheckResult>
     restartAudio(): Promise<void>
     retryUploads(): number
+    /** Queue a recording this box made for `tenant` to be processed again, or say why not. */
+    reprocess(tenant: string, serviceRecordingId: unknown): "queued" | ReprocessRefusal
     prepareUpdate(): Promise<Prepared>
     installUpdate(p: { version: string; bytes: Buffer }): void
     addPendingFinish(p: PendingFinish): void
@@ -102,9 +108,16 @@ export async function handleAction(a: RecorderAction, ctx: ActionContext): Promi
             await ctx.ack(a.id, "done", `${n} upload(s) will be tried again now (stems still wait for the night window).`)
             return "done"
         }
-        case "reprocess":
-            await ctx.ack(a.id, "failed", "Reprocess is not available yet.")
-            return "failed: not available"
+        case "reprocess": {
+            const r = ctx.reprocess(a.tenant, a.serviceRecordingId)
+            if (r !== "queued") {
+                await ctx.ack(a.id, "failed", r)
+                ctx.log.machine(`action reprocess (${a.id}) refused: ${r}`)
+                return `failed: ${r}`
+            }
+            await ctx.ack(a.id, "done", "Queued to process again; the manifest is sent again when it finishes.")
+            return "done"
+        }
         case "restart_audio": {
             if ((await ctx.ack(a.id, "started", "Restarting the audio half.")) !== "ok") return "failed: could not ack"
             try {

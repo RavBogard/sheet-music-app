@@ -415,8 +415,8 @@ export function startRequest(id: string, tenant: string, at: number, extra: Part
     return { id, tenant, kind: "start", at: new Date(at).toISOString(), expiresAt: at + 120_000, ...extra }
 }
 
-export function stopRequest(id: string, tenant: string, at: number): RecorderRequest {
-    return { id, tenant, kind: "stop", at: new Date(at).toISOString(), expiresAt: at + 120_000 }
+export function stopRequest(id: string, tenant: string, at: number, extra: Partial<RecorderRequest> = {}): RecorderRequest {
+    return { id, tenant, kind: "stop", at: new Date(at).toISOString(), expiresAt: at + 120_000, ...extra }
 }
 
 export function action(id: string, name: RecorderAction["action"], at: number, tenant = "crc"): RecorderAction {

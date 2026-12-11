@@ -38,6 +38,8 @@ export interface RecorderRequest {
     name?: string
     at: string
     expiresAt: number
+    /** A stop only: the other tenants whose recording the app authorised this stop against. Untrusted; the controller checks it. */
+    stopFor?: string[]
 }
 
 export interface RecorderAction {

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { beforeAll, describe, expect, it, vi } from "vitest"
@@ -11,7 +11,7 @@ import type { ProcessJob } from "../process/processor"
 import type { ProcessRunner, RunOptions, RunResult } from "../process/runner"
 import { WhisperCppTranscriber, type Transcriber } from "../process/transcript"
 import { makeWav } from "../process/wav"
-import { makeRig, tempDir, type Rig } from "../testing/fakes"
+import { action, makeRig, ra, tempDir, type Rig } from "../testing/fakes"
 import { MINUTE } from "../util/time"
 
 /**
@@ -355,6 +355,81 @@ describe("the agent drives processing", () => {
         expect(rig.agent.mayProcess()).toBe(true)
         rig.agent.state.active = rec.localId
         expect(rig.agent.mayProcess()).toBe(false)
+    })
+})
+
+describe("the reprocess action", () => {
+    const reprocess = (rig: Rig, id: string, serviceRecordingId: string | undefined, tenant = "crc") =>
+        rig.agent.runAction({ ...action(id, "reprocess", rig.clock.now(), tenant), ...(serviceRecordingId ? { serviceRecordingId } : {}) })
+    const ackOf = (rig: Rig, id: string) => rig.server.acks.filter((a) => a.id === id).map((a) => `${a.status}:${a.message}`)
+
+    async function processed(): Promise<Setup> {
+        const s = setup()
+        s.rig.agent.state.tenants = ["crc", "brotherslazaroff"]
+        expect(await s.rig.processor!.run(s.job)).toBeNull()
+        await confirmAll(s.rig)
+        s.rig.clock.advance(5 * MINUTE)
+        expect(await s.rig.processor!.run(s.job)).toBe("posted")
+        s.rec.processed = "posted"
+        return s
+    }
+
+    it("runs the same pipeline again for this box's recording and posts the manifest again through the usual route", async () => {
+        const { rig, rec, job } = await processed()
+        expect(await reprocess(rig, ra(1), SID)).toBe("done")
+        expect(ackOf(rig, ra(1))[0]).toMatch(/^done:/)
+        expect(rec.processed).toBeUndefined()
+        const before = rig.server.manifests.length
+        // The agent's own processing loop picks it up.
+        rig.clock.advance(MINUTE)
+        await rig.agent.tick()
+        for (let i = 0; i < 40 && rig.server.manifests.length === before; i++) await new Promise((r) => setTimeout(r, 50))
+        expect(rig.server.manifests.length).toBe(before + 1)
+        expect(rig.server.manifests.at(-1)).toMatchObject({ serviceRecordingId: SID, tenant: "crc" })
+        expect(rig.server.manifests.at(-1)).toEqual(rig.server.manifests[0])
+        for (let i = 0; i < 40 && rec.processed !== "posted"; i++) await new Promise((r) => setTimeout(r, 50))
+        expect(rec.processed).toBe("posted")
+        expect(existsSync(join(rig.processor!.workDir(job), "step-manifest.json"))).toBe(true)
+    })
+
+    it("gives a processing run that gave up another go", async () => {
+        const { rig, runner, job, rec } = setup()
+        rig.agent.state.tenants = ["crc"]
+        let out: unknown = null
+        for (let i = 0; i < 6 && out !== "failed"; i++) {
+            runner.failAt = runner.calls.length + 1
+            out = await rig.processor!.run(job)
+            rig.clock.advance(7 * 60 * MINUTE)
+        }
+        expect(out).toBe("failed")
+        rec.processed = "failed"
+        expect(await reprocess(rig, ra(2), SID)).toBe("done")
+        runner.failAt = null
+        expect(await rig.processor!.run(job)).not.toBe("failed")
+    })
+
+    it("refuses with a fixed code: not this box's id (other tenant, unknown, malformed, missing), a recording in progress, local files gone", async () => {
+        const { rig, rec } = await processed()
+        const manifests = rig.server.manifests.length
+        expect(await reprocess(rig, ra(3), SID, "brotherslazaroff")).toBe("failed: not_this_recorder")
+        expect(await reprocess(rig, ra(4), "srec-ffffffffffffffffffff")).toBe("failed: not_this_recorder")
+        expect(await reprocess(rig, ra(5), "../../etc")).toBe("failed: not_this_recorder")
+        expect(await reprocess(rig, ra(6), undefined)).toBe("failed: not_this_recorder")
+
+        rig.agent.state.recordings.push({ ...rec, localId: "r20261211-210000Z-def456", serviceRecordingId: undefined, endedAt: undefined, endSent: false, outcome: undefined, processed: undefined })
+        rig.agent.state.active = "r20261211-210000Z-def456"
+        expect(await reprocess(rig, ra(7), SID)).toBe("failed: recording_in_progress")
+        rig.agent.state.active = null
+        rig.agent.state.recordings.pop()
+
+        rmSync(join(rig.config.dataDir, "recordings", LOCAL, "p002", "ch03.wav"))
+        expect(await reprocess(rig, ra(8), SID)).toBe("failed: local_files_gone")
+        rmSync(join(rig.config.dataDir, "recordings", LOCAL), { recursive: true, force: true })
+        expect(await reprocess(rig, ra(9), SID)).toBe("failed: local_files_gone")
+
+        for (const [id, code] of [[ra(3), "not_this_recorder"], [ra(7), "recording_in_progress"], [ra(9), "local_files_gone"]]) expect(ackOf(rig, id)).toEqual([`failed:${code}`])
+        expect(rec.processed).toBe("posted") // nothing was reset
+        expect(rig.server.manifests.length).toBe(manifests)
     })
 })
 

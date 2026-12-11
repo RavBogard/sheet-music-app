@@ -92,6 +92,27 @@ describe("requests", () => {
         const ds = decide(input({ now: at + MIN, active: rec(at, { type: "schedule", key: "a" }, "bl"), requests: [stopRequest(rq(2), "bl", at)] }))
         expect(types(ds)).toEqual(["stop:request", `ack:${rq(2)}:done`])
     })
+    describe("a stop across tenants (both live tenants)", () => {
+        const CRC = "crc"
+        const BL = "brotherslazaroff"
+        const both = [CRC, BL]
+        const running = (tenant: string) => rec(at, { type: "request", requestId: rq(1) }, tenant)
+        it("stops the other tenant's recording only when the app named that tenant in stopFor", () => {
+            for (const [owner, asker] of [[BL, CRC], [CRC, BL]]) {
+                const ok = decide(input({ now: at + MIN, tenants: both, active: running(owner), requests: [stopRequest(rq(2), asker, at, { stopFor: [owner] })] }))
+                expect(types(ok)).toEqual(["stop:request", `ack:${rq(2)}:done`])
+            }
+        })
+        it("refuses an unauthorised cross-tenant stop: no stopFor, another tenant named, or a tenant this recorder does not serve", () => {
+            for (const extra of [{}, { stopFor: [] }, { stopFor: [CRC] }, { stopFor: ["other"] }, { stopFor: "brotherslazaroff" as unknown as string[] }, { stopFor: [7 as unknown as string] }]) {
+                const ds = decide(input({ now: at + MIN, tenants: both, active: running(BL), requests: [stopRequest(rq(2), CRC, at, extra)] }))
+                expect(types(ds)).toEqual([`ack:${rq(2)}:failed`])
+            }
+            // Named, but this recorder no longer lists that tenant.
+            const gone = decide(input({ now: at + MIN, tenants: [CRC], active: running(BL), requests: [stopRequest(rq(2), CRC, at, { stopFor: [BL] })] }))
+            expect(types(gone)).toEqual([`ack:${rq(2)}:failed`])
+        })
+    })
     it("a start while recording is ignored and acked failed", () => {
         const ds = decide(input({ now: at + MIN, active: rec(at), requests: [startRequest(rq(3), "crc", at)] }))
         expect(types(ds)).toEqual([`ack:${rq(3)}:failed`])

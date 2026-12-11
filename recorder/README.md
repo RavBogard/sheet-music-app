@@ -124,6 +124,12 @@ app cuts the machine off at once. *DPAPI path unverified until hardware.*
   are a closed list; restart_audio, restart_agent, reboot and update_agent are refused while
   recording and in the 30 minutes before a scheduled recording. Item expiry is judged on the
   app's clock (offset measured by the heartbeat); an expired item is acked failed.
+- **`reprocess`** (admin action, with `serviceRecordingId`): a kept, finished recording this
+  box made for that tenant, with every raw part still on disk, goes back into the usual
+  processing run, which resumes from its first unfinished step and posts the manifest again.
+  Finished steps keep their outputs (the app's objects are write-once). Refused with a fixed
+  code as the ack message: `not_this_recorder`, `recording_in_progress`, `local_files_gone`,
+  `not_processable`, `processing_off`, `processing_busy`.
 - **Two tenants.** A running recording is never cut by the other tenant's schedule; that
   service is skipped ("recorder in use"). A Record press is refused while another tenant's
   scheduled service is in its window or starts within 30 minutes.
@@ -132,8 +138,12 @@ app cuts the machine off at once. *DPAPI path unverified until hardware.*
 - **Uploads** are resumable and survive restarts; stems go in the night window
   (23:00–07:00) and never during or 30 minutes before a recording. Files are deleted only
   after the app confirmed them and four weeks passed.
-- **Self-update** from `recorder-v<x.y.z>` releases of this repo: never a downgrade, SHA-256
-  checked against the release's `SHA256SUMS.txt`, installed beside the old version, run on
+- **Self-update** from `recorder-v<x.y.z>` releases of this repo: never a downgrade. Origin
+  is checked first: the release's `release-manifest.json` must carry a valid Ed25519
+  signature (`release-manifest.sig`) by a release key pinned in `src/release-keys.ts`, and
+  name exactly that version; only then is the agent file downloaded and checked against the
+  signed SHA-256 and size. With no pinned key the agent never updates. The app never relays
+  updates. Installed beside the old version, run on
   trial. Three failed starts put the old version back for good. No good heartbeat within
   15 minutes of time when the app's host is reachable (an offline box does not count) also
   puts it back, never during a recording (it waits until the recording ends); that version
@@ -154,7 +164,6 @@ app cuts the machine off at once. *DPAPI path unverified until hardware.*
 - **Reaper OSC action ids** (record 1013, stop 1016, refresh 41743) and the split by
   stop/record (a gap of a few milliseconds per split): unverified until hardware.
 - **Battery/mains** reading via `Win32_Battery`: unverified until hardware.
-- **`reprocess`** (the admin action) is still refused; processing runs by itself after a recording closes.
 - **Processing is built and tested against fakes** (and one real-ffmpeg test); not yet run on the box's real recordings. *Unverified until hardware.*
 
 ## Processing after a service
@@ -267,18 +276,42 @@ app confirmed them); raw parts follow the existing retention rule only.
 - A reboot accepted just outside the 30-minute window before a recording can overrun that
   recording's start if Windows installs updates while restarting.
 
-## Known issues
+## Stops across tenants
 
-- **Stops across tenants.** The app does not yet deliver `stopFor` (which recording a stop
-  is for), so this recorder refuses a stop from one tenant while the other tenant's recording
-  runs; that recording ends by its own rules. The server change is separate.
+A leader of both tenants may stop the other tenant's recording. The app works out which
+tenants the stop was authorised against when it is made (`stopFor`) and delivers that with
+the stop; the agent stops another tenant's recording only when that tenant is named there
+and is one this recorder serves. Any other cross-tenant stop is acked failed.
 
 ## Releasing
 
 Bump `version` in `package.json`, merge, then publish a GitHub **pre-release** tagged
 `recorder-v<version>`. `.github/workflows/build-recorder.yml` builds and attaches the three
 files. A pre-release keeps the bridge's updater (which reads the repo's latest release)
-away from it.
+away from it. Then sign it (below): the agent installs nothing unsigned.
+
+### Release signing
+
+Updates are signed with an Ed25519 release key. The **private key is kept offline by the
+owner**: never in this repo, never on the box, never in CI or Vercel. Only the public half
+is pinned, in `src/release-keys.ts` (two slots, so a key can be rotated).
+
+Once, on the owner's own computer (the key file must be outside the repo):
+
+    node recorder/scripts/sign-release.mjs gen-release-key --out <path-outside-the-repo>/recorder-release.key
+
+Paste the public key it prints into the first slot of `src/release-keys.ts` and release
+that version through the old path (an agent with no pinned key never updates itself, so
+that first keyed version is installed by hand). For each release after that: download
+`recorder-agent-<version>.cjs` from the release (ideally build the tagged commit yourself
+and check the SHA-256 matches), then
+
+    node recorder/scripts/sign-release.mjs sign --agent <path>/recorder-agent-<version>.cjs --key <path-outside-the-repo>/recorder-release.key
+
+and attach the `release-manifest.json` and `release-manifest.sig` it writes to the
+release. The key can also come from `RECORDER_RELEASE_KEY_FILE` (a path) or
+`RECORDER_RELEASE_KEY` (the PEM text). To rotate: generate a new key, pin it in the second
+slot, release, sign later releases with the new key, then empty the old slot.
 
 ## Development
 

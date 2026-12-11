@@ -192,13 +192,14 @@ describe("admin actions", () => {
         expect(rig.platform.exits + rig.platform.reboots + rig.platform.kills).toBe(0)
     })
 
-    it("self_check reports and sends the result in the heartbeat; reprocess is not available yet", async () => {
+    it("self_check reports and sends the result in the heartbeat; reprocess without processing set up is refused with a fixed code", async () => {
         const rig = makeRig()
         await rig.agent.tick()
         rig.server.actions = [action(ra(5), "self_check", rig.clock.now()), action(ra(6), "reprocess", rig.clock.now())]
         await run(rig, 15_000)
         expect(rig.server.ackStatuses(ra(5))).toEqual(["done"])
         expect(rig.server.ackStatuses(ra(6))).toEqual(["failed"])
+        expect(rig.server.acks.find((a) => a.id === ra(6))!.message).toBe("processing_off")
         expect(rig.server.heartbeats.at(-1)!.selfCheck?.items.map((i) => i.name)).toEqual(["sound_device", "test_capture", "reaper", "disk", "clock", "power"])
     })
 })

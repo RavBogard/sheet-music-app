@@ -431,6 +431,12 @@ export interface RecorderRequest {
     name?: string
     at: string
     expiresAt: number
+    /**
+     * Device delivery only, on a stop: the other tenants whose recording this
+     * stop was authorised against (from the stored `stopFor`, limited to the
+     * recorder's tenants). Never in a leader's or MCP view.
+     */
+    stopFor?: string[]
 }
 
 /** An admin action as the recorder receives it. */
