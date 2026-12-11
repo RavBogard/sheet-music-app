@@ -17,7 +17,7 @@ import { releaseServiceRecording, unpublishItem } from "@/lib/service-recordings
 import { privateMediaBucket, readSmallObject, signedReadUrl } from "@/lib/service-recordings/storage"
 import { RECUTS, RETENTION_MS, SERVICE_RECORDINGS, STEMS, nowIso, recorderSub } from "@/lib/service-recordings/store"
 import { RECORDER_ID_RE } from "@/lib/service-recordings/tokens"
-import { MIN_ITEM_SEC, sortReviewItems, type ReviewItem, type ReviewPage, type ReviewPeaks, type ReviewQueueEntry, type StemRow } from "@/lib/service-recordings/review-types"
+import { MIN_ITEM_SEC, needsTitle, sortReviewItems, type ReviewItem, type ReviewPage, type ReviewPeaks, type ReviewQueueEntry, type StemRow } from "@/lib/service-recordings/review-types"
 import {
     RECUT_ACTION,
     type RecordingRecut,
@@ -43,6 +43,12 @@ import {
  * `manual`, unpublishItem). A boundary change saves the new start/end, moves
  * the item's chapter mark, holds the item and leaves a `recut` request for the
  * recorder that cut it; nothing is cut on the server.
+ *
+ * A take that matched no setlist row is stored by the manifest as "Untitled
+ * take", held, never with the box's own title. A leader may give it a typed
+ * title (`rename` with `title`): it is stored with the `titleTyped` marker
+ * (who, when) and stays linked to no song (no trackId, no songId, never
+ * featured). Release refuses such a take until it has a typed title or a row.
  */
 
 const FEATURE = "serviceRecordings" as const
@@ -53,6 +59,8 @@ const PEAKS_MAX_BINS = 200_000
 export const STEM_ID_RE = /^ch\d{2}(?:-p\d{3})?$/
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/
 export const TEACHING_TITLE_MAX = 120
+/** A leader-typed title of a take that matched no setlist row: same limit as a teaching's. */
+export const TAKE_TITLE_MAX = TEACHING_TITLE_MAX
 
 export type ReviewNeed = "leader" | "staff"
 
@@ -121,6 +129,12 @@ function serviceSeconds(svc: ServiceRecording, items: Array<{ endSec: number }>)
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null)
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null)
 
+/** The marker a leader-typed take title carries: who typed it and when. Anything else is not a typed title. */
+export function hasTypedTitle(d: Doc): boolean {
+    const t = d.titleTyped as { by?: unknown; at?: unknown } | undefined
+    return d.kind !== "teaching" && !str(d.trackId) && !!t && typeof t.by === "string" && t.by !== "" && typeof t.at === "string" && !!str(d.title)
+}
+
 function reviewItemOf(id: string, d: Doc): ReviewItem {
     const source = (d.source ?? {}) as Doc
     const recut = d.recut as Partial<RecordingRecut> | undefined
@@ -137,6 +151,7 @@ function reviewItemOf(id: string, d: Doc): ReviewItem {
         songId: str(d.songId),
         recutPending: recut?.status === "pending",
         recutFailed: recut?.status === "pending" && recut.failed === true,
+        titleTyped: hasTypedTitle(d),
     }
 }
 
@@ -266,7 +281,7 @@ export type ItemActionInput = z.infer<typeof ItemActionBody>
 
 export type ItemActionOutcome =
     | { ok: true; item: ReviewItem; released?: boolean }
-    | { ok: false; code: "not_found" | "recut_pending" | "not_ready" | "invalid_argument" | "not_on_setlist" | "no_recorder"; status: number }
+    | { ok: false; code: "not_found" | "recut_pending" | "not_ready" | "invalid_argument" | "not_on_setlist" | "no_recorder" | "needs_title"; status: number }
 
 const NF = { ok: false as const, code: "not_found" as const, status: 404 }
 
@@ -330,12 +345,15 @@ export async function runItemAction(db: Firestore, who: Reviewer, serviceId: str
             // Only a service whose processing finished has anything to release.
             if (v.state !== "processed" && v.state !== "released") return "not_ready" as const
             if ((r.recut as RecordingRecut | undefined)?.status === "pending") return "recut" as const
+            // A take that matched no row is released only with a leader's typed title (the box's own title is never kept).
+            if (needsTitle(reviewItemOf(recordingId, r))) return "needs_title" as const
             tx.set(ref, { ...r, status: "live", ...stamp })
             return { ...r, status: "live" }
         })
         if (out === "nf") return NF
         if (out === "recut") return { ok: false, code: "recut_pending", status: 409 }
         if (out === "not_ready") return { ok: false, code: "not_ready", status: 409 }
+        if (out === "needs_title") return { ok: false, code: "needs_title", status: 409 }
         // The item is approved. Publishing is the release rule's job and follows its switch: with the
         // rule off nothing is copied or shown and `released` is false; with it on, this run adds the item.
         const rel = await releaseServiceRecording(db, svc.id, org)
@@ -360,26 +378,37 @@ export async function runItemAction(db: Firestore, who: Reviewer, serviceId: str
     if (input.action === "rename") {
         let patch: Doc
         let chapter: { title: string; trackId?: string }
+        // Fields the new name replaces: a row clears a typed title; a typed title clears any song link.
+        let drop: string[] = []
         if ("trackId" in input) {
             if (before.kind === "teaching") return { ok: false, code: "invalid_argument", status: 400 }
             const row = (await loadServiceSetlist(db, svc)).byTrack.get(input.trackId)
             if (!row) return { ok: false, code: "not_on_setlist", status: 404 }
             patch = { title: row.title, trackId: row.trackId, ...(row.songId ? { songId: row.songId } : {}) }
             chapter = { title: row.title, trackId: row.trackId }
-        } else {
+            drop = ["titleTyped", ...(row.songId ? [] : ["songId"])]
+        } else if (before.kind === "teaching") {
             const title = cleanTitle(input.title, TEACHING_TITLE_MAX)
-            if (before.kind !== "teaching" || !title) return { ok: false, code: "invalid_argument", status: 400 }
+            if (!title) return { ok: false, code: "invalid_argument", status: 400 }
             patch = { title }
             chapter = { title }
+        } else {
+            // A take: only one that matched no setlist row takes a typed title; it stays linked to no song.
+            const title = cleanTitle(input.title, TAKE_TITLE_MAX)
+            if (str(before.trackId) || !title) return { ok: false, code: "invalid_argument", status: 400 }
+            patch = { title, titleTyped: { by: who.uid, at }, featured: false }
+            chapter = { title }
+            drop = ["songId"]
         }
         const out = await db.runTransaction(async (tx) => {
             const [s, vs] = [await tx.get(ref), await tx.get(svcRef)]
             const r = s.exists ? (s.data() as Doc) : null
             const v = vs.exists ? (vs.data() as ServiceRecording) : null
             if (!mine(r) || !v || v.orgId !== org) return null
-            const songChanged = "trackId" in patch && (patch.songId ?? null) !== (r.songId ?? null)
-            const base = "trackId" in patch && !patch.songId ? without(r, "songId") : r
-            const next = { ...base, ...patch, ...(songChanged ? { featured: false } : {}), ...stamp }
+            // Re-checked on the fresh row: a take renamed to a row meanwhile takes no typed title.
+            if ("titleTyped" in patch && (r.kind === "teaching" || str(r.trackId))) return "invalid" as const
+            const songChanged = (patch.songId ?? null) !== (r.songId ?? null) && ("trackId" in patch || "titleTyped" in patch)
+            const next = { ...without(r, ...drop), ...patch, ...(songChanged ? { featured: false } : {}), ...stamp }
             tx.set(ref, next)
             const chapters = Array.isArray(v.chapters) ? [...v.chapters] : []
             const i = chapterIndex(chapters, reviewItemOf(recordingId, r))
@@ -390,6 +419,7 @@ export async function runItemAction(db: Firestore, who: Reviewer, serviceId: str
             return next
         })
         if (!out) return NF
+        if (out === "invalid") return { ok: false, code: "invalid_argument", status: 400 }
         return { ok: true, item: reviewItemOf(recordingId, out) }
     }
 

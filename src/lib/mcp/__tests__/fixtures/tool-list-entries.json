@@ -211,10 +211,10 @@
    "annotations/readOnlyHint": true,
    "annotations/openWorldHint": false
   },
-  "a01124f2210d1919584af072a4da4e23887ac4bd22360d0770fcf68cdd7821dd": {
+  "27c853c3b3fe4faf95121ea0f0a610acf5431af4f858208a22308534efe6fdbf": {
    "name": "list_recordings",
    "title": "List recordings",
-   "description": "sha256:1143142acabed40f",
+   "description": "sha256:eece3fd318c43d79",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/songId/description": "Only this chart's takes.",
@@ -223,7 +223,7 @@
    "inputSchema/properties/setlistId/type": "string",
    "inputSchema/properties/serviceDate/description": "Only clips cut from the service on this date (YYYY-MM-DD).",
    "inputSchema/properties/serviceDate/type": "string",
-   "inputSchema/properties/status/description": "Default 'live'. 'held' or 'all' for the spot-check list.",
+   "inputSchema/properties/status/description": "Default 'live'. 'held' (needs review) or 'all' for the spot-check list.",
    "inputSchema/properties/status/type": "string",
    "inputSchema/properties/status/enum/0": "live",
    "inputSchema/properties/status/enum/1": "held",
@@ -237,10 +237,10 @@
    "annotations/readOnlyHint": true,
    "annotations/openWorldHint": false
   },
-  "401869dd5182de902342687488046ab9df5b60c3786fe4c2613147d22d9803e0": {
+  "143fa68b975c67160bd26882e07def7d742d1a20f1789c08a06aa41e42be3abe": {
    "name": "update_recording",
    "title": "Change a recording",
-   "description": "sha256:8c6f715c798d1400",
+   "description": "sha256:6bf949ab3838be30",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/recordingId/type": "string",
@@ -5304,10 +5304,10 @@
    "annotations/openWorldHint": false,
    "annotations/idempotentHint": true
   },
-  "34a7f72f2ef1fd043d16193ab65a4358963ccec5e7488d137517be6a6d554579": {
+  "4ba0103a2f9b9c32d90702506c0439b1cf827c441cdaae0e0a1b89dfb81a9052": {
    "name": "release_processed_services",
    "title": "Release processed service recordings",
-   "description": "sha256:bab2f5e85654d14d",
+   "description": "sha256:0592d312ba5a53c4",
    "inputSchema/type": "object",
    "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
    "inputSchema/properties/limit/description": "At most this many services, oldest first. Default and maximum 50.",
@@ -6698,11 +6698,11 @@
    },
    {
     "name": "list_recordings",
-    "sha": "a01124f2210d1919584af072a4da4e23887ac4bd22360d0770fcf68cdd7821dd"
+    "sha": "27c853c3b3fe4faf95121ea0f0a610acf5431af4f858208a22308534efe6fdbf"
    },
    {
     "name": "update_recording",
-    "sha": "401869dd5182de902342687488046ab9df5b60c3786fe4c2613147d22d9803e0"
+    "sha": "143fa68b975c67160bd26882e07def7d742d1a20f1789c08a06aa41e42be3abe"
    },
    {
     "name": "clear_standing_choice",
@@ -7252,11 +7252,11 @@
    },
    {
     "name": "list_recordings",
-    "sha": "a01124f2210d1919584af072a4da4e23887ac4bd22360d0770fcf68cdd7821dd"
+    "sha": "27c853c3b3fe4faf95121ea0f0a610acf5431af4f858208a22308534efe6fdbf"
    },
    {
     "name": "update_recording",
-    "sha": "401869dd5182de902342687488046ab9df5b60c3786fe4c2613147d22d9803e0"
+    "sha": "143fa68b975c67160bd26882e07def7d742d1a20f1789c08a06aa41e42be3abe"
    },
    {
     "name": "clear_standing_choice",
@@ -7682,7 +7682,7 @@
    },
    {
     "name": "release_processed_services",
-    "sha": "34a7f72f2ef1fd043d16193ab65a4358963ccec5e7488d137517be6a6d554579"
+    "sha": "4ba0103a2f9b9c32d90702506c0439b1cf827c441cdaae0e0a1b89dfb81a9052"
    },
    {
     "name": "flag_bond",

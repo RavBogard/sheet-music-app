@@ -13,7 +13,8 @@ const notFound = () => NextResponse.json({ error: "not_found" }, { status: 404, 
 /**
  * POST /api/archive/review/<service id>/items/<item id>
  *   {action: "release"} | {action: "hide"} | {action: "rename", trackId} |
- *   {action: "rename", title} (a teaching) | {action: "bounds", startSec, endSec}
+ *   {action: "rename", title} (a teaching, or a take that matched no setlist row) |
+ *   {action: "bounds", startSec, endSec}
  *
  * A leader's decision on one item of a service. Signed in first; then band
  * leader or admin of the host tenant with the feature on, else the same 404

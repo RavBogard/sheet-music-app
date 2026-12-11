@@ -1,6 +1,6 @@
 {
   "authoring:crc": {
-    "list": "face0fb81c1c4552622d6eb8cf27c955ff7d551e12625b29e60944aa00299ff4",
+    "list": "d44cd9f583965ff1c6207715345b7aef32c7e5ce1151f6198ca67817f387acda",
     "tools": {
       "list_setlists": "8eb354c1ca117a2ee53cb087d6eaf2562bdad31a351dcf9414f69a04ccbc242b",
       "get_setlist": "dcc8006f62ba75ff4fd0da9e609de1117817aac1dc082da45054b8874ae9dd3a",
@@ -13,8 +13,8 @@
       "set_standing_choice": "7a1bb034fef5b5a2b83d12680cec6cf3c0b37f23bbb83f4cceb5a30221868c65",
       "set_part_preset": "8b2a628fda5f4d33ff8c00b997ca38198612571a8408ecbfb25fc93e1487ccc9",
       "list_part_presets": "fafd8b8480df61ef13795e94b33bb28f9403e5a6c042d11e8eed27ea80df5cea",
-      "list_recordings": "a01124f2210d1919584af072a4da4e23887ac4bd22360d0770fcf68cdd7821dd",
-      "update_recording": "401869dd5182de902342687488046ab9df5b60c3786fe4c2613147d22d9803e0",
+      "list_recordings": "27c853c3b3fe4faf95121ea0f0a610acf5431af4f858208a22308534efe6fdbf",
+      "update_recording": "143fa68b975c67160bd26882e07def7d742d1a20f1789c08a06aa41e42be3abe",
       "clear_standing_choice": "bc8937bc04825c4970e629368c9c9071fc6c7f667b836e2b18ece33869735eb7",
       "get_service_profile": "f8fdb050051aee597487d70eb928edd31d5226af2311171e284c2a462c2dade1",
       "reseed_service_profile": "7600200b690b2045e826738dc26a8d4d5a63f1a6d56dafcbdf42ab1868b0c272",
@@ -143,7 +143,7 @@
     }
   },
   "authoring:brotherslazaroff": {
-    "list": "1587894f506847d2136ea6067ed90e1a6e7c1b7e6e4c8c378ba5d5e214d16e18",
+    "list": "df225ca5aaaf1638c4e3667d4a4f5ea1738591db49f7f0bd3878aae3b7aee51f",
     "tools": {
       "list_setlists": "84356b9fca2fcf8dc1c225aa5046b9912df6a731d29e57bf1b5879d6b611c797",
       "get_setlist": "34d7366605fec20c9dbad4330bff8453f1bd2f63281f86d0d739759db737c615",
@@ -156,8 +156,8 @@
       "set_standing_choice": "7a1bb034fef5b5a2b83d12680cec6cf3c0b37f23bbb83f4cceb5a30221868c65",
       "set_part_preset": "8b2a628fda5f4d33ff8c00b997ca38198612571a8408ecbfb25fc93e1487ccc9",
       "list_part_presets": "fafd8b8480df61ef13795e94b33bb28f9403e5a6c042d11e8eed27ea80df5cea",
-      "list_recordings": "a01124f2210d1919584af072a4da4e23887ac4bd22360d0770fcf68cdd7821dd",
-      "update_recording": "401869dd5182de902342687488046ab9df5b60c3786fe4c2613147d22d9803e0",
+      "list_recordings": "27c853c3b3fe4faf95121ea0f0a610acf5431af4f858208a22308534efe6fdbf",
+      "update_recording": "143fa68b975c67160bd26882e07def7d742d1a20f1789c08a06aa41e42be3abe",
       "clear_standing_choice": "bc8937bc04825c4970e629368c9c9071fc6c7f667b836e2b18ece33869735eb7",
       "get_service_profile": "559aa57537a68028e1455fb7469731479bfd15aea05fbd4e401a259b82fbcdc0",
       "reseed_service_profile": "9d30fbfe03ac87fdc3fd39e71dce457241a10a0270530e6f9b11b8983e797fad",
@@ -265,10 +265,10 @@
     }
   },
   "ops": {
-    "list": "c2126d7a027bf0cd7408982562579ac8a10354a722c462efb73f1fb1df9776b2",
+    "list": "c4ba54036d09474de9f71434e394bf256ec6051afcda5476219ad6b064884ba1",
     "tools": {
       "apply_recording_tempos": "b20380cf4eecb6ff19700c1e79a1c5beb29e88ee7311385bfc7256729aea7639",
-      "release_processed_services": "34a7f72f2ef1fd043d16193ab65a4358963ccec5e7488d137517be6a6d554579",
+      "release_processed_services": "4ba0103a2f9b9c32d90702506c0439b1cf827c441cdaae0e0a1b89dfb81a9052",
       "flag_bond": "7734a053760be4b13935abe438d308d22f0597d6064de88fefabb92493ab0788",
       "review_flagged_bonds": "2613989f49a62036b19940108e499aaae90b1abc4566f04b7de119be0ab4e4ce",
       "review_chart_bonds": "ea689c00f7d7666f24bd1292e97b77522ea1384b54579ccf91cbe1669f54369f",

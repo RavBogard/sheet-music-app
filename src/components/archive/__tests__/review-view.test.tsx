@@ -11,7 +11,11 @@ vi.mock("@/lib/api-client", () => ({
     apiFetch: async (path: string, init: { body: string }) => {
         const body = JSON.parse(init.body) as Record<string, unknown>
         calls.api.push({ path, body })
-        const item = { ...base, ...(body.action === "bounds" ? { startSec: body.startSec, endSec: body.endSec, recutPending: true, status: "held" } : {}) }
+        const item = {
+            ...base,
+            ...(body.action === "bounds" ? { startSec: body.startSec, endSec: body.endSec, recutPending: true, status: "held" } : {}),
+            ...(body.action === "rename" && typeof body.title === "string" ? { trackId: null, songId: null, title: body.title, titleTyped: true } : {}),
+        }
         return new Response(JSON.stringify({ item }), { status: 200 })
     },
 }))
@@ -37,11 +41,12 @@ const base: ReviewItem = {
     songId: "song-lecha",
     recutPending: false,
     recutFailed: false,
+    titleTyped: false,
 }
 
-const page = (items: ReviewItem[]): ReviewPage => ({
+const page = (items: ReviewItem[], release: ReviewPage["release"] = "members"): ReviewPage => ({
     service: { id: "srec-00000000000000000001", name: "Friday night", eventDate: "2026-12-04", state: "processed" },
-    release: "members",
+    release,
     ruleOn: false,
     durationSec: 3600,
     hasMix: false,
@@ -77,6 +82,53 @@ describe("ReviewView", () => {
         expect((within(rows[0]).getByTestId("review-release") as HTMLButtonElement).disabled).toBe(true)
         expect((within(rows[1]).getByTestId("review-release") as HTMLButtonElement).disabled).toBe(true)
         expect((within(rows[2]).getByTestId("review-hide") as HTMLButtonElement).disabled).toBe(true)
+    })
+
+    // The one deliberate wording test of this screen: the state words follow the tenant's release mode.
+    it.each([
+        ["auto", "Public"],
+        ["members", "Members"],
+    ] as const)("on a %s tenant names the states %s, Needs review and Hidden", (release, liveWord) => {
+        render(
+            <ReviewView
+                page={page(
+                    [
+                        { ...base, id: "a-i001", status: "hidden", title: "Gone" },
+                        { ...base, id: "a-i002", status: "live", title: "Out" },
+                        { ...base, id: "a-i003", status: "held", title: "Waiting" },
+                    ],
+                    release,
+                )}
+            />,
+        )
+        expect(screen.getAllByTestId("review-status").map((e) => e.textContent)).toEqual(["Needs review", liveWord, "Hidden"])
+        expect(screen.getAllByRole("button", { name: "Release" }).length).toBe(3)
+        expect(screen.getAllByRole("button", { name: "Hide" }).length).toBe(3)
+    })
+
+    it("an unmatched take: Release stays off until it has a typed title, which is sent as a rename", async () => {
+        const unmatched = { ...base, trackId: null, songId: null, title: "Untitled take" }
+        render(<ReviewView page={page([unmatched])} />)
+        const row = screen.getByTestId("review-item")
+        expect(within(row).getByTestId("review-unmatched")).toBeTruthy()
+        expect((within(row).getByTestId("review-release") as HTMLButtonElement).disabled).toBe(true)
+        // The title field sits beside the rename-to-row control; one or the other.
+        const field = within(row).getByLabelText("Title") as HTMLInputElement
+        expect(field.value).toBe("")
+        expect(within(row).getByTestId("review-rename-row")).toBeTruthy()
+        fireEvent.change(field, { target: { value: "Oseh Shalom (guest)" } })
+        fireEvent.submit(field.closest("form")!)
+        await waitFor(() => expect(calls.api).toHaveLength(1))
+        expect(calls.api[0].body).toEqual({ action: "rename", title: "Oseh Shalom (guest)" })
+        await waitFor(() => expect((screen.getByTestId("review-release") as HTMLButtonElement).disabled).toBe(false))
+        expect(screen.queryByTestId("review-unmatched")).toBeNull()
+    })
+
+    it("a take with a row shows no title field", () => {
+        render(<ReviewView page={page([base])} />)
+        fireEvent.click(screen.getByTestId("review-rename"))
+        expect(screen.queryByTestId("review-take-title")).toBeNull()
+        expect((screen.getByTestId("review-release") as HTMLButtonElement).disabled).toBe(false)
     })
 
     it("says a failed re-cut differently from a waiting one, and keeps Release off", () => {

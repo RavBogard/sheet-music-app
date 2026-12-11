@@ -488,6 +488,19 @@ describe("POST /api/recorder/manifest: what is written", () => {
         expect(db.read(`recordings/${sid}-i002`)).toEqual(editedTwo)
     })
 
+    it("a second manifest keeps the chapter of an item a person edited: its title and start, not the box's", async () => {
+        const sid = seedService(CRC)
+        expect((await post(manifest(CRC))).status).toBe(200)
+        const one = db.read(`recordings/${sid}-i001`)!
+        db.seed(`recordings/${sid}-i001`, { ...one, source: { ...(one.source as object), startSec: 12 }, editedBy: "leader-1", editedAt: "x" })
+        db.seed(`recordings/${sid}-i002`, { ...db.read(`recordings/${sid}-i002`)!, title: "A typed title", editedBy: "leader-1", editedAt: "x" })
+        expect((await post(manifest(CRC))).status).toBe(200)
+        const chapters = db.read(`service_recordings/${sid}`)!.chapters as Array<Record<string, unknown>>
+        expect(chapters.map((c) => c.atSec)).toEqual([0, 12, 300])
+        expect(chapters[1]).toMatchObject({ kind: "song", trackId: `t-${CRC}-1` })
+        expect(chapters[2]).toMatchObject({ kind: "teaching", title: "A typed title" })
+    })
+
     it("the box's later 'uploaded' on a processed service is a no-op success", async () => {
         const sid = seedService(CRC)
         expect((await post(manifest(CRC))).status).toBe(200)

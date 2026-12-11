@@ -310,7 +310,7 @@ export async function updateRecordingTool(
         if (args.featured === true && status !== "live") {
             return richError(
                 "recording_not_playable",
-                `Recording '${recordingId}' is ${status}; only a live take can be featured.`,
+                `Recording '${recordingId}' ${status === "held" ? "needs review" : "is hidden"}; only a live take can be featured.`,
                 { recordingId, status },
                 "Pass status 'live' together with featured: true.",
             )
