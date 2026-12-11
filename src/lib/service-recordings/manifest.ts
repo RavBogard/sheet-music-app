@@ -219,6 +219,37 @@ interface Plan {
     channels: ServiceRecordingChannel[]
 }
 
+/**
+ * A kept (person-edited) item keeps its chapter too: the mark the box sent for it takes the item's
+ * stored title, row and start, so a second manifest never puts the box's word back in the player.
+ */
+function keepEditedChapter(chapters: ServiceRecordingChapter[], boxDoc: Record<string, unknown>, prev: Record<string, unknown>): void {
+    const boxStart = (boxDoc.source as { startSec?: unknown } | undefined)?.startSec
+    if (typeof boxStart !== "number" || typeof prev.title !== "string" || !prev.title) return
+    const teaching = boxDoc.kind === "teaching"
+    let best = -1
+    let gap = Infinity
+    chapters.forEach((c, i) => {
+        const kind = c.kind ?? "song"
+        if (teaching ? kind !== "teaching" : kind === "teaching" || kind === "other") return
+        const d = Math.abs(c.atSec - boxStart)
+        if (d <= 2 && d < gap) {
+            gap = d
+            best = i
+        }
+    })
+    if (best < 0) return
+    const { trackId: _was, ...rest } = chapters[best]
+    void _was
+    const start = (prev.source as { startSec?: unknown } | undefined)?.startSec
+    chapters[best] = {
+        ...rest,
+        title: prev.title,
+        ...(typeof prev.trackId === "string" && prev.trackId ? { trackId: prev.trackId } : {}),
+        ...(typeof start === "number" ? { atSec: start } : {}),
+    }
+}
+
 function planRecords(svc: ServiceRecording, m: ParsedManifest, setlist: ServiceSetlist, clips: ServiceMediaObject[], forceHeld: boolean, recorderId: string): Plan {
     const songIds = new Set(setlist.rows.flatMap((r) => (r.songId ? [r.songId] : [])))
     const items = m.items.map((it, i) => {
@@ -336,10 +367,12 @@ export async function acceptManifest(db: Firestore, recorder: Recorder, m: Parse
         let removed = 0
         let live = 0
         let held = 0
+        const chapters = plan.chapters.map((c) => ({ ...c }))
         for (const p of plan.items) {
             const prev = existing.get(p.id)
             if (prev && (prev.orgId !== svc.orgId || humanEdited(prev))) {
                 // A person's change (or a row that is not ours) is never overwritten.
+                if (prev.orgId === svc.orgId) keepEditedChapter(chapters, p.doc, prev)
                 keptEdited++
                 if (prev.status === "live") live++
                 else held++
@@ -369,7 +402,7 @@ export async function acceptManifest(db: Firestore, recorder: Recorder, m: Parse
         tx.update(ref, {
             state: "processed",
             channels: plan.channels,
-            chapters: plan.chapters,
+            chapters: chapters.sort((a, b) => a.atSec - b.atSec),
             loudness: { ...m.loudness },
             counts: { stems: counts.stems ?? 0, bytes: counts.bytes ?? 0, live, held },
             manifestSeq: seq,

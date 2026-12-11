@@ -267,11 +267,14 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
         const linked: Source[] = []
         const toHold: Array<{ ref: DocumentReference; r: Record<string, unknown> }> = []
         const oldLinks: string[] = []
+        // The song each item is linked to now: a person may have unlinked it since the plan was read.
+        const songNow = new Map<string, unknown>()
         for (const s of sources) {
             const dref = db.collection("recordings").doc(s.id) as unknown as DocumentReference
             const d = await tx.get(dref)
             const r = d.exists ? (d.data() as Record<string, unknown>) : null
             if (!r || r.orgId !== org || r.serviceRecordingId !== serviceRecordingId || r.status !== "live" || recutPending(r)) continue
+            songNow.set(s.id, r.songId)
             if (typeof r.publicMedia === "string") oldLinks.push(r.publicMedia)
             if (badItems.has(s.id)) toHold.push({ ref: dref, r })
             else linked.push(s)
@@ -292,7 +295,7 @@ export async function releaseServiceRecording(db: Firestore, serviceRecordingId:
                 if (isPlayable({ status: r.status as never })) other = true
             }
             if (other || ownFeatured) continue
-            const best = linked.filter((s) => s.songId === songId).sort((a, b) => b.confidence - a.confidence || a.startSec - b.startSec)[0]
+            const best = linked.filter((s) => s.songId === songId && songNow.get(s.id) === songId).sort((a, b) => b.confidence - a.confidence || a.startSec - b.startSec)[0]
             if (best) featured.add(best.id)
         }
         const base = mixOk && plan.mix ? { ...fresh, publicMix: plan.mix.name } : without(fresh as unknown as Record<string, unknown>, "publicMix")
