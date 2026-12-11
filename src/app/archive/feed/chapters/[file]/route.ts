@@ -25,7 +25,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ file: string }
     return new NextResponse(JSON.stringify(chaptersDocument(page.service.chapters)), {
         headers: {
             "content-type": "application/json+chapters; charset=utf-8",
-            "cache-control": "public, s-maxage=300, stale-while-revalidate=3600",
+            "cache-control": "public, s-maxage=300",
             "access-control-allow-origin": "*",
             vary: "Host",
         },

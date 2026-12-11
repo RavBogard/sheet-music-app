@@ -53,9 +53,9 @@ describe("proxy CSP", () => {
         expect(await csp("centralreform.live", "/embed/latest")).toContain("frame-ancestors https://centralreform.org https://www.centralreform.org")
         expect(await csp("brotherslazaroff.live", "/embed/latest")).toContain("frame-ancestors 'none'")
     })
-    it("no other path gets a frame-ancestors directive", async () => {
-        for (const p of ["/archive", "/archive/feed/services.xml", "/media/x.mp3", "/api/oembed", "/embedded"]) {
-            expect(await csp("centralreform.live", p), p).not.toContain("frame-ancestors")
+    it("every other path, whatever its letter case, says frame-ancestors 'none'", async () => {
+        for (const p of ["/archive", "/archive/feed/services.xml", "/media/x.mp3", "/api/oembed", "/embedded", "/EMBED/latest", "/Embed/s/abc"]) {
+            expect(await csp("centralreform.live", p), p).toContain("frame-ancestors 'none'")
         }
     })
     it("embed paths are reachable signed out (not a login redirect)", async () => {

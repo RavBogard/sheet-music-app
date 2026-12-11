@@ -36,6 +36,6 @@ export async function feedResponse(which: "services" | "teachings", test: boolea
     return new NextResponse(xml, {
         headers: test
             ? { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow", vary: "Host" }
-            : { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, s-maxage=300, stale-while-revalidate=3600", vary: "Host" },
+            : { "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, s-maxage=300", vary: "Host" },
     })
 }

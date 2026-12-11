@@ -119,7 +119,7 @@ export async function teachingEpisodes(db: Firestore, ctx: Pick<FeedContext, "or
         const svc = serviceOf(id, doc, null)
         services.set(id, { id, name: svc.name, eventDate: svc.eventDate })
     }
-    const snap = await db.collection("recordings").where("kind", "==", "teaching").get()
+    const snap = await db.collection("recordings").where("orgId", "==", ctx.orgId).where("kind", "==", "teaching").get()
     const found: Array<{ ep: FeedEpisode; order: string }> = []
     for (const d of snap.docs) {
         const data = d.data() as Doc

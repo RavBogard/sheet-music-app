@@ -228,7 +228,9 @@ export async function proxy(request: NextRequest) {
     // Service recording E: the embed pages are the one place that may be framed, and
     // only by the tenant's own allowed origins (none: 'none'). Every other route's
     // policy is unchanged (X-Frame-Options DENY comes from next.config.ts).
-    const responseCsp = pathname.startsWith('/embed/') ? `${cspHeader}; ${embedFrameAncestors(orgId)}` : cspHeader
+    // Every other response says frame-ancestors 'none': the X-Frame-Options rule matches
+    // paths without regard to letter case (/EMBED/x would lose DENY); this check is exact.
+    const responseCsp = `${cspHeader}; ${pathname.startsWith('/embed/') ? embedFrameAncestors(orgId) : "frame-ancestors 'none'"}`
     const withSecurityHeaders = (response: NextResponse) => {
         response.headers.set('Content-Security-Policy', responseCsp)
         return response

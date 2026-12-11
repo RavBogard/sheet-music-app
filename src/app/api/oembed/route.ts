@@ -21,6 +21,12 @@ const notFound = () => new NextResponse("Not found", { status: 404, headers: { "
  * show to a public visitor. Anything else is the same 404. The iframe is built
  * from the validated id and the tenant's origin, never from the request.
  */
+/** oEmbed: the stated width never exceeds the consumer's `maxwidth` (the iframe itself is max-width:100%). */
+function clampWidth(raw: string | null): number {
+    const n = raw === null ? NaN : Number(raw)
+    return Number.isFinite(n) && n >= 1 ? Math.min(EMBED_WIDTH, Math.floor(n)) : EMBED_WIDTH
+}
+
 export async function GET(req: NextRequest) {
     const ctx = await embedContext()
     if (!ctx) return notFound()
@@ -48,9 +54,9 @@ export async function GET(req: NextRequest) {
             provider_url: ctx.origin,
             title: data.title,
             html,
-            width: EMBED_WIDTH,
+            width: clampWidth(params.get("maxwidth")),
             height: data.kind === "t" ? EMBED_TEACHING_HEIGHT : EMBED_SERVICE_HEIGHT,
         },
-        { headers: { "cache-control": "public, s-maxage=300, stale-while-revalidate=3600", vary: "Host", "access-control-allow-origin": "*" } },
+        { headers: { "cache-control": "public, s-maxage=300", vary: "Host", "access-control-allow-origin": "*" } },
     )
 }

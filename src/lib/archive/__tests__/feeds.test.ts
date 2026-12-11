@@ -75,7 +75,7 @@ describe("services feed", () => {
         const res = await servicesFeed()
         expect(res.status).toBe(200)
         expect(res.headers.get("content-type")).toBe("application/rss+xml; charset=utf-8")
-        expect(res.headers.get("cache-control")).toBe("public, s-maxage=300, stale-while-revalidate=3600")
+        expect(res.headers.get("cache-control")).toBe("public, s-maxage=300")
         expect(res.headers.get("vary")).toBe("Host")
         const xml = await res.text()
         expect(xml.match(/<item>/g)).toHaveLength(1)
