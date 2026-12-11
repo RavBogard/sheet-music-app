@@ -34,6 +34,8 @@ type DB = FirebaseFirestore.Firestore
 type Data = Record<string, unknown>
 
 export const RELEASE_PROCESSED_MAX = 50
+/** A real run stops starting new services after this long (the route has 60 s); the rest are reported as not reached. */
+export const RELEASE_RUN_BUDGET_MS = 40_000
 const MEDIA_EXT: ReadonlySet<string> = new Set(["mp3", "m4a"])
 
 export interface ReleaseProcessedArgs {
@@ -147,18 +149,29 @@ export async function releaseProcessedServicesTool(uid: string, args: ReleasePro
         if (!ruleOn) return { ...base, dryRun: false, applied: false, released: 0, services }
 
         let released = 0
+        let notReached = 0
+        const startedAt = Date.now()
         for (const s of services) {
-            const out = await releaseServiceRecording(db, s.serviceRecordingId, org)
-            if (out.ok && out.released) {
-                s.released = true
-                released++
-            } else {
-                s.released = false
-                s.reason = out.ok ? (out.reason ?? "not_released") : out.error
+            s.released = false
+            if (Date.now() - startedAt > RELEASE_RUN_BUDGET_MS) {
+                s.reason = "not_reached"
+                notReached++
+                continue
+            }
+            // One service failing never hides what the earlier ones did: each is reported on its own.
+            try {
+                const out = await releaseServiceRecording(db, s.serviceRecordingId, org)
+                if (out.ok && out.released) {
+                    s.released = true
+                    released++
+                } else s.reason = out.ok ? (out.reason ?? "not_released") : out.error
+            } catch (err) {
+                s.reason = "error"
+                logger.error("[mcp] release_processed_services: one service failed", { serviceRecordingId: s.serviceRecordingId, err: err instanceof Error ? err.message : err })
             }
         }
-        logger.info("[mcp] release_processed_services committed", { uid, org, released, tried: services.length, remaining })
-        return { ...base, dryRun: false, applied: released > 0, released, services }
+        logger.info("[mcp] release_processed_services committed", { uid, org, released, tried: services.length - notReached, notReached, remaining })
+        return { ...base, remaining: remaining + notReached, dryRun: false, applied: released > 0, released, notReached, services }
     } catch (err) {
         logger.error("[mcp] release_processed_services failed", { err: err instanceof Error ? err.message : err })
         return richError("release_failed", "Could not release the processed services.", { errorCode: 500 }, "Run it again; a release is safe to repeat.")

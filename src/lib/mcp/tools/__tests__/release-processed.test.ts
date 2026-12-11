@@ -97,7 +97,7 @@ beforeEach(() => {
 
 const snapshot = () => JSON.stringify([...db.docs.entries()].sort(([a], [b]) => a.localeCompare(b)))
 type Svc = { serviceRecordingId: string; visibility: string; mix: string; items: Record<string, number>; released?: boolean; reason?: string }
-type Out = { ok: boolean; dryRun: boolean; applied: boolean; ruleOn: boolean; total: number; remaining: number; message?: string; released?: number; services: Svc[] }
+type Out = { ok: boolean; dryRun: boolean; applied: boolean; ruleOn: boolean; total: number; remaining: number; message?: string; released: number; notReached: number; services: Svc[] }
 const run = async (org: string, args: Record<string, unknown>, uid = "lead") => (await releaseProcessedServicesTool(uid, args, org)) as unknown as Out
 const isErr = (r: unknown) => (r as { ok?: boolean }).ok === false
 
@@ -179,6 +179,25 @@ describe("release_processed_services", () => {
         expect(JSON.stringify([...db.docs.entries()].filter(([p]) => p.includes(`${tag(BL)}00`)))).toBe(blBefore)
         // Nothing processed is left: a second run finds nothing.
         expect((await run(CRC, { dryRun: false, force: true })).total).toBe(0)
+    })
+
+    it("a real run that runs out of time stops starting services and counts the rest as remaining", async () => {
+        h.ruleOn = new Set([CRC])
+        const real = Date.now
+        let calls = 0
+        // The clock jumps a minute after the first service has been started.
+        const spy = vi.spyOn(Date, "now").mockImplementation(() => real() + (calls++ >= 2 ? 60_000 : 0))
+        try {
+            const r = await run(CRC, { dryRun: false, force: true })
+            expect(r.released).toBeGreaterThanOrEqual(1)
+            expect(r.notReached).toBeGreaterThanOrEqual(1)
+            expect(r.released + r.notReached).toBe(3)
+            expect(r.remaining).toBe(r.notReached)
+            expect(r.services.filter((x) => x.reason === "not_reached").every((x) => x.released === false)).toBe(true)
+        } finally {
+            spy.mockRestore()
+        }
+        expect((await run(CRC, { dryRun: false, force: true })).released).toBeGreaterThanOrEqual(1)
     })
 
     it("brotherslazaroff with the rule on: released to members, nothing copied to the public bucket; crc untouched", async () => {
