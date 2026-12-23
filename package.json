@@ -61,6 +61,7 @@
     "dexie": "^4.4.2",
     "dexie-react-hooks": "^4.4.0",
     "dotenv": "^17.2.3",
+    "fast-xml-parser": "^5.8.0",
     "firebase": "^12.9.0",
     "firebase-admin": "^13.6.0",
     "fuse.js": "^7.1.0",
@@ -88,7 +89,6 @@
     "react-error-boundary": "^6.1.1",
     "react-pdf": "^10.3.0",
     "resend": "^6.9.2",
-    "saxon-js": "^2.7.0",
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.4.0",
     "unpdf": "^1.6.2",
@@ -127,7 +127,6 @@
     "typescript": "^5",
     "vite": "^7.3.6",
     "vite-plugin-singlefile": "^2.3.3",
-    "vitest": "^3.2.1",
-    "xslt3": "^2.7.0"
+    "vitest": "^3.2.1"
   }
 }

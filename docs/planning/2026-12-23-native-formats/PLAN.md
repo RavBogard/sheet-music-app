@@ -77,6 +77,16 @@ Phased, each step ships by itself, none blocks a service. No dates: quality wins
 **Step 0. Rulings (Daniel, no code).** The four decisions at the end of this file.
 
 **Step 1. Stop the damage, and make a source a normal thing for a row to have.**
+
+*Done on this branch, 2026-12-23, not deployed:* the MuseScore upload converter is replaced. It now
+keeps lyrics, dots, ties, key, chords, repeats, endings, triplets and transposing parts, and it
+refuses a file instead of saving music whose bars do not add up. Checked on three real MuseScore
+files: one matched the earlier PDF reading of the same song note for note apart from six notes the
+arranger later removed, and all three open in the app's notation viewer. Not yet done in step 1: a
+source beside the PDF on a row, and MusicXML in print packets. The one chart damaged by the old
+converter still needs converting again from its stored original; that changes live data, so it
+waits for Daniel.
+
 - Fix or block the MuseScore upload converter. Today it drops lyrics, dots, the key and the chords.
   Until it is right, the app should take a MusicXML export instead and say why.
 - Let a chart row carry a source next to its PDF, the way authored charts already carry theirs.
