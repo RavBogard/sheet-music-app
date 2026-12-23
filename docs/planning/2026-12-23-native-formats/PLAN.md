@@ -9,7 +9,13 @@ or write music. That limit is gone: in the trial, six lead sheets were read from
 no wrong note found in 776. But the best move is not "convert the PDFs". Over half of what the band
 plays was exported from MuseScore, so a perfect source already exists somewhere for most of it.
 
-**Recommendation: source first, PDF always kept.**
+**Correction from Daniel, 2026-12-23:** the original files are often gone. So reading the PDF is
+the main route, not the fallback, and it must cope with PDFs that are not standard. A second trial
+on the five least standard charts in the library (phone photo, cut-off handwritten scan, outlined
+fonts, a two-staff piano part) again found no difference between two independent readings.
+
+**Recommendation: source first, PDF always kept. The source is read from the PDF unless an
+original file happens to turn up.**
 
 Every chart gets a source where one can be had. The PDF stays on every row as the fallback and as
 what prints. Nothing that works on Friday night depends on the new path until it has earned it.
@@ -18,11 +24,9 @@ what prints. Nothing that works on Friday night depends on the new path until it
 
 | Kind | Size | Route | Risk |
 |---|---|---|---|
-| House lead sheets exported from MuseScore, Sibelius or Finale | 334 charts, 643 uses | Ask the arrangers for the source files. No reading needed, nothing lost. | Low, once the upload converter is fixed |
-| The same, where no source can be found | Unknown until we ask | Transcribe from the PDF, with the machine checks below | Low to medium |
+| Notated charts of any kind: exports, scans, photos, handwriting | About 650 charts, 780 uses | Read the PDF twice and compare the readings. Use an original file instead when one turns up. | Low for one to four pages. Unmeasured for long scores |
 | Chord charts (text PDFs and plain text) | About 180 charts, 263 uses | Convert to the chord-chart source the authored-chart path already uses | Low. Chord placement inside words needs a glance |
 | *Shireinu* scans | 254 charts, 26 used | Stay PDF for now. See the licence question | A rights question, not a technical one |
-| Handwritten sheets, screenshots, odd pictures | About 45 | Stay PDF unless one is used often | None |
 | Brothers Lazaroff per-instrument PDFs | 51 part rows, 77 part groups | One score per arrangement, parts picked in the viewer | Not yet surveyed inside the files |
 
 ## How a converted chart is proofed
@@ -41,10 +45,15 @@ Anything that fails goes to a person. Scans and handwriting always go to a perso
 that passed is sampled anyway. After the first 30 charts the rule is reviewed against what the
 sampling found.
 
-**Proposed cut-off for transcription** (the "decide from the trial" ruling): go ahead for
-single-staff lead sheets. The trial found no wrong note in 166 bars, and the cost is about a
-minute and roughly 270,000 tokens per sheet for the double transcription. Do not transcribe
-anything with two or more staves until a separate trial has measured it.
+**Proposed cut-off for reading from PDF** (the "decide from the trial" ruling): go ahead for
+charts of up to four pages, one or two staves, including scans, photos and handwriting. Across 11
+charts and 2,323 notes the two readings never differed. The cost is two to five minutes and
+roughly 300,000 to 400,000 tokens per chart for the double reading. Hold back choir scores and
+anything longer than four pages until a separate trial has measured them.
+
+**What a person still checks.** Each reading comes with its own list of doubtful spots (a cut-off
+edge, a carried accidental, a repeat with no partner). Those go to a person, chart by chart. That
+list, not the whole page, is the proofreading job.
 
 ## The band view in Perform
 
@@ -79,17 +88,19 @@ Phased, each step ships by itself, none blocks a service. No dates: quality wins
 the authored-chart path. Each keeps its old PDF. Proof: the chord check above, plus a glance at the
 placements the converter flags.
 
-**Step 3. House lead sheets from their sources.** Ask the arrangers for the MuseScore files of the
-70 charts that make up 558 uses. Attach each as the row's source and check it against the PDF. From
-then on, Bb, Eb and C copies come from the source. Existing hand-made copies are retired only one
-title at a time, and only when Daniel approves that title.
+**Step 3. A "read this PDF" converter in the app.** One job that takes any chart PDF, reads it
+twice, runs the checks, and stores the source on the row with its list of doubtful spots. It runs
+in the background, never in Perform. Start with the 111 charts that make up 80% of use, most-used
+first. From then on, Bb, Eb and C copies come from the source. Existing hand-made copies are
+retired only one title at a time, and only when Daniel approves that title. Where an arranger still
+has the original file, it replaces the reading.
 
 **Step 4. Live view as a switch.** Night mode, note size, and transposition for notation in
 Perform, behind the per-iPad switch. It must work offline and fall back to the PDF if drawing
 fails. Proof: four services in a row with the switch on for at least one player and no fallback.
 
-**Step 5. Transcribe what has no source.** Used charts whose source cannot be found get the double
-transcription and the checks above. Most-used first.
+**Step 5. The rest of the shelf, and new uploads.** Run the converter on the remaining used charts,
+then offer it on every new PDF upload. Trial long scores and choir scores before including them.
 
 **Step 6. Brothers Lazaroff.** Survey the files first (they were not opened in this research), then
 one score per arrangement with the part picker and presets that already exist.
@@ -112,13 +123,13 @@ form), so Overlays and the other apps stop re-deriving it from PDFs.
 | 1 | Approve "source first, PDF always kept" as the direction | Yes | Daniel |
 | 2 | Band view: A by default with B as a per-iPad switch? | Yes | Daniel |
 | 3 | *Shireinu*: does the one-copy licence allow making a new edition of a page (a transcription)? | Leave as PDF until answered | Daniel, with the publisher's terms |
-| 4 | Will Bryn, Greg and David send their MuseScore files, and who asks? | Daniel asks; a shared Drive folder receives them | Daniel |
+| 4 | Is it worth asking Bryn, Greg and David for the original files they still have? | Yes, as a bonus, not a dependency | Daniel |
 
 ## OPEN: not yet known
 
-- How many arranger source files still exist. Owner: whoever asks in decision 4.
+- What the double reading costs in money per chart at the app's API rates. Owner: Claude, in step 3.
 - What is inside the Brothers Lazaroff files. Owner: Claude, in step 6, with a token for that site.
-- How transcription does on two-staff or choir scores. Owner: Claude, before any such chart is
-  converted.
+- How reading does on choir scores and on scores longer than four pages. Owner: Claude, before any
+  such chart is converted.
 - Whether the app's live notation view can be made to look like the house style. Owner: Claude, in
   step 4.

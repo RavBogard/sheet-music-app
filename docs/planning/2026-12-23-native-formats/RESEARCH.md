@@ -129,8 +129,37 @@ What was *not* right, all minor and all reported by the converter itself:
 
 **Limits of this result.** Six sheets is a small sample, chosen to be varied, not random. Two
 transcriptions agreeing does not prove both are right: the same model could misread the same spot
-twice. The eye check was done on reduced renderings. None of the six has two staves, a piano part
-or a choir score, so this says nothing about those.
+twice. The eye check was done on reduced renderings. None of the six has two staves; trial 3 covers that.
+
+## Trial 3: the least standard PDFs (5 charts, 10 pages, 327 bars)
+
+Added after Daniel pointed out that the original files are often gone, so reading the PDF has to
+be the main route and has to cope with odd PDFs. Five of the least standard charts in the library,
+each read twice from page images by Opus, the two readings compared note by note.
+
+| Chart type | Pages | Bars | Notes | Differences between readings |
+|---|---|---|---|---|
+| A cropped strip the survey could not classify: chords over diamond noteheads (used 11 times) | 1 | 36 | 36 | 0 |
+| A lead sheet with outlined fonts, so no usable text in the PDF | 4 | 94 | 473 | 0 |
+| A phone photo of a two-voice sheet | 2 | 41 | 274 | 0 |
+| A two-staff piano part (first two of four pages) | 2 | 81 | 661 | 0 |
+| A handwritten sheet from an office scanner, with the page edge cut off | 1 | 34 | 103 | 0 |
+
+**1,547 notes, 0 differences. Every bar adds up.** About one to two and a half minutes and
+150,000 to 200,000 tokens per reading.
+
+Both readers of each chart reported the same doubtful spots without seeing each other's work: a
+note and a syllable cut off at the page edge (both inferred the same note from a parallel bar), an
+accidental carried through a bar, tangled slurs, a repeat sign with no partner, and text written
+across a barline. Those lists are what a proofreader would be handed.
+
+Across trials 2 and 3: 11 charts, 493 bars, 2,323 notes, no difference between two independent
+readings.
+
+**Limits.** These checks compare two readings by the same model, so a shared misreading would not
+show. Dynamics, slurs and text placement were not compared, only notes, rests and rhythm. The piano
+part was half a piece. No choir score and nothing longer than four pages was tried; the library has
+a 14-page and a 170-page score.
 
 ## Brothers Lazaroff (list only)
 
