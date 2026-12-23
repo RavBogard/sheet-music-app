@@ -1,6 +1,6 @@
 # Native formats: plan and roadmap
 
-Date: 2026-12-23. Proposed, not approved. Read `RESEARCH.md` for the evidence.
+Date: 2026-12-23. Direction approved by Daniel; step 1 may start. Nothing deployed. Read `RESEARCH.md` for the evidence.
 
 ## The short answer
 
@@ -116,14 +116,16 @@ form), so Overlays and the other apps stop re-deriving it from PDFs.
 - Nothing is removed. The old-model workarounds (OCR chord overlay, first-page music reading) stay
   until the charts that still need them are converted, then are retired in a separate step.
 
-## OPEN: decisions for Daniel
+## Rulings (Daniel, 2026-12-23)
 
-| # | Decision | Recommendation | Owner |
-|---|---|---|---|
-| 1 | Approve "source first, PDF always kept" as the direction | Yes | Daniel |
-| 2 | Band view: A by default with B as a per-iPad switch? | Yes | Daniel |
-| 3 | *Shireinu*: does the one-copy licence allow making a new edition of a page (a transcription)? | Leave as PDF until answered | Daniel, with the publisher's terms |
-| 4 | Is it worth asking Bryn, Greg and David for the original files they still have? | Yes, as a bonus, not a dependency | Daniel |
+| # | Decision | Ruling |
+|---|---|---|
+| 1 | Direction: a source for every chart, read from its PDF, PDF always kept | Approved |
+| 2 | Band view | PDF by default, live view as a per-iPad switch |
+| 3 | *Shireinu* scans | Leave as PDF. Not read into sources until the licence terms are checked |
+
+Still open: whether to ask the arrangers for original files they still have (a bonus, not a
+dependency). Owner: Daniel.
 
 ## OPEN: not yet known
 
