@@ -32,10 +32,18 @@ def read_pdf(path):
     for pno, page in enumerate(doc):
         segs = collections.defaultdict(list)
         verts = []
+        tri_seen = set()
         for d in page.get_drawings():
             if d["type"] in ("f", "fs") and [it[0] for it in d["items"]] in (["l"] * 4, ["re"]):
                 r = d["rect"]
                 beams.append({"page": pno, "x0": r.x0, "x1": r.x1, "y0": r.y0, "y1": r.y1})
+            if d["type"] in ("f", "fs") and [it[0] for it in d["items"]] == ["l"] * 3:
+                # a PDF printed from a phone draws each beam as two triangles with one outline
+                r = d["rect"]
+                key = (round(r.x0, 1), round(r.y0, 1), round(r.x1, 1), round(r.y1, 1))
+                if key not in tri_seen:
+                    tri_seen.add(key)
+                    beams.append({"page": pno, "x0": r.x0, "x1": r.x1, "y0": r.y0, "y1": r.y1})
             for it in d["items"]:
                 if it[0] != "l":
                     continue
@@ -100,6 +108,12 @@ def beam_level(g, sp, glyphs):
            and ((abs(st["x"] - g["x"]) < 0.3 * sp and st["y1"] > g["y"] + 1.5 * sp)
                 or (abs(st["x"] - (g["x"] + w)) < 0.35 * sp and st["y0"] < g["y"] - 1.5 * sp))
            and st["y0"] - 0.6 * sp <= g["y"] <= st["y1"] + 0.6 * sp and st["y1"] - st["y0"] < 12 * sp]
+    if not own:
+        # a second in a chord: one head sits on the other side of the shared stem
+        own = [st for st in read_pdf.stems if st["page"] == g["page"]
+               and ((abs(st["x"] - g["x"]) < 0.3 * sp and st["y0"] < g["y"] - 1.5 * sp)
+                    or (abs(st["x"] - (g["x"] + w)) < 0.35 * sp and st["y1"] > g["y"] + 1.5 * sp))
+               and st["y0"] - 0.6 * sp <= g["y"] <= st["y1"] + 0.6 * sp and st["y1"] - st["y0"] < 12 * sp]
     if not own:
         return 0
     st = max(own, key=lambda t: t["y1"] - t["y0"])
