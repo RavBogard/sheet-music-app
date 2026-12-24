@@ -33,7 +33,7 @@ def read_pdf(path):
         segs = collections.defaultdict(list)
         verts = []
         for d in page.get_drawings():
-            if d["type"] in ("f", "fs") and [it[0] for it in d["items"]] == ["l"] * 4:
+            if d["type"] in ("f", "fs") and [it[0] for it in d["items"]] in (["l"] * 4, ["re"]):
                 r = d["rect"]
                 beams.append({"page": pno, "x0": r.x0, "x1": r.x1, "y0": r.y0, "y1": r.y1})
             for it in d["items"]:
@@ -96,7 +96,9 @@ def beam_level(g, sp, glyphs):
     """How many beams or flag strokes a black notehead carries: 0 quarter, 1 eighth, 2 sixteenth..."""
     w = 1.18 * sp
     own = [st for st in read_pdf.stems if st["page"] == g["page"]
-           and (abs(st["x"] - g["x"]) < 0.3 * sp or abs(st["x"] - (g["x"] + w)) < 0.35 * sp)
+           # a stem going up leaves the right side of the head, a stem going down the left side
+           and ((abs(st["x"] - g["x"]) < 0.3 * sp and st["y1"] > g["y"] + 1.5 * sp)
+                or (abs(st["x"] - (g["x"] + w)) < 0.35 * sp and st["y0"] < g["y"] - 1.5 * sp))
            and st["y0"] - 0.6 * sp <= g["y"] <= st["y1"] + 0.6 * sp and st["y1"] - st["y0"] < 12 * sp]
     if not own:
         return 0
@@ -181,7 +183,7 @@ def pdf_notes(staves, glyphs):
                 cluster += 1
             last_x = n["x"] if last_x is None or n["x"] - last_x > 1.35 * s["sp"] else last_x
             n["cluster"] = cluster
-        notes.sort(key=lambda n: (n["cluster"], n["diat"]))
+        notes.sort(key=lambda n: (n["cluster"], n["diat"], n["kind"]))
         out.append({"notes": notes, "rests": rests, "dots": dots, "clef": clef, "skip": skip, "key": dict(key)})
     return out
 
@@ -238,7 +240,7 @@ def xml_parts(path):
                         prev = t
                         t += dur
         for st in range(1, nstaves + 1):
-            seq = sorted(streams[st], key=lambda n: (n["m"], round(n["onset"], 4), n["diat"]))
+            seq = sorted(streams[st], key=lambda n: (n["m"], round(n["onset"], 4), n["diat"], n["kind"]))
             parts.append({"part": part.get("id"), "staff": st, "notes": seq})
         parts[-1]["rests"], parts[-1]["dots"] = rests, dots
     return parts
@@ -299,6 +301,12 @@ def text_check(staves, texts, xml_path):
         txt = (r.text or "").strip()
         hit = [c for c in chords if c[4] == txt and main_style and c[5] != main_style[0][0]] or [c for c in chords if c[4] == txt]
         if hit:
+            chords.remove(hit[0])
+    # a part label such as "C" or "Bb" at the top of the page is not a chord
+    for el in list(root.iter("part-name")) + list(root.iter("credit-words")):
+        txt = (el.text or "").strip()
+        hit = [c for c in chords if c[4] == txt]
+        if hit and len(chords) > sum(1 for _ in root.iter("harmony")):
             chords.remove(hit[0])
     roots_pdf = [c[3] for c in chords]
     missing = lyr - printed
@@ -375,8 +383,19 @@ def compare(pdf_path, xml_path):
         a = [tok(n) for n in pdf_seq]
         b = [tok(n) for n in part["notes"]]
         sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
-        for op, i1, i2, j1, j2 in sm.get_opcodes():
+        ops = []
+        for o in sm.get_opcodes():
+            # two differences with at most two matching notes between them are looked at as one place
+            if ops and o[0] != "equal" and len(ops) >= 2 and ops[-1][0] == "equal" and ops[-1][2] - ops[-1][1] <= 2 and ops[-2][0] != "equal":
+                eq = ops.pop(); prev = ops.pop()
+                ops.append(("replace", prev[1], o[2], prev[3], o[4]))
+            else:
+                ops.append(o)
+        for op, i1, i2, j1, j2 in ops:
             if op == "equal":
+                continue
+            # the same notes in another order: two voices starting together
+            if sorted(a[i1:i2]) == sorted(b[j1:j2]):
                 continue
             # a tied note keeps the accidental of the note it is tied from, with no accidental drawn
             if op == "replace" and i2 - i1 == j2 - j1 and all(
