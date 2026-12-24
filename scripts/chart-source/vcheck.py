@@ -20,7 +20,7 @@ CLEFS = {0xE050: ("G", 0), 0xE052: ("G", -7), 0xE053: ("G", 7), 0xE051: ("G", -1
          0xE07A: ("G", 0), 0xE07B: ("C", 0), 0xE07C: ("F", 0), 0xE069: ("P", 0), 0xE06A: ("P", 0), 0xE06D: ("T", 0), 0xE06E: ("T", 0)}
 CLEF_REF = {"G": 4 * 7 + 4, "F": 3 * 7 + 3, "C": 4 * 7 + 0}  # diatonic number of the clef's own line
 ACC = {0xE260: -1, 0xE261: 0, 0xE262: 1, 0xE263: 2, 0xE264: -2}
-RESTS = {0xE4E2: "breve", 0xE4E3: "whole", 0xE4E4: "half", 0xE4E5: "quarter", 0xE4E6: "eighth", 0xE4E7: "16th", 0xE4E8: "32nd", 0xE4E9: "64th"}
+RESTS = {0xE4F4: "whole", 0xE4F5: "half", 0xE4E2: "breve", 0xE4E3: "whole", 0xE4E4: "half", 0xE4E5: "quarter", 0xE4E6: "eighth", 0xE4E7: "16th", 0xE4E8: "32nd", 0xE4E9: "64th"}
 DOT = 0xE1E7
 CSYM = {0xED60: -1, 0xED62: 1}  # the flat and sharp made for chord symbols
 LETTERS = "CDEFGAB"
@@ -290,7 +290,7 @@ def xml_parts(path):
     return parts
 
 
-CHORD_RE = re.compile(r"^[A-G][#b\u266f\u266d]?(maj|min|dim|aug|sus|add|omit|no|alt|[mM+\u00b0\u00f8\u0394\u25b3^-]|[0-9]|[#b\u266f\u266d]|[()/,]|[A-G])*$")
+CHORD_RE = re.compile(r"^[A-G][#b\u266f\u266d]?(maj|Maj|MAJ|min|Min|dim|aug|sus|add|omit|no|alt|[mM+\u00b0\u00f8\u0394\u25b3^-]|[0-9]|[#b\u266f\u266d]|[()/,]|[A-G])*$")
 NORM = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u266f": "#", "\u266d": "b", "\u00a0": " "})
 
 
@@ -314,7 +314,7 @@ def text_check(staves, texts, xml_path):
     roots_xml = []
     for h in root.iter("harmony"):
         r = h.find("root")
-        if r is not None:
+        if r is not None and (h.findtext("kind") or "") != "none":  # "N.C." has no root
             a = int(float(r.findtext("root-alter") or 0))
             roots_xml.append(r.findtext("root-step") + {1: "#", -1: "b", 0: ""}.get(a, "?"))
     # which type style the lyrics are printed in
