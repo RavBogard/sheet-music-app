@@ -72,6 +72,17 @@ def read_pdf(path):
                 ok = 2.5 < sp < 14 and max(gaps) - min(gaps) < 0.35
                 if want_sp is not None:
                     ok = ok and same and abs(sp - want_sp) < 0.2
+                step = 5
+                if not ok and want_sp is None:
+                    # another long line (an ending bracket, a hairpin) can lie between the staff lines
+                    for j in range(i + 1, min(i + 4, len(merged))):
+                        sp2 = merged[j] - merged[i]
+                        pick = [next((y for y in merged[i:i + 10] if abs(y - (merged[i] + k * sp2)) < 0.3), None) for k in range(5)]
+                        if 2.5 < sp2 < 14 and None not in pick:
+                            e2 = [(min(p for p, _ in segs[y]), max(q for _, q in segs[y])) for y in pick]
+                            if max(e[0] for e in e2) - min(e[0] for e in e2) < 1.0 and max(e[1] for e in e2) - min(e[1] for e in e2) < 1.0:
+                                five, ext, sp, ok, step = pick, e2, sp2, True, merged.index(pick[4]) - i + 1
+                                break
                 if ok:
                     x0, x1 = min(e[0] for e in ext), max(e[1] for e in ext)
                     # a bar line is a vertical stroke that covers the staff from its top line to its bottom line
@@ -79,7 +90,7 @@ def read_pdf(path):
                                    and ((abs(y0 - five[0]) < 0.7 and abs(y1 - five[4]) < 0.7) or y1 - y0 > 8 * sp)})
                     staves.append({"page": pno, "ys": five, "sp": sp, "x0": x0, "x1": x1, "bounds": [x0] + [q for q in bars if q > x0 + 2]})
                     used.update(five)
-                    i += 5
+                    i += step
                 else:
                     i += 1
         used = set()
@@ -107,6 +118,9 @@ def read_pdf(path):
                     staves.append({"page": pno, "ys": five, "sp": sp, "x0": x0, "x1": x1, "bounds": [x0] + [q for q in bars if q > x0 + 2]})
                     used.update(five)
         staves[n0:] = sorted(staves[n0:], key=lambda st: st["ys"][0])
+        # staves joined by one vertical stroke (the line at the left of a system) belong to one system
+        for a, b in zip(staves[n0:], staves[n0 + 1:]):
+            b["joined"] = any(y0 <= a["ys"][4] + 0.5 and y1 >= b["ys"][0] - 0.5 and abs(x - a["x0"]) < 1.5 and abs(x - b["x0"]) < 1.5 for x, y0, y1 in verts)
         for blk in page.get_text("rawdict")["blocks"]:
             for line in blk.get("lines", []):
                 for sp_ in line["spans"]:
@@ -438,15 +452,39 @@ def compare(pdf_path, xml_path):
     parts = xml_parts(xml_path)
     S = len(parts)
     live = [(s, d) for s, d in zip(staves, per_staff)]
-    if len(live) % S != 0:
+    systems = []
+    for i, st in enumerate(staves):
+        if st.get("joined") and systems:
+            systems[-1].append(i)
+        else:
+            systems.append([i])
+    assign = None  # for each part, the staves that print it, when some systems hide empty staves
+    if S > 1 and len(systems) > 1 and all(len(g) <= S for g in systems) and any(len(g) < S for g in systems) and any(len(g) > 1 for g in systems):
+        import itertools
+        assign, ptr = [[] for _ in range(S)], [0] * S
+        for g in systems:
+            best = None
+            for combo in itertools.combinations(range(S), len(g)):
+                score = 0
+                for i, k in zip(g, combo):
+                    a = [tok(n) for n in per_staff[i]["notes"]]
+                    b = [tok(n) for n in parts[k]["notes"][ptr[k]:ptr[k] + len(a)]]
+                    score += sum(x == y for x, y in zip(a, b)) - (len(a) - len(b))
+                if best is None or score > best[0]:
+                    best = (score, combo)
+            for i, k in zip(g, best[1]):
+                assign[k].append(i)
+                ptr[k] += len(per_staff[i]["notes"])
+        report["hidden_staves"] = sum(S - len(g) for g in systems)
+    if assign is None and len(live) % S != 0:
         report["problems"].append(f"The PDF has {len(live)} staves, which is not a multiple of the reading's {S} staff/staves per system. Hidden empty staves or a layout this check does not follow.")
         return report
     pdf_total = sum(len(d["notes"]) for _, d in live)
     xml_total = sum(len(p["notes"]) for p in parts)
-    report.update({"pdf_notes": pdf_total, "xml_notes": xml_total, "systems": len(live) // S})
+    report.update({"pdf_notes": pdf_total, "xml_notes": xml_total, "systems": len(systems) if assign else len(live) // S})
     for k, part in enumerate(parts):
         pdf_seq, where = [], []
-        for idx in range(k, len(live), S):
+        for idx in (assign[k] if assign else range(k, len(live), S)):
             s, d = live[idx]
             if d["skip"] and d["skip"] != "empty":
                 report["problems"].append(f"Staff {idx + 1}: {d['skip']}; not checked.")
