@@ -72,6 +72,10 @@ def read_pdf(path):
             for line in blk.get("lines", []):
                 for sp_ in line["spans"]:
                     music = any(0xE000 <= ord(c["c"]) <= 0xF8FF for c in sp_["chars"])
+                    if music and sp_["chars"] and sp_["chars"][0]["c"] in "ABCDEFG":
+                        # a chord symbol whose tail ("sus", "maj7") is a single special glyph
+                        music = False
+                        sp_["chars"] = [c for c in sp_["chars"] if not 0xE000 <= ord(c["c"]) <= 0xF8FF]
                     if music:
                         fonts[sp_["font"]] += len(sp_["chars"])
                         for c in sp_["chars"]:
@@ -271,7 +275,7 @@ def text_check(staves, texts, xml_path):
     style = collections.Counter()
     for t in texts:
         ws = words(t["text"])
-        if ws and all(w in lyr for w in ws):
+        if ws and all(w in lyr for w in ws) and not CHORD_RE.match(t["text"].translate(NORM).replace(" ", "")):
             style[(t["font"], round(t.get("size", 0)))] += len(ws)
     lyric_fonts = {k for k, v in style.items() if v >= max(3, 0.15 * sum(style.values()))} if style else set()
     printed, chords = collections.Counter(), []

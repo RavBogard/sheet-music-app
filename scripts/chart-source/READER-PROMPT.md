@@ -10,6 +10,7 @@ Write `WORK/out.musicxml`. Do not open or read `chart.pdf` yourself: the checker
 - One `<part>` per printed staff line of the system, top to bottom. A piano grand staff is one part with `<staves>2</staves>`, `<staff>` and `<backup>`. Notes on one stem use `<chord/>`.
 - A multi-bar rest ("4" over a thick bar) is that many separate whole-bar-rest measures.
 - A pickup bar, or any bar that is deliberately short, gets `implicit="yes"`. Rhythm slashes are notes with `<notehead>slash</notehead>` on the middle line.
+- A bar printed longer than the time signature with no new signature shown (free rhythm): encode it as printed, then run `python3 -I scripts/chart-source/hidden_time.py WORK/out.musicxml`, which gives such bars a hidden time signature of their real length.
 - Small cue-size notes that take real time are ordinary notes with `<type size="cue">`.
 - Title in `<work-title>`, composer/arranger in `<creator>`.
 
