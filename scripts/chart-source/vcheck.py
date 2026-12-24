@@ -284,27 +284,44 @@ def text_check(staves, texts, xml_path):
             if cand:
                 i = min(cand, key=lambda i: abs(staves[i]["ys"][0] - t["y"]) + (0 if staves[i]["ys"][0] > t["y"] else 3 * staves[i]["sp"]))
                 m = re.match(r"^[A-G][#b]?", tok)
-                chords.append((t["page"], i, t["x"], m.group(0)))
+                chords.append((t["page"], i, t["x"], m.group(0), tok, (t["font"], round(t.get("size", 0)))))
                 continue
         for w in words(tok):
             printed[w] += 1
     chords.sort()
+    # a boxed rehearsal letter (A, B, C...) looks like a chord symbol: drop one for each rehearsal mark in the reading
+    main_style = collections.Counter(c[5] for c in chords).most_common(1)
+    for r in root.iter("rehearsal"):
+        txt = (r.text or "").strip()
+        hit = [c for c in chords if c[4] == txt and main_style and c[5] != main_style[0][0]] or [c for c in chords if c[4] == txt]
+        if hit:
+            chords.remove(hit[0])
     roots_pdf = [c[3] for c in chords]
     missing = lyr - printed
     # syllables printed as one word with no hyphen: "na na na" against "nanana"
     left = collections.Counter({w.lower(): c for w, c in (printed - lyr).items()})
-    order = [w for w in lyr_order if missing[w] > 0]
-    i = 0
-    while i < len(order):
-        for j in range(min(len(order), i + 8), i + 1, -1):
-            joined = "".join(order[i:j]).lower()
-            if left[joined] > 0 and all(missing[w] > 0 for w in order[i:j]):
-                left[joined] -= 1
-                for w in order[i:j]:
-                    missing[w] -= 1
-                i = j - 1
-                break
-        i += 1
+    def split_into(word, pool):
+        """Cut `word` into pieces that are all in `pool` (a counter of lowercase syllables), or None."""
+        if not word:
+            return []
+        for n in range(len(word), 0, -1):
+            piece = word[:n]
+            if pool[piece] > 0:
+                pool[piece] -= 1
+                rest = split_into(word[n:], pool)
+                if rest is not None:
+                    return [piece] + rest
+                pool[piece] += 1
+        return None
+    low = collections.defaultdict(list)
+    for w in missing.elements():
+        low[w.lower()].append(w)
+    for joined in sorted(left.elements(), key=len, reverse=True):
+        pool = collections.Counter({k: len(v) for k, v in low.items()})
+        pieces = split_into(joined, pool)
+        if pieces and len(pieces) > 1:
+            for p in pieces:
+                missing[low[p].pop()] -= 1
     missing = +missing
     out = {"lyric_words_reading": sum(lyr.values()), "lyrics_not_printed": sorted(missing.elements())[:30],
            "printed_not_in_reading": sorted((printed - lyr).elements())[:80],
