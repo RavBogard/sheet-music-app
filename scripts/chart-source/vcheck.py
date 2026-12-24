@@ -75,7 +75,8 @@ def read_pdf(path):
                 if ok:
                     x0, x1 = min(e[0] for e in ext), max(e[1] for e in ext)
                     # a bar line is a vertical stroke that covers the staff from its top line to its bottom line
-                    bars = sorted({round(x, 1) for x, y0, y1 in verts if y0 <= five[0] + 0.4 and y1 >= five[4] - 0.4 and x0 - 1 <= x <= x1 + 1})
+                    bars = sorted({round(x, 1) for x, y0, y1 in verts if y0 <= five[0] + 0.4 and y1 >= five[4] - 0.4 and x0 - 1 <= x <= x1 + 1
+                                   and ((abs(y0 - five[0]) < 0.7 and abs(y1 - five[4]) < 0.7) or y1 - y0 > 8 * sp)})
                     staves.append({"page": pno, "ys": five, "sp": sp, "x0": x0, "x1": x1, "bounds": [x0] + [q for q in bars if q > x0 + 2]})
                     used.update(five)
                     i += 5
@@ -101,7 +102,8 @@ def read_pdf(path):
                     five.append(min(c, key=lambda z: abs(z - (y + k * sp))))
                 if len(five) == 5 and not any(abs(y - u) < 0.25 for u in used):
                     x0, x1 = ext(y)
-                    bars = sorted({round(x, 1) for x, y0, y1 in verts if y0 <= five[0] + 0.4 and y1 >= five[4] - 0.4 and x0 - 1 <= x <= x1 + 1})
+                    bars = sorted({round(x, 1) for x, y0, y1 in verts if y0 <= five[0] + 0.4 and y1 >= five[4] - 0.4 and x0 - 1 <= x <= x1 + 1
+                                   and ((abs(y0 - five[0]) < 0.7 and abs(y1 - five[4]) < 0.7) or y1 - y0 > 8 * sp)})
                     staves.append({"page": pno, "ys": five, "sp": sp, "x0": x0, "x1": x1, "bounds": [x0] + [q for q in bars if q > x0 + 2]})
                     used.update(five)
         staves[n0:] = sorted(staves[n0:], key=lambda st: st["ys"][0])
@@ -223,9 +225,10 @@ def pdf_notes(staves, glyphs):
         notes.sort(key=lambda n: n["x"])
         cluster, seq, last_x = 0, [], None
         for n in notes:
-            if last_x is not None and n["x"] - last_x > 1.35 * s["sp"]:
+            gap = (0.9 if n["small"] else 1.35) * s["sp"]  # small notes sit closer together
+            if last_x is not None and n["x"] - last_x > gap:
                 cluster += 1
-            last_x = n["x"] if last_x is None or n["x"] - last_x > 1.35 * s["sp"] else last_x
+            last_x = n["x"] if last_x is None or n["x"] - last_x > gap else last_x
             n["cluster"] = cluster
         notes.sort(key=lambda n: (n["cluster"], n["diat"], n["kind"]))
         out.append({"notes": notes, "rests": rests, "dots": dots, "clef": clef, "skip": skip, "key": dict(key)})
@@ -243,6 +246,7 @@ def xml_parts(path):
         for mi, m in enumerate(part.findall("measure")):
             t = 0
             prev = 0
+            gk = 0
             for el in m:
                 if el.tag == "attributes":
                     if el.findtext("divisions"):
@@ -255,6 +259,7 @@ def xml_parts(path):
                     t += int(el.findtext("duration")) / div
                 elif el.tag == "note":
                     grace = el.find("grace") is not None
+                    gk = (gk + 1 if grace else 0)  # several grace notes in a row keep their printed order
                     chord = el.find("chord") is not None
                     dur = 0 if grace else int(el.findtext("duration") or 0) / div
                     onset = prev if chord else t
@@ -278,7 +283,7 @@ def xml_parts(path):
                         elif head in ("x", "cross"):
                             kind = "x"
                         tied = any(x.get("type") == "stop" for x in el.findall("tie"))
-                        streams[staff].append({"m": mi + 1, "onset": onset - (0.001 if grace else 0), "diat": diat, "alter": alter,
+                        streams[staff].append({"m": mi + 1, "onset": onset - (0.002 - 0.0001 * gk if grace else 0), "diat": diat, "alter": alter,
                                                "kind": kind, "tied": tied, "grace": grace})
                     if not chord and not grace:
                         prev = t
