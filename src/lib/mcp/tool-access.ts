@@ -42,6 +42,7 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
     "get_upload_batch",
     "list_parked_uploads",
     "get_chart_inbox",
+    "get_chart_source",
     // congregation, people
     "get_congregation_context",
     "list_contacts",
@@ -185,6 +186,8 @@ export const WRITE_TOOLS: ReadonlySet<string> = new Set([
     "resolve_upload_item",
     "import_drive_folder",
     "sync_chart_inbox",
+    "set_chart_source",
+    "remove_chart_source",
     // monitor (writes)
     "set_send_level",
     "set_send_mute",

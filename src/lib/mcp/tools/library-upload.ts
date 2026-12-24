@@ -1156,6 +1156,12 @@ export async function deleteChart(
         )
     }
 
+    // The chart's source (MusicXML beside the PDF) goes with the chart.
+    if (indexData.chartSource) {
+        const { deleteChartSourceObject } = await import("@/lib/library/chart-source")
+        await deleteChartSourceObject(args.fileId)
+    }
+
     // `originalStorageUrl` lives under `originals/` not `library/` and is
     // out of scope for the bond-aware helper. Keep the inline best-effort
     // cleanup so HEIC/MuseScore conversion sources don't leak as bytes

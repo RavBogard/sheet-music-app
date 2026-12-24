@@ -16,6 +16,7 @@ import type { WakeLockError } from "@/hooks/use-wake-lock"
 import { MetronomeControl } from "./MetronomeControl"
 import { SongNavigation } from "./SongNavigation"
 import { TapZonesToggle } from "./TapZonesToggle"
+import { LiveViewToggle } from "./LiveViewToggle"
 import { QuickMonitorPanel } from "@/components/monitor/QuickMonitorPanel"
 import { useMonitorAccess } from "@/hooks/use-monitor-access"
 import { useMonitorConnection } from "@/hooks/use-monitor-connection"
@@ -432,6 +433,7 @@ export function PerformanceToolbar({ onHome, onMenuOpenChange, onPrint, onPrintC
                     {mixerOn && monitorPopover('tools', monitorOpenMobile, setMonitorOpenMobile, true)}
                     {/* PERF-05: per-device "Tap edges to turn pages" switch. */}
                     <TapZonesToggle />
+                    <LiveViewToggle />
                     {/* C10I1-003: in-chart "Keep screen on" — reachable on the
                         iPad-portrait two-row toolbar (the header toggle is
                         z-stacked behind this overlay on a deep-linked entry). */}
@@ -561,6 +563,7 @@ export function PerformanceToolbar({ onHome, onMenuOpenChange, onPrint, onPrintC
 
                     {/* PERF-05: per-device "Tap edges to turn pages" switch. */}
                     <TapZonesToggle />
+                    <LiveViewToggle />
 
                     {/* Monitor Mix popover */}
                     {mixerOn && monitorPopover('tools-desktop', monitorOpenDesktop, setMonitorOpenDesktop, false)}

@@ -39,6 +39,15 @@ interface SmartScoreViewerProps {
      * Defaults to false, so Perform behaves exactly as before.
      */
     readOnly?: boolean
+    /**
+     * The fileId names a PDF chart and the score to show is the MusicXML
+     * source stored beside it (`/api/library/source/<id>`). The source can be
+     * replaced in place, so it is read from the network first and from the
+     * offline copy when the network does not answer.
+     */
+    source?: boolean
+    /** Called once when the score could not be loaded, so the caller can show the PDF instead. */
+    onLoadError?: () => void
 }
 
 /**
@@ -116,7 +125,9 @@ const findScrollableAncestor = (el: HTMLElement | null): HTMLElement | null => {
     return null
 }
 
-export function SmartScoreViewer({ fileId, trackId, trackKey, readOnly = false }: SmartScoreViewerProps) {
+export function SmartScoreViewer({ fileId, trackId, trackKey, readOnly = false, source = false, onLoadError }: SmartScoreViewerProps) {
+    const onLoadErrorRef = useRef(onLoadError)
+    onLoadErrorRef.current = onLoadError
     // Phase 7: the chart keeps its own (ltr) direction on an rtl page.
     const chartDir = useChartContentDir()
     const t = useT()
@@ -374,9 +385,34 @@ export function SmartScoreViewer({ fileId, trackId, trackKey, readOnly = false }
                     // lack, so we resolve the bytes ourselves and hand OSMD a
                     // string (plain MusicXML) or a Blob (compressed .mxl).
                     let buffer: ArrayBuffer | null = null
-                    try {
+                    const cacheKey = source ? `source:${fileId}` : fileId
+                    const bytesUrl = source ? `/api/library/source/${fileId}` : `/api/drive/file/${fileId}`
+                    if (source && typeof navigator !== "undefined" && navigator.onLine !== false) {
+                        // A source may have been corrected since this device last
+                        // saw it: ask the network first, briefly, then fall back.
+                        try {
+                            const ctl = new AbortController()
+                            const timer = setTimeout(() => ctl.abort(), 5000)
+                            const res = await fetch(bytesUrl, { signal: ctl.signal })
+                            clearTimeout(timer)
+                            if (stale()) return
+                            if (res.ok) {
+                                buffer = await res.arrayBuffer()
+                                try {
+                                    const { putFile } = await import("@/lib/offline-idb")
+                                    if (buffer.byteLength > 0) await putFile(cacheKey, new Blob([buffer]))
+                                } catch {
+                                    // IDB unavailable; viewing is unaffected
+                                }
+                            }
+                        } catch {
+                            // offline or slow: the offline copy below
+                        }
+                        if (stale()) return
+                    }
+                    if (!buffer) try {
                         const { getFile } = await import("@/lib/offline-idb")
-                        const blob = await getFile(fileId)
+                        const blob = await getFile(cacheKey)
                         if (stale()) return
                         if (blob) buffer = await blob.arrayBuffer()
                     } catch (idbErr) {
@@ -387,7 +423,7 @@ export function SmartScoreViewer({ fileId, trackId, trackKey, readOnly = false }
                     if (stale()) return
 
                     if (!buffer) {
-                        const res = await fetch(`/api/drive/file/${fileId}`)
+                        const res = await fetch(bytesUrl)
                         if (stale()) return
                         if (!res.ok) throw new Error("Failed to fetch score file from URL")
                         buffer = await res.arrayBuffer()
@@ -395,7 +431,7 @@ export function SmartScoreViewer({ fileId, trackId, trackKey, readOnly = false }
                         // is readable offline next time. Best-effort.
                         try {
                             const { putFile } = await import("@/lib/offline-idb")
-                            if (buffer.byteLength > 0) await putFile(fileId, new Blob([buffer]))
+                            if (buffer.byteLength > 0) await putFile(cacheKey, new Blob([buffer]))
                         } catch {
                             // IDB unavailable; viewing is unaffected
                         }
@@ -499,6 +535,7 @@ export function SmartScoreViewer({ fileId, trackId, trackKey, readOnly = false }
                 if (!stale()) {
                     setError("load_failed")
                     setLoading(false)
+                    onLoadErrorRef.current?.()
                 }
             }
         }
@@ -518,7 +555,7 @@ export function SmartScoreViewer({ fileId, trackId, trackKey, readOnly = false }
         // jank the debounce + `appliedRef` dedup are there to avoid. Mirrors the
         // same `eslint-disable` pattern used by PDFOverlay's queue effects.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [fileId, aiXmlContent, setMusicXmlKey, retryTick]) // Re-run if the source changes or on Retry
+    }, [fileId, source, aiXmlContent, setMusicXmlKey, retryTick]) // Re-run if the source changes or on Retry
 
     // PERF-08 watchdog: a load that never settles becomes error + Retry.
     useEffect(() => {
@@ -526,6 +563,7 @@ export function SmartScoreViewer({ fileId, trackId, trackKey, readOnly = false }
         const timer = setTimeout(() => {
             genRef.current++
             setError("load_failed")
+            onLoadErrorRef.current?.()
         }, LOAD_WATCHDOG_MS)
         return () => clearTimeout(timer)
     }, [loading, error, retryTick])

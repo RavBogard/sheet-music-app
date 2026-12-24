@@ -4586,6 +4586,77 @@
    "annotations/destructiveHint": false,
    "annotations/openWorldHint": false
   },
+  "ec2acb48369c7819a8195de43993190307f2174e6d374b778bc87bc55bc62984": {
+   "name": "set_chart_source",
+   "title": "Put a source beside a chart",
+   "description": "sha256:54759a29a5f749e2",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties/fileId/type": "string",
+   "inputSchema/properties/fileId/minLength": 1,
+   "inputSchema/properties/fileId/description": "The PDF chart's fileId, from search_library or list_library.",
+   "inputSchema/properties/musicXml/type": "string",
+   "inputSchema/properties/musicXml/minLength": 1,
+   "inputSchema/properties/musicXml/description": "The whole MusicXML document (score-partwise) as text. Not .mxl, not base64.",
+   "inputSchema/properties/origin/type": "string",
+   "inputSchema/properties/origin/enum/0": "pdf-reading",
+   "inputSchema/properties/origin/enum/1": "original-file",
+   "inputSchema/properties/origin/enum/2": "hand",
+   "inputSchema/properties/origin/description": "sha256:ab4e076988ebd1d2",
+   "inputSchema/properties/readings/description": "For pdf-reading: how many independent readings were compared.",
+   "inputSchema/properties/readings/type": "integer",
+   "inputSchema/properties/readings/minimum": 1,
+   "inputSchema/properties/readings/maximum": 9007199254740991,
+   "inputSchema/properties/readingDifferences/description": "sha256:d965d79091b0cf93",
+   "inputSchema/properties/readingDifferences/type": "integer",
+   "inputSchema/properties/readingDifferences/minimum": 0,
+   "inputSchema/properties/readingDifferences/maximum": 9007199254740991,
+   "inputSchema/properties/proofed/description": "True only when a person has looked the source over against the PDF.",
+   "inputSchema/properties/proofed/type": "boolean",
+   "inputSchema/properties/note/description": "sha256:6f800e274bc75138",
+   "inputSchema/properties/note/type": "string",
+   "inputSchema/properties/note/maxLength": 500,
+   "inputSchema/required/0": "fileId",
+   "inputSchema/required/1": "musicXml",
+   "inputSchema/required/2": "origin",
+   "annotations/title": "Put a source beside a chart",
+   "annotations/readOnlyHint": false,
+   "annotations/destructiveHint": false,
+   "annotations/openWorldHint": false,
+   "annotations/idempotentHint": true
+  },
+  "7865dec4294575e85f9e9903e12857f3c4077d893a10250c5f4735ee5261c350": {
+   "name": "get_chart_source",
+   "title": "Read a chart's source",
+   "description": "sha256:28b51aac03ad6293",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties/fileId/type": "string",
+   "inputSchema/properties/fileId/minLength": 1,
+   "inputSchema/properties/fileId/description": "The chart's fileId.",
+   "inputSchema/properties/includeMusicXml/description": "Default true. False returns only the record.",
+   "inputSchema/properties/includeMusicXml/type": "boolean",
+   "inputSchema/required/0": "fileId",
+   "annotations/title": "Read a chart's source",
+   "annotations/readOnlyHint": true,
+   "annotations/openWorldHint": false
+  },
+  "1fade905cbfce080684d2223aa443885282c1b9b6830c9488a43b24664ec23e7": {
+   "name": "remove_chart_source",
+   "title": "Remove a chart's source",
+   "description": "sha256:42da3f4d8a5a9984",
+   "inputSchema/type": "object",
+   "inputSchema/$schema": "https://json-schema.org/draft/2020-12/schema",
+   "inputSchema/properties/fileId/type": "string",
+   "inputSchema/properties/fileId/minLength": 1,
+   "inputSchema/properties/fileId/description": "The chart's fileId.",
+   "inputSchema/required/0": "fileId",
+   "annotations/title": "Remove a chart's source",
+   "annotations/readOnlyHint": false,
+   "annotations/destructiveHint": true,
+   "annotations/openWorldHint": false,
+   "annotations/idempotentHint": true
+  },
   "84356b9fca2fcf8dc1c225aa5046b9912df6a731d29e57bf1b5879d6b611c797": {
    "name": "list_setlists",
    "title": "List sets",
@@ -7203,6 +7274,18 @@
    {
     "name": "undo_usual_mix",
     "sha": "c3a909d0ccb7922ff4eb1c8ddc6e77200314c7e6095c50dec3373f7b4265a14f"
+   },
+   {
+    "name": "set_chart_source",
+    "sha": "ec2acb48369c7819a8195de43993190307f2174e6d374b778bc87bc55bc62984"
+   },
+   {
+    "name": "get_chart_source",
+    "sha": "7865dec4294575e85f9e9903e12857f3c4077d893a10250c5f4735ee5261c350"
+   },
+   {
+    "name": "remove_chart_source",
+    "sha": "1fade905cbfce080684d2223aa443885282c1b9b6830c9488a43b24664ec23e7"
    }
   ],
   "authoring:brotherslazaroff": [
@@ -7673,6 +7756,18 @@
    {
     "name": "generate_stage_sheet",
     "sha": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b"
+   },
+   {
+    "name": "set_chart_source",
+    "sha": "ec2acb48369c7819a8195de43993190307f2174e6d374b778bc87bc55bc62984"
+   },
+   {
+    "name": "get_chart_source",
+    "sha": "7865dec4294575e85f9e9903e12857f3c4077d893a10250c5f4735ee5261c350"
+   },
+   {
+    "name": "remove_chart_source",
+    "sha": "1fade905cbfce080684d2223aa443885282c1b9b6830c9488a43b24664ec23e7"
    }
   ],
   "ops": [

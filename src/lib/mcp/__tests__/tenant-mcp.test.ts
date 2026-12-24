@@ -78,9 +78,11 @@ const STAGE_ADDED = [...FEATURE_TOOLS.stageMaps]
 const MONITOR_MAP_ADDED = ["get_usual_mix", "get_desk_sync", "undo_usual_mix"]
 // Service recording: the four recorder tools exist but the flag is off in code for both tenants
 // (production stays off until hardware exists), so neither tenant lists them.
+// Chart sources (2026-12-24): three tools for a MusicXML source beside a PDF chart, both tenants, registered last.
+const SOURCE_ADDED = ["set_chart_source", "get_chart_source", "remove_chart_source"]
 const BEFORE = {
-    crc: [...P4_BEFORE.crc, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED],
-    brotherslazaroff: [...P4_BEFORE.brotherslazaroff, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED],
+    crc: [...P4_BEFORE.crc, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED, ...SOURCE_ADDED],
+    brotherslazaroff: [...P4_BEFORE.brotherslazaroff, ...P5_ADDED, ...STAGE_ADDED, ...MONITOR_MAP_ADDED, ...SOURCE_ADDED],
 }
 
 const GOLDEN_CRC = fs

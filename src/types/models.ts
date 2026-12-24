@@ -26,6 +26,8 @@ export interface DriveFile {
     collectionId?: string
     visibleToOrgs?: string[]
     status?: string
+    /** The chart has a MusicXML source beside its PDF, so it can open in the live view. */
+    hasSource?: boolean
     webContentLink?: string
     thumbnailLink?: string
     metadata?: {

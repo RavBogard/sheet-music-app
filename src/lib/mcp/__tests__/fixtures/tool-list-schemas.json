@@ -1,6 +1,6 @@
 {
   "authoring:crc": {
-    "list": "d44cd9f583965ff1c6207715345b7aef32c7e5ce1151f6198ca67817f387acda",
+    "list": "1d80df063126e9bad41d55f6272a19dcc45bf714857e739d370c66f672206066",
     "tools": {
       "list_setlists": "8eb354c1ca117a2ee53cb087d6eaf2562bdad31a351dcf9414f69a04ccbc242b",
       "get_setlist": "dcc8006f62ba75ff4fd0da9e609de1117817aac1dc082da45054b8874ae9dd3a",
@@ -139,11 +139,14 @@
       "generate_stage_sheet": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b",
       "get_usual_mix": "e76e3b3a109d213c0be44fed4285e431335bd8446e00ee626071f011233250ba",
       "get_desk_sync": "9ae21392359b3e8606633f7b178488921c653ec4f23923823897981adf45fccf",
-      "undo_usual_mix": "c3a909d0ccb7922ff4eb1c8ddc6e77200314c7e6095c50dec3373f7b4265a14f"
+      "undo_usual_mix": "c3a909d0ccb7922ff4eb1c8ddc6e77200314c7e6095c50dec3373f7b4265a14f",
+      "set_chart_source": "ec2acb48369c7819a8195de43993190307f2174e6d374b778bc87bc55bc62984",
+      "get_chart_source": "7865dec4294575e85f9e9903e12857f3c4077d893a10250c5f4735ee5261c350",
+      "remove_chart_source": "1fade905cbfce080684d2223aa443885282c1b9b6830c9488a43b24664ec23e7"
     }
   },
   "authoring:brotherslazaroff": {
-    "list": "df225ca5aaaf1638c4e3667d4a4f5ea1738591db49f7f0bd3878aae3b7aee51f",
+    "list": "a4b1496634c646d2b59e0c81866c1e0738f83a1111e57fb87bd34477bf4e0f1d",
     "tools": {
       "list_setlists": "84356b9fca2fcf8dc1c225aa5046b9912df6a731d29e57bf1b5879d6b611c797",
       "get_setlist": "34d7366605fec20c9dbad4330bff8453f1bd2f63281f86d0d739759db737c615",
@@ -261,7 +264,10 @@
       "finalize_stage_plan": "8e9b2dd2ec5a11ca96adc6e2be759baf1fadac8c0674ffab90fac15e24e58729",
       "set_stage_recipients": "f8855d9b3b3357f3f0db02eb4341e12136780bd3234288aa75a554a8285e5f52",
       "enable_stage_emails": "44874793b387c216b40672600a2e3e00cc8b042b15aba011a7ae3f4f6a1fff4e",
-      "generate_stage_sheet": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b"
+      "generate_stage_sheet": "b319244572c45cca5ce2eca9c320768e5b658e42b9463360315c68b13bb4e14b",
+      "set_chart_source": "ec2acb48369c7819a8195de43993190307f2174e6d374b778bc87bc55bc62984",
+      "get_chart_source": "7865dec4294575e85f9e9903e12857f3c4077d893a10250c5f4735ee5261c350",
+      "remove_chart_source": "1fade905cbfce080684d2223aa443885282c1b9b6830c9488a43b24664ec23e7"
     }
   },
   "ops": {

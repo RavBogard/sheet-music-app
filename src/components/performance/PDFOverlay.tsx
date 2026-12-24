@@ -260,7 +260,19 @@ export function PDFOverlay({
     const libraryRow = useLibraryStore(s =>
         track.fileId ? s.allFiles.find(f => f.id === track.fileId) : undefined,
     )
-    const viewerKind = resolveViewerKind(track, libraryRow)
+    const fileViewerKind = resolveViewerKind(track, libraryRow)
+    // Live view: a PDF or image chart with a MusicXML source beside it opens
+    // from that source when this device has the switch on. The PDF is the
+    // default and the fallback: a source that fails to load drops back to it.
+    const liveViewEnabled = useMusicStore(s => s.liveViewEnabled)
+    const [liveFailedFor, setLiveFailedFor] = useState<string | null>(null)
+    const liveView =
+        liveViewEnabled &&
+        !!track.fileId &&
+        libraryRow?.hasSource === true &&
+        (fileViewerKind === 'pdf' || fileViewerKind === 'image') &&
+        liveFailedFor !== track.fileId
+    const viewerKind = liveView ? 'musicxml' : fileViewerKind
 
     // Network URL for the chart bytes. PDFViewer is handed THIS directly (see the
     // render branch below) — its loader is IDB-first: it extracts the fileId from
@@ -469,7 +481,16 @@ export function PDFOverlay({
                 // source IDB-first by fileId (mirrors Text/Audio), so it reads
                 // offline-cached MusicXML and dodges the WebKit `fetch(blob:)`
                 // race — no longer routed through the `fileUrl` blob: pipe.
-                track.fileId && <SmartScoreViewer fileId={track.fileId} trackId={track.id} trackKey={track.key} />
+                track.fileId && (liveView ? (
+                    <SmartScoreViewer
+                        fileId={track.fileId}
+                        source
+                        readOnly
+                        onLoadError={() => setLiveFailedFor(track.fileId ?? null)}
+                    />
+                ) : (
+                    <SmartScoreViewer fileId={track.fileId} trackId={track.id} trackKey={track.key} />
+                ))
             ) : viewerKind === 'text' ? (
                 // ipad-text-viewer-fetch-fix (F-1, 2026-05-24): TextScoreViewer
                 // self-resolves the source via offline-idb (mirrors AudioViewer's

@@ -27,7 +27,8 @@
         "exitTitle": "Exit Gig Mode",
         "printingChart": "Printing this chart…",
         "printChart": "Print this chart",
-        "tapEdges": "Tap edges to turn pages"
+        "tapEdges": "Tap edges to turn pages",
+        "liveView": "Live view (transposes the notes)"
     },
     "nav": {
         "previousSong": "Previous song",

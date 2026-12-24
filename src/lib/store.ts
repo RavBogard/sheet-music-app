@@ -161,6 +161,9 @@ export interface MusicState {
      */
     tapZonesEnabled: boolean
     setTapZonesEnabled: (enabled: boolean) => void
+    /** This device shows a chart's live view (from its source) instead of the PDF, where a source exists. Default off. */
+    liveViewEnabled: boolean
+    setLiveViewEnabled: (enabled: boolean) => void
 
     /**
      * Native key parsed from MusicXML's first `<key>` signature, written by
@@ -255,6 +258,7 @@ export const useMusicStore = create<MusicState>()(
             chartParts: {},
             partPresetCache: {},
             tapZonesEnabled: true,
+            liveViewEnabled: false,
             musicXmlKey: null,
 
             audio: {
@@ -414,6 +418,7 @@ export const useMusicStore = create<MusicState>()(
                 partPresetCache: { ...(state.partPresetCache ?? {}), [org]: presets },
             })),
             setTapZonesEnabled: (enabled) => set({ tapZonesEnabled: enabled }),
+            setLiveViewEnabled: (enabled) => set({ liveViewEnabled: enabled }),
             setMusicXmlKey: (key) => set({ musicXmlKey: key }),
 
             setEditingChords: (editing) => set({ isEditingChords: editing, ...(editing ? {} : { pendingEditCount: 0 }) }),
@@ -458,6 +463,7 @@ export const useMusicStore = create<MusicState>()(
                 chartParts: state.chartParts,
                 partPresetCache: state.partPresetCache,
                 tapZonesEnabled: state.tapZonesEnabled,
+                liveViewEnabled: state.liveViewEnabled,
                 audio: { ...state.audio, isPlaying: false }, // Don't persist playing state
             })
         }

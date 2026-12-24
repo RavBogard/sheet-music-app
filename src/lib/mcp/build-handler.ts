@@ -14,6 +14,7 @@ import {
     registerObservabilityTools,
     registerBatchIntakeTools,
     registerChartInboxTools,
+    registerChartSourceTools,
     registerAuthoredChartTools,
     registerCollectionAdminTools,
     registerStageMapTools,
@@ -149,6 +150,7 @@ function createSurfaceHandler(
             registerStageMapTools(server)
             registerMonitorMapTools(server)
             registerRecorderTools(server)
+            registerChartSourceTools(server)
         },
         {
             endpoint,

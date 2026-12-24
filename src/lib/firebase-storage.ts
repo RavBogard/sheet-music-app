@@ -229,6 +229,28 @@ export async function uploadRecordingToStorage(
 }
 
 /**
+ * A chart's source: the MusicXML read from (or kept beside) a PDF chart. It
+ * lives under `library/sources/` so the library Storage rules cover it, and
+ * is written and read by exact path, never by the fileId path-guessing above.
+ */
+export function getChartSourceStoragePath(fileId: string): string {
+    return `library/sources/${fileId}.musicxml`
+}
+
+export async function uploadChartSourceToStorage(fileId: string, buffer: Buffer, orgId: string): Promise<string> {
+    const bucket = getBucket()
+    const path = getChartSourceStoragePath(fileId)
+    await bucket.file(path).save(buffer, {
+        metadata: {
+            contentType: "application/vnd.recordare.musicxml+xml",
+            cacheControl: "private, max-age=0",
+            metadata: { sourceOf: fileId, orgId, uploadedAt: new Date().toISOString() },
+        },
+    })
+    return path
+}
+
+/**
  * 2026-05-15 — read-verify the size of a Storage object at an exact path.
  * Returns the byte count if present, null if missing or on any error.
  * Used by processChartUpload's atomic-guard to confirm the Storage write

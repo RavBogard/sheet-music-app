@@ -294,6 +294,15 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
     },
     {
         why:
+            "Chart sources (2026-12-24, both tenants) added set_chart_source, get_chart_source and " +
+            "remove_chart_source, registered last, so they appear only as new entries after every recorded one.",
+        match: (d, _id, field) =>
+            /^body\/result\/tools\/\d+$/.test(field) &&
+            d.from === undefined &&
+            ["set_chart_source", "get_chart_source", "remove_chart_source"].includes((d.to as { name?: string } | undefined)?.name ?? ""),
+    },
+    {
+        why:
             "Stage maps: the platform server's tenant list names each tenant's switched-on features, and the new " +
             "stageMaps feature is on for crc and Brothers Lazaroff, so it appears once, last, in each list.",
         match: (d, id, field) =>

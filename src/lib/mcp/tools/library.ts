@@ -1,4 +1,5 @@
 import { writeCatalog, type CatalogWrite } from "@/lib/library/catalog-mirror"
+import { readChartSourceRecord } from "@/lib/library/chart-source"
 import { getAllSongs, getSongById, type SongRecord } from "@/lib/mcp/server-songs"
 import { songVisibilityOf, visibilityFieldsOf } from "@/lib/mcp/song-visibility"
 import {
@@ -968,6 +969,8 @@ export interface LibraryIndexEntry {
     status: string
     /** Multi-tenant phase 5: the tenant that owns the row. */
     ownerOrgId: string
+    /** Present when the chart has a MusicXML source beside its PDF. */
+    source?: { kind: string; origin: string; parts: number; measures: number; proofed: boolean; addedAt: string }
     // ─── W-02 trust-calibration fields ────────────────────────────────────
     stem?: string
     titleSpecificity?: number
@@ -1084,6 +1087,7 @@ function toLibraryEntry(
               : null
     const bch = data.bondCorrectionHistory as Record<string, unknown> | undefined
     const enrichment = projectionFromLibraryIndexData(data, retryQueued)
+    const source = readChartSourceRecord(data)
     return {
         fileId: id,
         // R-0902-live-cw-1 §2: the extension is packaging. Display-side only —
@@ -1138,6 +1142,18 @@ function toLibraryEntry(
             : undefined,
         // ─── AI-001 enrichment projection ────────────────────────────────
         ...enrichment,
+        ...(source
+            ? {
+                  source: {
+                      kind: source.kind,
+                      origin: source.origin,
+                      parts: source.parts,
+                      measures: source.measures,
+                      proofed: source.proofed,
+                      addedAt: source.addedAt,
+                  },
+              }
+            : {}),
     }
 }
 

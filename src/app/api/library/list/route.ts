@@ -139,6 +139,8 @@ export const GET = createApiHandler(
                     orgId: rowOrg(data.orgId),
                     // Phase 5: the owning tenant (a shared chart's is not the host).
                     ownerOrgId: ownerOf(data),
+                    // The chart has a MusicXML source beside its PDF (live view).
+                    ...(data.chartSource?.kind === 'musicxml' ? { hasSource: true } : {}),
                     ...(statusFilter === 'archived' ? {
                         archivedAt: data.archivedAt || null,
                         archivedBy: data.archivedBy || null,

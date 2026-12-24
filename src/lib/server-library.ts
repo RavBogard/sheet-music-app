@@ -17,6 +17,7 @@ const LibraryFileSchema = z.object({
     // recording song picker: own rows only) match the /api/library/list rows.
     orgId: z.string().optional(),
     status: z.string().optional(),
+    hasSource: z.boolean().optional(),
 })
 
 export type LibraryFile = z.infer<typeof LibraryFileSchema>
@@ -174,6 +175,7 @@ export async function getServerLibrary(orgId?: OrgId) {
                     metadata: data.metadata || null,
                     ...(typeof data.orgId === 'string' && { orgId: data.orgId }),
                     ...(typeof data.status === 'string' && { status: data.status }),
+                    ...(data.chartSource?.kind === 'musicxml' && { hasSource: true }),
                 })
 
                 if (parsed.success) {

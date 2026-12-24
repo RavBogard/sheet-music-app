@@ -32,16 +32,16 @@ export interface MscxConversion {
 
 // ── A small ordered XML tree ────────────────────────────────────────────
 
-interface Node {
+export interface Node {
     tag: string
     attrs: Record<string, string>
     kids: Node[]
     text: string
 }
 
-type RawNode = Record<string, unknown>
+export type RawNode = Record<string, unknown>
 
-function toTree(raw: RawNode[]): Node[] {
+export function toTree(raw: RawNode[]): Node[] {
     const out: Node[] = []
     for (const item of raw) {
         const attrs: Record<string, string> = {}
@@ -332,7 +332,12 @@ export function convertMscxToMusicXmlStrict(mscx: string): MscxConversion {
         })
     })
     const staffNodes = new Map<string, Node>()
-    for (const s of children(score, "Staff")) staffNodes.set(s.attrs.id ?? "", s)
+    for (const s of children(score, "Staff")) {
+        // A multi-bar rest is saved as one extra long measure in front of the
+        // real empty bars it stands for. Keeping it would count those bars twice.
+        const kids = s.kids.filter((k) => !(k.tag === "Measure" && child(k, "multiMeasureRest")))
+        staffNodes.set(s.attrs.id ?? "", { ...s, kids })
+    }
     if (parts.length === 0 || staffNodes.size === 0) {
         throw new MuseScoreConversionError("The file has no parts or no staves.")
     }

@@ -176,6 +176,9 @@ export const TOOL_ANNOTATIONS: Readonly<Record<string, ToolHints>> = {
     import_drive_folder: write("Import a Drive folder", "O"),
     get_chart_inbox: read("Get the chart inbox"),
     sync_chart_inbox: write("Import from the chart inbox", "IO"),
+    get_chart_source: read("Read a chart's source"),
+    set_chart_source: write("Put a source beside a chart", "I"),
+    remove_chart_source: write("Remove a chart's source", "DI"),
 
     // ── Library: edits and hygiene ──────────────────────────────────────────
     update_song: write("Fix a chart's key, tempo or length", "I"),

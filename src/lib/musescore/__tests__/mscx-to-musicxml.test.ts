@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import JSZip from 'jszip'
 import { convertMscxToMusicXmlStrict, MuseScoreConversionError } from '../mscx-to-musicxml'
 import { extractMscx } from '../../musescore-converter'
+import { checkMusicXml } from '../../music/musicxml-check'
 
 /** A made-up tune. No real chart content belongs in this repo. */
 const note = (type: string, pitch: number, tpc: number, extra = '') =>
@@ -141,6 +142,25 @@ describe('convertMscxToMusicXmlStrict', () => {
     ).musicXml
     expect(xml.match(/<beam number="1">begin<\/beam>/g)?.length).toBe(1)
     expect(xml.match(/<beam number="1">end<\/beam>/g)?.length).toBe(1)
+  })
+
+  it('does not count the bars under a multi-bar rest twice', () => {
+    const r = convertMscxToMusicXmlStrict(
+      score(`
+        <Measure><voice>${HEAD}${note('whole', 62, 16)}</voice></Measure>
+        <Measure len="8/4"><multiMeasureRest>2</multiMeasureRest><voice><Rest><durationType>measure</durationType><duration>8/4</duration></Rest></voice></Measure>
+        <Measure><voice><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>
+        <Measure><voice><Rest><durationType>measure</durationType><duration>4/4</duration></Rest></voice></Measure>`),
+    )
+    expect(r.measures).toBe(3)
+    expect(durations(r.musicXml)).toEqual([1920, 1920, 1920])
+  })
+
+  it('produces music the source checker accepts', () => {
+    const r = convertMscxToMusicXmlStrict(
+      score(`<Measure><voice>${HEAD}${note('half', 62, 16)}${note('half', 64, 18)}</voice></Measure>`),
+    )
+    expect(checkMusicXml(r.musicXml).ok).toBe(true)
   })
 
   it('refuses a score whose bars do not add up', () => {

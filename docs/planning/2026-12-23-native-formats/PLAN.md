@@ -78,21 +78,17 @@ Phased, each step ships by itself, none blocks a service. No dates: quality wins
 
 **Step 1. Stop the damage, and make a source a normal thing for a row to have.**
 
-*Done on this branch, 2026-12-23, not deployed:* the MuseScore upload converter is replaced. It now
-keeps lyrics, dots, ties, key, chords, repeats, endings, triplets and transposing parts, and it
-refuses a file instead of saving music whose bars do not add up. Checked on three real MuseScore
-files: one matched the earlier PDF reading of the same song note for note apart from six notes the
-arranger later removed, and all three open in the app's notation viewer. Not yet done in step 1: a
-source beside the PDF on a row, and MusicXML in print packets. The one chart damaged by the old
-converter still needs converting again from its stored original; that changes live data, so it
-waits for Daniel.
+*Done and deployed, 2026-12-24:* the MuseScore upload converter is replaced. It keeps lyrics, dots,
+ties, key, chords, repeats, endings, triplets and transposing parts, and it refuses a file instead
+of saving music whose bars do not add up. Checked on three real MuseScore files. The one chart the
+old converter damaged was replaced in the library with a clean conversion.
 
-- Fix or block the MuseScore upload converter. Today it drops lyrics, dots, the key and the chords.
-  Until it is right, the app should take a MusicXML export instead and say why.
-- Let a chart row carry a source next to its PDF, the way authored charts already carry theirs.
-  Perform keeps opening the PDF.
-- Teach the print packet to engrave a MusicXML chart instead of sending it to the appendix.
-- Proof: the two MusicXML charts already in the library open, print and transpose correctly.
+*Done, 2026-12-24:* a PDF chart can carry a MusicXML source beside it (`docs/CHART-SOURCES.md`):
+storage, the bar-by-bar check, three MCP tools, a route, and a per-iPad live-view switch that is off
+by default and falls back to the PDF.
+
+*Not yet done in step 1:* MusicXML engraved in print packets; sources pre-cached with the setlist
+for offline use.
 
 **Step 2. Chord charts.** Convert the chord charts the band actually uses, most-used first, through
 the authored-chart path. Each keeps its old PDF. Proof: the chord check above, plus a glance at the
