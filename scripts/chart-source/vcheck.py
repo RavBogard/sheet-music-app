@@ -1,0 +1,416 @@
+"""Vector check: read every notehead straight out of a notation PDF and compare with a MusicXML reading.
+
+A PDF exported by MuseScore (and other programs using SMuFL fonts) draws each
+notehead, clef and accidental as a font glyph at an exact position, and staff
+lines as strokes. So pitch can be computed without any model: this is the
+independent check on a model's reading of the same PDF.
+
+Usage: python3 -I vcheck.py chart.pdf reading.musicxml [--json out.json]
+"""
+import sys, json, re, collections, difflib
+import xml.etree.ElementTree as ET
+import pymupdf
+
+HEADS = {0xE0A0: "whole", 0xE0A2: "whole", 0xE0A3: "half", 0xE0A4: "black", 0xE0A9: "x", 0xE0A8: "x", 0xE0A7: "x",
+         0xE100: "slash", 0xE101: "slash", 0xE102: "slashwhole", 0xE103: "slashhalf", 0xE0DB: "black", 0xE0D9: "half",
+         0xE0FA: "whole", 0xE0FB: "half", 0xE0FC: "black",  # parenthesised / other shapes are close enough
+         0xE0BE: "black", 0xE0BD: "half", 0xE0AF: "black", 0xE0B0: "black"}
+CLEFS = {0xE050: ("G", 0), 0xE052: ("G", -7), 0xE053: ("G", 7), 0xE051: ("G", -14), 0xE054: ("G", 14),
+         0xE062: ("F", 0), 0xE064: ("F", -7), 0xE065: ("F", 7), 0xE05C: ("C", 0), 0xE05D: ("C", -7),
+         0xE07A: ("G", 0), 0xE07B: ("C", 0), 0xE07C: ("F", 0), 0xE069: ("P", 0), 0xE06A: ("P", 0), 0xE06D: ("T", 0), 0xE06E: ("T", 0)}
+CLEF_REF = {"G": 4 * 7 + 4, "F": 3 * 7 + 3, "C": 4 * 7 + 0}  # diatonic number of the clef's own line
+ACC = {0xE260: -1, 0xE261: 0, 0xE262: 1, 0xE263: 2, 0xE264: -2}
+RESTS = {0xE4E2: "breve", 0xE4E3: "whole", 0xE4E4: "half", 0xE4E5: "quarter", 0xE4E6: "eighth", 0xE4E7: "16th", 0xE4E8: "32nd", 0xE4E9: "64th"}
+DOT = 0xE1E7
+LETTERS = "CDEFGAB"
+
+
+def read_pdf(path):
+    doc = pymupdf.open(path)
+    staves, glyphs, texts, fonts = [], [], [], collections.Counter()
+    stems, beams = [], []
+    for pno, page in enumerate(doc):
+        segs = collections.defaultdict(list)
+        verts = []
+        for d in page.get_drawings():
+            if d["type"] in ("f", "fs") and [it[0] for it in d["items"]] == ["l"] * 4:
+                r = d["rect"]
+                beams.append({"page": pno, "x0": r.x0, "x1": r.x1, "y0": r.y0, "y1": r.y1})
+            for it in d["items"]:
+                if it[0] != "l":
+                    continue
+                a, b = it[1], it[2]
+                if abs(a.x - b.x) < 0.2 and abs(a.y - b.y) > 6:
+                    verts.append(((a.x + b.x) / 2, min(a.y, b.y), max(a.y, b.y)))
+                    stems.append({"page": pno, "x": (a.x + b.x) / 2, "y0": min(a.y, b.y), "y1": max(a.y, b.y)})
+                if abs(a.y - b.y) < 0.2 and abs(a.x - b.x) > 12:
+                    segs[round((a.y + b.y) / 2, 1)].append((min(a.x, b.x), max(a.x, b.x)))
+        ys = sorted(y for y, s in segs.items() if sum(b - a for a, b in s) > 150)
+        # merge ys closer than 0.25pt (rounding twins)
+        merged = []
+        for y in ys:
+            if merged and y - merged[-1] < 0.25:
+                segs[merged[-1]] += segs[y]
+            else:
+                merged.append(y)
+        i = 0
+        while i + 4 < len(merged):
+            five = merged[i:i + 5]
+            gaps = [five[k + 1] - five[k] for k in range(4)]
+            sp = sum(gaps) / 4
+            if 2.5 < sp < 14 and max(gaps) - min(gaps) < 0.35:
+                top = sorted(segs[five[0]])
+                x0, x1 = min(a for a, _ in top), max(b for _, b in top)
+                # a bar line is a vertical stroke that covers the staff from its top line to its bottom line
+                bars = sorted({round(x, 1) for x, y0, y1 in verts if y0 <= five[0] + 0.4 and y1 >= five[4] - 0.4 and x0 - 1 <= x <= x1 + 1})
+                bounds = [x0] + [b for b in bars if b > x0 + 2]
+                staves.append({"page": pno, "ys": five, "sp": sp, "x0": x0, "x1": x1, "bounds": bounds})
+                i += 5
+            else:
+                i += 1
+        for blk in page.get_text("rawdict")["blocks"]:
+            for line in blk.get("lines", []):
+                for sp_ in line["spans"]:
+                    music = any(0xE000 <= ord(c["c"]) <= 0xF8FF for c in sp_["chars"])
+                    if music:
+                        fonts[sp_["font"]] += len(sp_["chars"])
+                        for c in sp_["chars"]:
+                            glyphs.append({"page": pno, "cp": ord(c["c"]), "x": c["origin"][0], "y": c["origin"][1], "size": sp_["size"]})
+                    else:
+                        t = "".join(c["c"] for c in sp_["chars"]).strip()
+                        if t:
+                            texts.append({"page": pno, "font": sp_["font"], "size": sp_["size"], "text": t, "x": sp_["bbox"][0], "y": sp_["origin"][1]})
+    read_pdf.stems, read_pdf.beams = stems, beams
+    return staves, glyphs, texts, fonts
+
+
+FLAGS = {0xE240: 1, 0xE241: 1, 0xE242: 2, 0xE243: 2, 0xE244: 3, 0xE245: 3, 0xE246: 4, 0xE247: 4}
+LEVELS = ["quarter", "eighth", "16th", "32nd", "64th"]
+
+
+def beam_level(g, sp, glyphs):
+    """How many beams or flag strokes a black notehead carries: 0 quarter, 1 eighth, 2 sixteenth..."""
+    w = 1.18 * sp
+    own = [st for st in read_pdf.stems if st["page"] == g["page"]
+           and (abs(st["x"] - g["x"]) < 0.3 * sp or abs(st["x"] - (g["x"] + w)) < 0.35 * sp)
+           and st["y0"] - 0.6 * sp <= g["y"] <= st["y1"] + 0.6 * sp and st["y1"] - st["y0"] < 12 * sp]
+    if not own:
+        return 0
+    st = max(own, key=lambda t: t["y1"] - t["y0"])
+    n = sum(1 for b in read_pdf.beams if b["page"] == g["page"] and b["x1"] - b["x0"] > 0.6 * sp and 0.2 * sp < b["y1"] - b["y0"] < 4 * sp
+            and b["x0"] - 0.25 * sp <= st["x"] <= b["x1"] + 0.25 * sp and b["y1"] >= st["y0"] - 0.6 * sp and b["y0"] <= st["y1"] + 0.6 * sp)
+    if n:
+        return n
+    fl = [FLAGS[q["cp"]] for q in glyphs if q["cp"] in FLAGS and q["page"] == g["page"] and abs(q["x"] - st["x"]) < 0.5 * sp
+          and st["y0"] - 1.5 * sp <= q["y"] <= st["y1"] + 1.5 * sp]
+    return max(fl) if fl else 0
+
+
+def pdf_notes(staves, glyphs):
+    """Per staff: list of notes {x, diat, alter, kind, small, measure}; plus counts of rests and dots."""
+    for g in glyphs:
+        cands = [s for s in staves if s["page"] == g["page"] and s["x0"] - 40 <= g["x"] <= s["x1"] + 5]
+        g["staff"] = min(cands, key=lambda s: abs((s["ys"][0] + s["ys"][4]) / 2 - g["y"])) if cands else None
+    out = []
+    for si, s in enumerate(staves):
+        mine = sorted((g for g in glyphs if g["staff"] is s), key=lambda g: g["x"])
+        if not mine:
+            out.append({"notes": [], "rests": [], "dots": 0, "clef": None, "skip": "empty"})
+            continue
+        half = s["sp"] / 2
+        pos = lambda y: round((s["ys"][4] - y) / half)
+        main = collections.Counter(round(g["size"], 1) for g in mine if g["cp"] in HEADS).most_common(1)
+        main = main[0][0] if main else None
+        heads = [g for g in mine if g["cp"] in HEADS]
+        clef, key, carry, notes, rests, dots, last_key_x, cur_measure = None, {}, {}, [], [], 0, None, -1
+        skip = None
+        first_note_x = heads[0]["x"] if heads else 1e9
+        for g in mine:
+            cp = g["cp"]
+            m = sum(1 for b in s["bounds"][1:] if g["x"] > b - 0.5)
+            if m != cur_measure:
+                cur_measure, carry = m, {}
+            if cp in CLEFS:
+                kind, shift = CLEFS[cp]
+                if kind in "PT":
+                    skip = "percussion or tab staff"
+                else:
+                    clef = (CLEF_REF[kind] + shift, pos(g["y"]))
+            elif cp in ACC:
+                p = pos(g["y"])
+                owner = [h for h in heads if 0 < h["x"] - g["x"] < 3.2 * s["sp"] and pos(h["y"]) == p]
+                if owner and g["x"] > first_note_x - 3.2 * s["sp"] - 1:
+                    g["_for"] = min(owner, key=lambda h: h["x"])
+                    g["_for"].setdefault("_acc", ACC[cp])
+                elif clef:
+                    if last_key_x is None or g["x"] - last_key_x > 2.5 * s["sp"]:
+                        key = {}
+                    last_key_x = g["x"]
+                    letter = (clef[0] + p - clef[1]) % 7
+                    if ACC[cp] == 0:
+                        key.pop(letter, None)
+                    else:
+                        key[letter] = ACC[cp]
+            elif cp in HEADS:
+                kind = HEADS[cp]
+                if clef is None:
+                    skip = skip or "note before any clef"
+                    continue
+                diat = clef[0] + pos(g["y"]) - clef[1]
+                if "_acc" in g:
+                    carry[diat] = g["_acc"]
+                alter = carry.get(diat, key.get(diat % 7, 0))
+                small = main is not None and g["size"] < main * 0.85
+                if kind == "black":
+                    kind = LEVELS[min(beam_level(g, s["sp"], glyphs), 4)]
+                notes.append({"x": g["x"], "diat": diat, "alter": alter, "kind": kind, "small": small,
+                              "measure": m, "explicit": "_acc" in g})
+            elif cp in RESTS:
+                rests.append(RESTS[cp])
+            elif cp == DOT:
+                dots += 1
+        # chords: heads sharing a stem sit within about one notehead of each other
+        notes.sort(key=lambda n: n["x"])
+        cluster, seq, last_x = 0, [], None
+        for n in notes:
+            if last_x is not None and n["x"] - last_x > 1.35 * s["sp"]:
+                cluster += 1
+            last_x = n["x"] if last_x is None or n["x"] - last_x > 1.35 * s["sp"] else last_x
+            n["cluster"] = cluster
+        notes.sort(key=lambda n: (n["cluster"], n["diat"]))
+        out.append({"notes": notes, "rests": rests, "dots": dots, "clef": clef, "skip": skip, "key": dict(key)})
+    return out
+
+
+def xml_parts(path):
+    root = ET.parse(path).getroot()
+    parts = []
+    for part in root.findall("part"):
+        nstaves = 1
+        streams = collections.defaultdict(list)
+        rests, dots = collections.Counter(), 0
+        div = 1
+        for mi, m in enumerate(part.findall("measure")):
+            t = 0
+            prev = 0
+            for el in m:
+                if el.tag == "attributes":
+                    if el.findtext("divisions"):
+                        div = int(el.findtext("divisions"))
+                    if el.findtext("staves"):
+                        nstaves = int(el.findtext("staves"))
+                elif el.tag == "backup":
+                    t -= int(el.findtext("duration")) / div
+                elif el.tag == "forward":
+                    t += int(el.findtext("duration")) / div
+                elif el.tag == "note":
+                    grace = el.find("grace") is not None
+                    chord = el.find("chord") is not None
+                    dur = 0 if grace else int(el.findtext("duration") or 0) / div
+                    onset = prev if chord else t
+                    staff = int(el.findtext("staff") or 1)
+                    typ = el.findtext("type")
+                    dots += len(el.findall("dot"))
+                    if el.find("rest") is not None:
+                        if el.get("print-object") != "no":
+                            rests["whole" if el.find("rest").get("measure") == "yes" or typ is None else typ] += 1
+                    else:
+                        p = el.find("pitch")
+                        head = el.findtext("notehead") or ""
+                        if p is None:
+                            kind, diat, alter = "unpitched", 0, 0
+                        else:
+                            diat = int(p.findtext("octave")) * 7 + LETTERS.index(p.findtext("step"))
+                            alter = int(float(p.findtext("alter") or 0))
+                            kind = "grace" if grace else "whole" if typ in ("whole", "breve") else typ or "quarter"
+                        if "slash" in head:
+                            kind = "slashwhole" if typ == "whole" else "slashhalf" if typ == "half" else "slash"
+                        elif head in ("x", "cross"):
+                            kind = "x"
+                        tied = any(x.get("type") == "stop" for x in el.findall("tie"))
+                        streams[staff].append({"m": mi + 1, "onset": onset - (0.001 if grace else 0), "diat": diat, "alter": alter,
+                                               "kind": kind, "tied": tied, "grace": grace})
+                    if not chord and not grace:
+                        prev = t
+                        t += dur
+        for st in range(1, nstaves + 1):
+            seq = sorted(streams[st], key=lambda n: (n["m"], round(n["onset"], 4), n["diat"]))
+            parts.append({"part": part.get("id"), "staff": st, "notes": seq})
+        parts[-1]["rests"], parts[-1]["dots"] = rests, dots
+    return parts
+
+
+CHORD_RE = re.compile(r"^[A-G][#b\u266f\u266d]?(maj|min|dim|aug|sus|add|omit|no|alt|[mM+\u00b0\u00f8\u0394\u25b3^-]|[0-9]|[#b\u266f\u266d]|[()/,]|[A-G])*$")
+NORM = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u266f": "#", "\u266d": "b", "\u00a0": " "})
+
+
+def words(t):
+    out = []
+    for w in re.split(r"[\s\u2010-\u2015_-]+", t.translate(NORM)):
+        w = w.strip("-_.,;:!?\"()[]")
+        if w:
+            out.append(w)
+    return out
+
+
+def text_check(staves, texts, xml_path):
+    """Lyrics and chord symbols: what the reading holds against the words printed in the PDF."""
+    root = ET.parse(xml_path).getroot()
+    lyr, lyr_order = collections.Counter(), []
+    for t in root.iter("lyric"):
+        for w in words(t.findtext("text") or ""):
+            lyr[w] += 1
+            lyr_order.append(w)
+    roots_xml = []
+    for h in root.iter("harmony"):
+        r = h.find("root")
+        if r is not None:
+            a = int(float(r.findtext("root-alter") or 0))
+            roots_xml.append(r.findtext("root-step") + {1: "#", -1: "b", 0: ""}.get(a, "?"))
+    # which type style the lyrics are printed in
+    style = collections.Counter()
+    for t in texts:
+        ws = words(t["text"])
+        if ws and all(w in lyr for w in ws):
+            style[(t["font"], round(t.get("size", 0)))] += len(ws)
+    lyric_fonts = {k for k, v in style.items() if v >= max(3, 0.15 * sum(style.values()))} if style else set()
+    printed, chords = collections.Counter(), []
+    for t in texts:
+        tok = t["text"].translate(NORM).strip()
+        if (t["font"], round(t.get("size", 0))) not in lyric_fonts and tok in ("m", "maj", "sus", "dim", "aug", "add", "7", "9", "6", "11", "13", "5", "2", "4"):
+            continue  # the tail of a chord symbol printed as its own piece
+        if CHORD_RE.match(tok.replace(" ", "")) and (t["font"], round(t.get("size", 0))) not in lyric_fonts and staves:
+            cand = [i for i, s in enumerate(staves) if s["page"] == t["page"]]
+            if cand:
+                i = min(cand, key=lambda i: abs(staves[i]["ys"][0] - t["y"]) + (0 if staves[i]["ys"][0] > t["y"] else 3 * staves[i]["sp"]))
+                m = re.match(r"^[A-G][#b]?", tok)
+                chords.append((t["page"], i, t["x"], m.group(0)))
+                continue
+        for w in words(tok):
+            printed[w] += 1
+    chords.sort()
+    roots_pdf = [c[3] for c in chords]
+    missing = lyr - printed
+    # syllables printed as one word with no hyphen: "na na na" against "nanana"
+    left = collections.Counter({w.lower(): c for w, c in (printed - lyr).items()})
+    order = [w for w in lyr_order if missing[w] > 0]
+    i = 0
+    while i < len(order):
+        for j in range(min(len(order), i + 8), i + 1, -1):
+            joined = "".join(order[i:j]).lower()
+            if left[joined] > 0 and all(missing[w] > 0 for w in order[i:j]):
+                left[joined] -= 1
+                for w in order[i:j]:
+                    missing[w] -= 1
+                i = j - 1
+                break
+        i += 1
+    missing = +missing
+    out = {"lyric_words_reading": sum(lyr.values()), "lyrics_not_printed": sorted(missing.elements())[:30],
+           "printed_not_in_reading": sorted((printed - lyr).elements())[:80],
+           "chords_pdf": len(roots_pdf), "chords_reading": len(roots_xml), "chord_diffs": []}
+    sm = difflib.SequenceMatcher(None, roots_pdf, roots_xml, autojunk=False)
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op != "equal":
+            out["chord_diffs"].append({"pdf": roots_pdf[i1:i2], "reading": roots_xml[j1:j2], "after": roots_pdf[max(0, i1 - 3):i1]})
+    return out
+
+
+def name(n):
+    return f"{LETTERS[n['diat'] % 7]}{ {-2:'bb',-1:'b',0:'',1:'#',2:'##'}[n['alter']] }{n['diat'] // 7}"
+
+
+def tok(n, pitched=True):
+    if n["kind"].startswith("slash") or n["kind"] == "unpitched":
+        return n["kind"]
+    return f"{name(n)}:{n['kind']}"
+
+
+def compare(pdf_path, xml_path):
+    staves, glyphs, texts, fonts = read_pdf(pdf_path)
+    report = {"fonts": dict(fonts), "staves": len(staves), "problems": [], "diffs": [], "ok": False}
+    if not staves or not fonts:
+        report["problems"].append("No vector notation in this PDF (a scan or picture): the vector check does not apply.")
+        return report
+    per_staff = pdf_notes(staves, glyphs)
+    parts = xml_parts(xml_path)
+    S = len(parts)
+    live = [(s, d) for s, d in zip(staves, per_staff)]
+    if len(live) % S != 0:
+        report["problems"].append(f"The PDF has {len(live)} staves, which is not a multiple of the reading's {S} staff/staves per system. Hidden empty staves or a layout this check does not follow.")
+        return report
+    pdf_total = sum(len(d["notes"]) for _, d in live)
+    xml_total = sum(len(p["notes"]) for p in parts)
+    report.update({"pdf_notes": pdf_total, "xml_notes": xml_total, "systems": len(live) // S})
+    for k, part in enumerate(parts):
+        pdf_seq, where = [], []
+        for idx in range(k, len(live), S):
+            s, d = live[idx]
+            if d["skip"] and d["skip"] != "empty":
+                report["problems"].append(f"Staff {idx + 1}: {d['skip']}; not checked.")
+            for n in d["notes"]:
+                pdf_seq.append(n)
+                where.append((s["page"] + 1, idx // S + 1, round(n["x"]), n["measure"]))
+        a = [tok(n) for n in pdf_seq]
+        b = [tok(n) for n in part["notes"]]
+        sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+        for op, i1, i2, j1, j2 in sm.get_opcodes():
+            if op == "equal":
+                continue
+            # a tied note keeps the accidental of the note it is tied from, with no accidental drawn
+            if op == "replace" and i2 - i1 == j2 - j1 and all(
+                part["notes"][j1 + q]["tied"] and pdf_seq[i1 + q]["diat"] == part["notes"][j1 + q]["diat"] and pdf_seq[i1 + q]["kind"] == part["notes"][j1 + q]["kind"]
+                for q in range(i2 - i1)):
+                continue
+            # a grace note is drawn as a small note, whatever its written value
+            if op == "replace" and i2 - i1 == j2 - j1 and all(
+                part["notes"][j1 + q]["grace"] and pdf_seq[i1 + q]["small"] and pdf_seq[i1 + q]["diat"] == part["notes"][j1 + q]["diat"]
+                and pdf_seq[i1 + q]["alter"] == part["notes"][j1 + q]["alter"] for q in range(i2 - i1)):
+                continue
+            report["diffs"].append({
+                "part": part["part"], "staff": part["staff"],
+                "pdf": a[i1:i2], "reading": b[j1:j2],
+                "reading_measure": part["notes"][min(j1, len(part["notes"]) - 1)]["m"] if part["notes"] else None,
+                "pdf_at": {"page": where[min(i1, len(where) - 1)][0], "system": where[min(i1, len(where) - 1)][1], "x": where[min(i1, len(where) - 1)][2]} if where else None,
+            })
+    pdf_rests = collections.Counter(r for _, d in live for r in d["rests"])
+    xml_rests = collections.Counter()
+    for p in parts:
+        xml_rests.update(p.get("rests", {}))
+    pdf_dots = sum(d["dots"] for _, d in live)
+    xml_dots = sum(p.get("dots", 0) for p in parts)
+    report["rests"] = {"pdf": dict(pdf_rests), "reading": dict(xml_rests)}
+    report["dots"] = {"pdf": pdf_dots, "reading": xml_dots}
+    soft = []
+    for r in set(pdf_rests) | set(xml_rests):
+        if r != "whole" and pdf_rests[r] != xml_rests[r]:
+            soft.append(f"{r} rests: {pdf_rests[r]} drawn, {xml_rests[r]} in the reading")
+    if pdf_dots != xml_dots:
+        soft.append(f"augmentation dots: {pdf_dots} drawn, {xml_dots} in the reading")
+    report["rhythm_flags"] = soft
+    report["text"] = tc = text_check(staves, texts, xml_path)
+    report["ok"] = not report["diffs"] and not report["problems"] and not soft and not tc["lyrics_not_printed"] and not tc["chord_diffs"]
+    return report
+
+
+if __name__ == "__main__":
+    r = compare(sys.argv[1], sys.argv[2])
+    if "--json" in sys.argv:
+        json.dump(r, open(sys.argv[sys.argv.index("--json") + 1], "w"), indent=1)
+    print(("PASS" if r["ok"] else "CHECK"), {k: r[k] for k in ("staves", "systems", "pdf_notes", "xml_notes") if k in r}, "fonts", r["fonts"])
+    for p in r["problems"]:
+        print("  problem:", p)
+    for f in r.get("rhythm_flags", []):
+        print("  rhythm:", f)
+    for d in r["diffs"][:40]:
+        print(f"  m{d['reading_measure']} {d['part']}/{d['staff']}: PDF {d['pdf']} vs reading {d['reading']}  at {d['pdf_at']}")
+    if "text" in r:
+        t = r["text"]
+        print(f"  text: {t['lyric_words_reading']} lyric words in the reading; chords {t['chords_pdf']} printed, {t['chords_reading']} in the reading")
+        if t["lyrics_not_printed"]:
+            print("  lyric words in the reading that are not printed:", t["lyrics_not_printed"])
+        for c in t["chord_diffs"][:15]:
+            print(f"  chords: PDF {c['pdf']} vs reading {c['reading']} (after {c['after']})")
+        print("  printed words the reading does not hold as lyrics (titles, credits, directions are expected here):", " ".join(t["printed_not_in_reading"]))
+    if len(r["diffs"]) > 40:
+        print(f"  ... {len(r['diffs'])} differences in all")
