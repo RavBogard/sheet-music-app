@@ -26,6 +26,15 @@ CSYM = {0xED60: -1, 0xED62: 1}  # the flat and sharp made for chord symbols
 LETTERS = "CDEFGAB"
 
 
+# Sibelius draws with its own fonts (Opus, Reprise, Inkpen, Helsinki), which share one older layout.
+SIB = {0x153: 0xE0A4, 0x2D9: 0xE0A3, 0x77: 0xE0A2, 0x26: 0xE050, 0x56: 0xE052, 0x3F: 0xE062, 0x42: 0xE05C,
+       0x62: 0xE260, 0x6E: 0xE261, 0x23: 0xE262, 0x6A: 0xE240, 0x4A: 0xE241, 0x72: 0xE242, 0x52: 0xE243,
+       0xBF: 0xE0A9, 0x152: 0xE4E5, 0x2030: 0xE4E6, 0x2248: 0xE4E7, 0xD3: 0xE4E4, 0x2211: 0xE4E3, 0x6B: 0xE1E7}
+SIB_SPECIAL = {0x2122: (0xE1E7, 1.0), 0x65: (0xE0A4, 0.7), 0x45: (0xE0A3, 0.7), 0x25: (0xE0A2, 0.7)}
+SIB_CHORD = str.maketrans({"‹": "m", "¨": "b", "©": "#", "º": "dim", "µ": "maj", "Ø": "m7b5"})  # the dot; cue-size heads
+SIB_FONT = re.compile(r"^(Opus|Reprise|Inkpen2?|Helsinki)(Special)?(Std)?$")
+
+
 def read_pdf(path):
     doc = pymupdf.open(path)
     staves, glyphs, texts, fonts = [], [], [], collections.Counter()
@@ -124,6 +133,14 @@ def read_pdf(path):
         for blk in page.get_text("rawdict")["blocks"]:
             for line in blk.get("lines", []):
                 for sp_ in line["spans"]:
+                    sib = SIB_FONT.match(sp_["font"])
+                    if sib:
+                        fonts[sp_["font"]] += len(sp_["chars"])
+                        for c in sp_["chars"]:
+                            hit = SIB_SPECIAL.get(ord(c["c"])) if sib.group(2) else (SIB.get(ord(c["c"])), 1.0)
+                            if hit and hit[0]:
+                                glyphs.append({"page": pno, "cp": hit[0], "x": c["origin"][0], "y": c["origin"][1], "size": sp_["size"] * hit[1]})
+                        continue
                     music = any(0xE000 <= ord(c["c"]) <= 0xF8FF for c in sp_["chars"])
                     if music and sp_["chars"] and sp_["chars"][0]["c"] in "ABCDEFG":
                         # a chord symbol whose tail ("sus", "maj7") is a single special glyph
@@ -136,6 +153,11 @@ def read_pdf(path):
                                 {"page": pno, "cp": ord(c["c"]), "x": c["origin"][0], "y": c["origin"][1], "size": sp_["size"]})
                     else:
                         t = "".join(c["c"] for c in sp_["chars"]).strip()
+                        if "Chords" in sp_["font"]:
+                            t = t.translate(SIB_CHORD)  # Sibelius's chord font has its own signs for minor, flat and sharp
+                            mm = re.match(r"^([A-G][b#]?)(.*?)(/[A-G][b#]?)?$", t)
+                            if mm:  # only the root and bass are compared; the font's other signs are dropped
+                                t = mm.group(1) + ("m" if mm.group(2).startswith("m") and not mm.group(2).startswith("maj") else "") + (mm.group(3) or "")
                         if t:
                             texts.append({"page": pno, "font": sp_["font"], "size": sp_["size"], "text": t, "x": sp_["bbox"][0], "y": sp_["origin"][1]})
     read_pdf.stems, read_pdf.beams, read_pdf.text_acc = stems, beams, text_acc
@@ -234,12 +256,15 @@ def pdf_notes(staves, glyphs):
             elif cp in RESTS:
                 rests.append(RESTS[cp])
             elif cp == DOT:
-                dots += 1
+                if not any(o is not g and o["cp"] == DOT and abs(o["x"] - g["x"]) < 0.6 and 0.6 * s["sp"] < abs(o["y"] - g["y"]) < 1.4 * s["sp"] for o in mine) \
+                        or not (any(abs(b - g["x"]) < 2.2 * s["sp"] for b in s["bounds"]) and abs(g["y"] - s["ys"][2]) < 0.8 * s["sp"]):
+                    dots += 1
         # chords: heads sharing a stem sit within about one notehead of each other
         notes.sort(key=lambda n: n["x"])
-        cluster, seq, last_x = 0, [], None
+        cluster, seq, last_x, prev_small = 0, [], None, False
         for n in notes:
-            gap = (0.9 if n["small"] else 1.35) * s["sp"]  # small notes sit closer together
+            gap = (0.9 if n["small"] or prev_small else 1.35) * s["sp"]
+            prev_small = n["small"]  # small notes sit closer together
             if last_x is not None and n["x"] - last_x > gap:
                 cluster += 1
             last_x = n["x"] if last_x is None or n["x"] - last_x > gap else last_x
@@ -415,6 +440,13 @@ def text_check(staves, texts, xml_path):
         pieces = split_into(joined, collections.Counter(miss_low))
         if not pieces or len(pieces) < 2:
             pieces = split_into(joined, collections.Counter(full))
+        if not pieces or len(pieces) < 2:
+            # "nu,vet": two words printed touching, with punctuation between them
+            bare = re.sub(r"[^\w']", "", joined)
+            strip = lambda c: collections.Counter({re.sub(r"[^\w']", "", w): n for w, n in c.items()})
+            got = split_into(bare, strip(miss_low)) if bare != joined else None
+            if got and len(got) > 1:
+                pieces = [next(w for w in miss_low if re.sub(r"[^\w']", "", w) == g) for g in got]
         if pieces and len(pieces) > 1:
             for p in pieces:
                 for w in list(missing):
@@ -425,6 +457,12 @@ def text_check(staves, texts, xml_path):
     out = {"lyric_words_reading": sum(lyr.values()), "lyrics_not_printed": sorted(missing.elements())[:30],
            "printed_not_in_reading": sorted((printed - lyr).elements())[:80],
            "chords_pdf": len(roots_pdf), "chords_reading": len(roots_xml), "chord_diffs": []}
+    if roots_pdf != roots_xml and re.search(r"[Cc]apo", open(xml_path, encoding="utf-8").read()):
+        # a capo chart prints two chord rows; they are compared as a set, since the rows interleave
+        cp_, cx_ = collections.Counter(roots_pdf), collections.Counter(roots_xml)
+        if not (cp_ - cx_) and sum((cx_ - cp_).values()) <= 1:
+            out["capo_rows"] = True
+            return out
     sm = difflib.SequenceMatcher(None, roots_pdf, roots_xml, autojunk=False)
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op != "equal":
