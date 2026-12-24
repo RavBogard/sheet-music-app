@@ -22,13 +22,14 @@ CLEF_REF = {"G": 4 * 7 + 4, "F": 3 * 7 + 3, "C": 4 * 7 + 0}  # diatonic number o
 ACC = {0xE260: -1, 0xE261: 0, 0xE262: 1, 0xE263: 2, 0xE264: -2}
 RESTS = {0xE4E2: "breve", 0xE4E3: "whole", 0xE4E4: "half", 0xE4E5: "quarter", 0xE4E6: "eighth", 0xE4E7: "16th", 0xE4E8: "32nd", 0xE4E9: "64th"}
 DOT = 0xE1E7
+CSYM = {0xED60: -1, 0xED62: 1}  # the flat and sharp made for chord symbols
 LETTERS = "CDEFGAB"
 
 
 def read_pdf(path):
     doc = pymupdf.open(path)
     staves, glyphs, texts, fonts = [], [], [], collections.Counter()
-    stems, beams = [], []
+    stems, beams, text_acc = [], [], []
     for pno, page in enumerate(doc):
         segs = collections.defaultdict(list)
         verts = []
@@ -53,29 +54,57 @@ def read_pdf(path):
                     stems.append({"page": pno, "x": (a.x + b.x) / 2, "y0": min(a.y, b.y), "y1": max(a.y, b.y)})
                 if abs(a.y - b.y) < 0.2 and abs(a.x - b.x) > 12:
                     segs[round((a.y + b.y) / 2, 1)].append((min(a.x, b.x), max(a.x, b.x)))
-        ys = sorted(y for y, s in segs.items() if sum(b - a for a, b in s) > 150)
-        # merge ys closer than 0.25pt (rounding twins)
-        merged = []
-        for y in ys:
-            if merged and y - merged[-1] < 0.25:
-                segs[merged[-1]] += segs[y]
-            else:
-                merged.append(y)
-        i = 0
-        while i + 4 < len(merged):
-            five = merged[i:i + 5]
-            gaps = [five[k + 1] - five[k] for k in range(4)]
-            sp = sum(gaps) / 4
-            if 2.5 < sp < 14 and max(gaps) - min(gaps) < 0.35:
-                top = sorted(segs[five[0]])
-                x0, x1 = min(a for a, _ in top), max(b for _, b in top)
-                # a bar line is a vertical stroke that covers the staff from its top line to its bottom line
-                bars = sorted({round(x, 1) for x, y0, y1 in verts if y0 <= five[0] + 0.4 and y1 >= five[4] - 0.4 and x0 - 1 <= x <= x1 + 1})
-                bounds = [x0] + [b for b in bars if b > x0 + 2]
-                staves.append({"page": pno, "ys": five, "sp": sp, "x0": x0, "x1": x1, "bounds": bounds})
-                i += 5
-            else:
-                i += 1
+        def group(min_len, want_sp=None):
+            ys = sorted(y for y, sg in segs.items() if sum(q - p for p, q in sg) > min_len and y not in used)
+            merged = []
+            for y in ys:
+                if merged and y - merged[-1] < 0.25:
+                    segs[merged[-1]] += segs[y]
+                else:
+                    merged.append(y)
+            i = 0
+            while i + 4 < len(merged):
+                five = merged[i:i + 5]
+                gaps = [five[k + 1] - five[k] for k in range(4)]
+                sp = sum(gaps) / 4
+                ext = [(min(p for p, _ in segs[y]), max(q for _, q in segs[y])) for y in five]
+                same = max(e[0] for e in ext) - min(e[0] for e in ext) < 1.0 and max(e[1] for e in ext) - min(e[1] for e in ext) < 1.0
+                ok = 2.5 < sp < 14 and max(gaps) - min(gaps) < 0.35
+                if want_sp is not None:
+                    ok = ok and same and abs(sp - want_sp) < 0.2
+                if ok:
+                    x0, x1 = min(e[0] for e in ext), max(e[1] for e in ext)
+                    # a bar line is a vertical stroke that covers the staff from its top line to its bottom line
+                    bars = sorted({round(x, 1) for x, y0, y1 in verts if y0 <= five[0] + 0.4 and y1 >= five[4] - 0.4 and x0 - 1 <= x <= x1 + 1})
+                    staves.append({"page": pno, "ys": five, "sp": sp, "x0": x0, "x1": x1, "bounds": [x0] + [q for q in bars if q > x0 + 2]})
+                    used.update(five)
+                    i += 5
+                else:
+                    i += 1
+        used = set()
+        n0 = len(staves)
+        group(150)
+        if len(staves) > n0:
+            # a short last system (one or two bars) has the same line spacing as the others
+            sp = sorted(st["sp"] for st in staves[n0:])[(len(staves) - n0) // 2]
+            # staves the first pass missed: a short last system, or one with other long lines lying between its lines
+            rest = sorted(y for y, sg in segs.items() if sum(q - p for p, q in sg) > 25 and y not in used)
+            ext = lambda y: (min(p for p, _ in segs[y]), max(q for _, q in segs[y]))
+            for y in rest:
+                if y in used:
+                    continue
+                five = [y]
+                for k in range(1, 5):
+                    c = [z for z in rest if z not in used and abs(z - (y + k * sp)) < 0.3 and abs(ext(z)[0] - ext(y)[0]) < 1 and abs(ext(z)[1] - ext(y)[1]) < 1]
+                    if not c:
+                        break
+                    five.append(min(c, key=lambda z: abs(z - (y + k * sp))))
+                if len(five) == 5 and not any(abs(y - u) < 0.25 for u in used):
+                    x0, x1 = ext(y)
+                    bars = sorted({round(x, 1) for x, y0, y1 in verts if y0 <= five[0] + 0.4 and y1 >= five[4] - 0.4 and x0 - 1 <= x <= x1 + 1})
+                    staves.append({"page": pno, "ys": five, "sp": sp, "x0": x0, "x1": x1, "bounds": [x0] + [q for q in bars if q > x0 + 2]})
+                    used.update(five)
+        staves[n0:] = sorted(staves[n0:], key=lambda st: st["ys"][0])
         for blk in page.get_text("rawdict")["blocks"]:
             for line in blk.get("lines", []):
                 for sp_ in line["spans"]:
@@ -87,12 +116,13 @@ def read_pdf(path):
                     if music:
                         fonts[sp_["font"]] += len(sp_["chars"])
                         for c in sp_["chars"]:
-                            glyphs.append({"page": pno, "cp": ord(c["c"]), "x": c["origin"][0], "y": c["origin"][1], "size": sp_["size"]})
+                            (text_acc if (sp_["font"].endswith("Text") and ord(c["c"]) in ACC) or ord(c["c"]) in CSYM else glyphs).append(
+                                {"page": pno, "cp": ord(c["c"]), "x": c["origin"][0], "y": c["origin"][1], "size": sp_["size"]})
                     else:
                         t = "".join(c["c"] for c in sp_["chars"]).strip()
                         if t:
                             texts.append({"page": pno, "font": sp_["font"], "size": sp_["size"], "text": t, "x": sp_["bbox"][0], "y": sp_["origin"][1]})
-    read_pdf.stems, read_pdf.beams = stems, beams
+    read_pdf.stems, read_pdf.beams, read_pdf.text_acc = stems, beams, text_acc
     return staves, glyphs, texts, fonts
 
 
@@ -295,16 +325,33 @@ def text_check(staves, texts, xml_path):
             style[(t["font"], round(t.get("size", 0)))] += len(ws)
     lyric_fonts = {k for k, v in style.items() if v >= max(3, 0.15 * sum(style.values()))} if style else set()
     printed, chords = collections.Counter(), []
+    # position is used only when no chord can be told from the lyrics by its type style
+    by_style = sum(1 for t in texts if CHORD_RE.match(t["text"].translate(NORM).strip().replace(" ", ""))
+                   and (t["font"], round(t.get("size", 0))) not in lyric_fonts)
+    use_pos = bool(roots_xml) and by_style < max(1, len(roots_xml) // 4)
     for t in texts:
         tok = t["text"].translate(NORM).strip()
         if (t["font"], round(t.get("size", 0))) not in lyric_fonts and tok in ("m", "maj", "sus", "dim", "aug", "add", "7", "9", "6", "11", "13", "5", "2", "4"):
             continue  # the tail of a chord symbol printed as its own piece
-        if CHORD_RE.match(tok.replace(" ", "")) and (t["font"], round(t.get("size", 0))) not in lyric_fonts and staves:
+        above = False
+        if use_pos and staves and CHORD_RE.match(tok.replace(" ", "")):
+            # where chords and lyrics share one type style, a chord is the one printed just above a staff
+            below = [st["ys"][0] - t["y"] for st in staves if st["page"] == t["page"] and st["ys"][0] > t["y"]]
+            over = [t["y"] - st["ys"][4] for st in staves if st["page"] == t["page"] and st["ys"][4] < t["y"]]
+            above = bool(below) and min(below) < 8 * staves[0]["sp"] and (not over or min(below) < min(over))
+        if CHORD_RE.match(tok.replace(" ", "")) and ((t["font"], round(t.get("size", 0))) not in lyric_fonts or above) and staves:
             cand = [i for i, s in enumerate(staves) if s["page"] == t["page"]]
             if cand:
                 i = min(cand, key=lambda i: abs(staves[i]["ys"][0] - t["y"]) + (0 if staves[i]["ys"][0] > t["y"] else 3 * staves[i]["sp"]))
                 m = re.match(r"^[A-G][#b]?", tok)
-                chords.append((t["page"], i, t["x"], m.group(0), tok, (t["font"], round(t.get("size", 0)))))
+                rt = m.group(0)
+                if len(rt) == 1 and len(tok) == 1:
+                    # a sharp or flat set as its own glyph right after the letter
+                    for g in read_pdf.text_acc:
+                        if g["page"] == t["page"] and abs(g["y"] - t["y"]) < 8 and 0 < g["x"] - t["x"] < 14 and {**ACC, **CSYM}[g["cp"]] in (1, -1):
+                            rt += "#" if {**ACC, **CSYM}[g["cp"]] == 1 else "b"
+                            break
+                chords.append((t["page"], i, t["x"], rt, tok, (t["font"], round(t.get("size", 0)))))
                 continue
         for w in words(tok):
             printed[w] += 1
@@ -339,15 +386,22 @@ def text_check(staves, texts, xml_path):
                     return [piece] + rest
                 pool[piece] += 1
         return None
-    low = collections.defaultdict(list)
-    for w in missing.elements():
-        low[w.lower()].append(w)
+    full = collections.Counter(w.lower() for w in lyr.elements())
     for joined in sorted(left.elements(), key=len, reverse=True):
-        pool = collections.Counter({k: len(v) for k, v in low.items()})
-        pieces = split_into(joined, pool)
+        miss_low = collections.Counter()
+        for w, c in missing.items():
+            if c > 0:
+                miss_low[w.lower()] += c
+        # first from the words still unaccounted for; failing that, from any lyric word
+        pieces = split_into(joined, collections.Counter(miss_low))
+        if not pieces or len(pieces) < 2:
+            pieces = split_into(joined, collections.Counter(full))
         if pieces and len(pieces) > 1:
             for p in pieces:
-                missing[low[p].pop()] -= 1
+                for w in list(missing):
+                    if missing[w] > 0 and w.lower() == p:
+                        missing[w] -= 1
+                        break
     missing = +missing
     out = {"lyric_words_reading": sum(lyr.values()), "lyrics_not_printed": sorted(missing.elements())[:30],
            "printed_not_in_reading": sorted((printed - lyr).elements())[:80],
