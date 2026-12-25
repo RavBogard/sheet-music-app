@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 import pymupdf
 
 HEADS = {0xE0A0: "whole", 0xE0A2: "whole", 0xE0A3: "half", 0xE0A4: "black", 0xE0A9: "x", 0xE0A8: "x", 0xE0A7: "x",
-         0xE100: "slash", 0xE101: "slash", 0xE102: "slashwhole", 0xE103: "slashhalf", 0xE0DB: "black", 0xE0D9: "half",
+         0xE100: "slash", 0xE101: "slash", 0xE102: "slashwhole", 0xE103: "slashhalf", 0xE104: "diamond", 0xE0DB: "black", 0xE0D9: "half",
          0xE0FA: "whole", 0xE0FB: "half", 0xE0FC: "black",  # parenthesised / other shapes are close enough
          0xE0BE: "black", 0xE0BD: "half", 0xE0AF: "black", 0xE0B0: "black"}
 CLEFS = {0xE050: ("G", 0), 0xE052: ("G", -7), 0xE053: ("G", 7), 0xE051: ("G", -14), 0xE054: ("G", 14),
@@ -30,15 +30,18 @@ LETTERS = "CDEFGAB"
 SIB = {0x153: 0xE0A4, 0x2D9: 0xE0A3, 0x77: 0xE0A2, 0x26: 0xE050, 0x56: 0xE052, 0x3F: 0xE062, 0x42: 0xE05C,
        0x62: 0xE260, 0x6E: 0xE261, 0x23: 0xE262, 0x6A: 0xE240, 0x4A: 0xE241, 0x72: 0xE242, 0x52: 0xE243,
        0xBF: 0xE0A9, 0x152: 0xE4E5, 0x2030: 0xE4E6, 0x2248: 0xE4E7, 0xD3: 0xE4E4, 0x2211: 0xE4E3, 0x6B: 0xE1E7}
-SIB_SPECIAL = {0x2122: (0xE1E7, 1.0), 0x65: (0xE0A4, 0.7), 0x45: (0xE0A3, 0.7), 0x25: (0xE0A2, 0.7)}
+SIB_SPECIAL = {0x2122: (0xE1E7, 1.0), 0x65: (0xE0A4, 0.7), 0x45: (0xE0A3, 0.7), 0x25: (0xE0A2, 0.7),
+               0x56: (0xE101, 1.0), 0x2B: (0xE104, 1.0)}  # a rhythm slash; an open diamond (a half or whole slash)
 SIB_CHORD = str.maketrans({"‹": "m", "¨": "b", "©": "#", "º": "dim", "µ": "maj", "Ø": "m7b5"})  # the dot; cue-size heads
-SIB_FONT = re.compile(r"^(Opus|Reprise|Inkpen2?|Helsinki)(Special)?(Std)?$")
+SIB.update({0xCF: 0xE0A4, 0xFA: 0xE0A3, 0xCE: 0xE4E5, 0xE4: 0xE4E6, 0xC5: 0xE4E7, 0xEE: 0xE4E4, 0xB7: 0xE4E3})  # the same signs as raw bytes
+# Finale's older fonts (Maestro, Petrucci, Jazz, Broadway Copyist) use the same layout
+SIB_FONT = re.compile(r"^(?:[A-Z]{6}\+)?(Opus|Reprise|Inkpen2?|Helsinki|Maestro|Petrucci|Jazz|BroadwayCopyist)(Special)?(Std)?$")
 
 
 def read_pdf(path):
     doc = pymupdf.open(path)
     staves, glyphs, texts, fonts = [], [], [], collections.Counter()
-    stems, beams, text_acc = [], [], []
+    stems, beams, text_acc, eights = [], [], [], []
     for pno, page in enumerate(doc):
         segs = collections.defaultdict(list)
         verts = []
@@ -105,9 +108,10 @@ def read_pdf(path):
         used = set()
         n0 = len(staves)
         group(150)
-        if len(staves) > n0:
-            # a short last system (one or two bars) has the same line spacing as the others
-            sp = sorted(st["sp"] for st in staves[n0:])[(len(staves) - n0) // 2]
+        if staves:
+            # a short last system (one or two bars) has the same line spacing as the others, even alone on its page
+            pool = staves[n0:] or staves
+            sp = sorted(st["sp"] for st in pool)[len(pool) // 2]
             # staves the first pass missed: a short last system, or one with other long lines lying between its lines
             rest = sorted(y for y, sg in segs.items() if sum(q - p for p, q in sg) > 25 and y not in used)
             ext = lambda y: (min(p for p, _ in segs[y]), max(q for _, q in segs[y]))
@@ -137,7 +141,12 @@ def read_pdf(path):
                     if sib:
                         fonts[sp_["font"]] += len(sp_["chars"])
                         for c in sp_["chars"]:
+                            if sib.group(2) and ord(c["c"]) == 0x2039:
+                                eights.append((pno, c["origin"][0], c["origin"][1]))
                             hit = SIB_SPECIAL.get(ord(c["c"])) if sib.group(2) else (SIB.get(ord(c["c"])), 1.0)
+                            if not sib.group(2) and sib.group(1) in ("Maestro", "Petrucci", "Jazz", "BroadwayCopyist"):
+                                # in Finale's fonts the full stop is the note dot, and Jazz draws a rhythm slash as a quote mark
+                                hit = {0x2E: (DOT, 1.0), 0x2019: (0xE101, 1.0)}.get(ord(c["c"]), hit)
                             if hit and hit[0]:
                                 glyphs.append({"page": pno, "cp": hit[0], "x": c["origin"][0], "y": c["origin"][1], "size": sp_["size"] * hit[1]})
                         continue
@@ -152,14 +161,44 @@ def read_pdf(path):
                             (text_acc if (sp_["font"].endswith("Text") and ord(c["c"]) in ACC) or ord(c["c"]) in CSYM else glyphs).append(
                                 {"page": pno, "cp": ord(c["c"]), "x": c["origin"][0], "y": c["origin"][1], "size": sp_["size"]})
                     else:
-                        t = "".join(c["c"] for c in sp_["chars"]).strip()
-                        if "Chords" in sp_["font"]:
-                            t = t.translate(SIB_CHORD)  # Sibelius's chord font has its own signs for minor, flat and sharp
-                            mm = re.match(r"^([A-G][b#]?)(.*?)(/[A-G][b#]?)?$", t)
-                            if mm:  # only the root and bass are compared; the font's other signs are dropped
-                                t = mm.group(1) + ("m" if mm.group(2).startswith("m") and not mm.group(2).startswith("maj") else "") + (mm.group(3) or "")
+                        sibc = "Chords" in sp_["font"]
+                        def clean(t):
+                            t = t.strip()
+                            if sibc:
+                                t = t.translate(SIB_CHORD)  # Sibelius's chord font has its own signs for minor, flat and sharp
+                                mm = re.match(r"^([A-G][b#]?)(.*?)(/[A-G][b#]?)?$", t)
+                                if mm:  # only the root and bass are compared; the font's other signs are dropped
+                                    t = mm.group(1) + ("m" if mm.group(2).startswith("m") and not mm.group(2).startswith("maj") else "") + (mm.group(3) or "")
+                            if len(t) > 2 and t[0] == "(" and t[-1] == ")" and CHORD_RE.match(t[1:-1].translate(NORM)):
+                                t = t[1:-1]  # a chord printed in brackets
+                            return t
+                        # several chord symbols can arrive as one run of text, with or without a space between them
+                        runs, cur = [], []
+                        for c in sp_["chars"]:
+                            if c["c"].isspace():
+                                if cur:
+                                    runs.append(cur)
+                                cur = []
+                                continue
+                            if cur and c["c"] in "ABCDEFG" and cur[-1]["c"] not in "/(" :
+                                runs.append(cur)
+                                cur = []
+                            cur.append(c)
+                        if cur:
+                            runs.append(cur)
+                        pieces = [(clean("".join(c["c"] for c in r)), r[0]["origin"][0]) for r in runs]
+                        if len(pieces) > 1 and all(CHORD_RE.match(p.translate(NORM)) for p, _ in pieces):
+                            for p, x in pieces:
+                                texts.append({"page": pno, "font": sp_["font"], "size": sp_["size"], "text": p, "x": x, "y": sp_["origin"][1]})
+                            continue
+                        t = clean("".join(c["c"] for c in sp_["chars"]))
                         if t:
                             texts.append({"page": pno, "font": sp_["font"], "size": sp_["size"], "text": t, "x": sp_["bbox"][0], "y": sp_["origin"][1]})
+    for pno, ex, ey in eights:
+        # a small 8 printed under a G clef: the staff sounds an octave lower
+        for g in glyphs:
+            if g["page"] == pno and g["cp"] == 0xE050 and abs(g["x"] - ex) < 10 and 6 < ey - g["y"] < 30:
+                g["cp"] = 0xE052
     read_pdf.stems, read_pdf.beams, read_pdf.text_acc = stems, beams, text_acc
     return staves, glyphs, texts, fonts
 
@@ -227,6 +266,9 @@ def pdf_notes(staves, glyphs):
             elif cp in ACC:
                 p = pos(g["y"])
                 owner = [h for h in heads if 0 < h["x"] - g["x"] < 3.2 * s["sp"] and pos(h["y"]) == p]
+                if owner and g["x"] < first_note_x and min(h["x"] for h in owner) - g["x"] > 2.3 * s["sp"] \
+                        and not any(o["cp"] in ACC and g["x"] < o["x"] < first_note_x for o in mine):
+                    owner = []  # before the first note and well clear of it: the key signature, not that note's accidental
                 if owner and g["x"] > first_note_x - 3.2 * s["sp"] - 1:
                     g["_for"] = min(owner, key=lambda h: h["x"])
                     g["_for"].setdefault("_acc", ACC[cp])
@@ -251,6 +293,11 @@ def pdf_notes(staves, glyphs):
                 small = main is not None and g["size"] < main * 0.85
                 if kind == "black":
                     kind = LEVELS[min(beam_level(g, s["sp"], glyphs), 4)]
+                if kind == "diamond":
+                    stem = any(t["page"] == g["page"] and -0.4 * s["sp"] < t["x"] - g["x"] < 1.7 * s["sp"]
+                               and t["y0"] - s["sp"] < g["y"] < t["y1"] + s["sp"] and t["y1"] - t["y0"] > 2 * s["sp"]
+                               and not any(abs(t["x"] - b) < 0.6 for b in s["bounds"]) for t in read_pdf.stems)
+                    kind = "slashhalf" if stem else "slashwhole"
                 notes.append({"x": g["x"], "diat": diat, "alter": alter, "kind": kind, "small": small,
                               "measure": m, "explicit": "_acc" in g})
             elif cp in RESTS:
@@ -282,11 +329,17 @@ def xml_parts(path):
         streams = collections.defaultdict(list)
         rests, dots = collections.Counter(), 0
         div = 1
+        shift = {}
         for mi, m in enumerate(part.findall("measure")):
             t = 0
             prev = 0
             gk = 0
             for el in m:
+                if el.tag == "direction":
+                    for o in el.iter("octave-shift"):
+                        st_ = int(el.findtext("staff") or 1)
+                        step_ = 7 * (int(o.get("size") or 8) // 7)
+                        shift[st_] = {"down": step_, "up": -step_}.get(o.get("type"), 0)
                 if el.tag == "attributes":
                     if el.findtext("divisions"):
                         div = int(el.findtext("divisions"))
@@ -317,7 +370,9 @@ def xml_parts(path):
                             diat = int(p.findtext("octave")) * 7 + LETTERS.index(p.findtext("step"))
                             alter = int(float(p.findtext("alter") or 0))
                             kind = "grace" if grace else "whole" if typ in ("whole", "breve") else typ or "quarter"
-                        if "slash" in head:
+                        if p is not None and shift.get(staff):
+                            diat -= shift[staff]  # under an 8va line the page shows the note an octave away from its sound
+                        if "slash" in head or head == "diamond":
                             kind = "slashwhole" if typ == "whole" else "slashhalf" if typ == "half" else "slash"
                         elif head in ("x", "cross"):
                             kind = "x"
@@ -334,8 +389,9 @@ def xml_parts(path):
     return parts
 
 
-CHORD_RE = re.compile(r"^[A-G][#b\u266f\u266d]?(maj|Maj|MAJ|min|Min|dim|aug|sus|add|omit|no|alt|[mM+\u00b0\u00f8\u0394\u25b3^-]|[0-9]|[#b\u266f\u266d]|[()/,]|[A-G])*$")
-NORM = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u266f": "#", "\u266d": "b", "\u00a0": " "})
+CHORD_RE = re.compile(r"^[A-G][#b\u266f\u266d]?(maj|Maj|MAJ|min|Min|dim|aug|sus|add|omit|no|alt|[mM+\u00b0\u00f8\u0394\u25b3^-]|[0-9]|[#b\u266f\u266d]|[(),]|/[A-G][#b\u266f\u266d]?|/(?=[0-9]))*$")
+NORM = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u266f": "#", "\u266d": "b", "\u00a0": " ",
+                      "\ufb01": "fi", "\ufb02": "fl", "\ufb00": "ff", "\ufb03": "ffi", "\ufb04": "ffl"})
 
 
 def words(t):
@@ -358,7 +414,7 @@ def text_check(staves, texts, xml_path):
     roots_xml = []
     for h in root.iter("harmony"):
         r = h.find("root")
-        if r is not None and (h.findtext("kind") or "") != "none":  # "N.C." has no root
+        if r is not None and (h.findtext("kind") or "") != "none" and r.find("root-step").get("text") != "":  # "N.C." has no root; "/G" alone prints no root
             a = int(float(r.findtext("root-alter") or 0))
             roots_xml.append(r.findtext("root-step") + {1: "#", -1: "b", 0: ""}.get(a, "?"))
     # which type style the lyrics are printed in
@@ -366,16 +422,20 @@ def text_check(staves, texts, xml_path):
     for t in texts:
         ws = words(t["text"])
         if ws and all(w in lyr for w in ws) and not CHORD_RE.match(t["text"].translate(NORM).replace(" ", "")):
-            style[(t["font"], round(t.get("size", 0)))] += len(ws)
+            style[(t["font"], round(t.get("size", 0) * 2) / 2)] += len(ws)
     lyric_fonts = {k for k, v in style.items() if v >= max(3, 0.15 * sum(style.values()))} if style else set()
     printed, chords = collections.Counter(), []
+    sysno, n_ = [], -1
+    for st in staves:
+        n_ += 0 if st.get("joined") and sysno else 1
+        sysno.append(n_)
     # position is used only when no chord can be told from the lyrics by its type style
     by_style = sum(1 for t in texts if CHORD_RE.match(t["text"].translate(NORM).strip().replace(" ", ""))
-                   and (t["font"], round(t.get("size", 0))) not in lyric_fonts)
+                   and (t["font"], round(t.get("size", 0) * 2) / 2) not in lyric_fonts)
     use_pos = bool(roots_xml) and by_style < max(1, len(roots_xml) // 4)
     for t in texts:
         tok = t["text"].translate(NORM).strip()
-        if (t["font"], round(t.get("size", 0))) not in lyric_fonts and tok in ("m", "maj", "sus", "dim", "aug", "add", "7", "9", "6", "11", "13", "5", "2", "4"):
+        if (t["font"], round(t.get("size", 0) * 2) / 2) not in lyric_fonts and tok in ("m", "maj", "sus", "dim", "aug", "add", "7", "9", "6", "11", "13", "5", "2", "4"):
             continue  # the tail of a chord symbol printed as its own piece
         above = False
         if use_pos and staves and CHORD_RE.match(tok.replace(" ", "")):
@@ -383,10 +443,14 @@ def text_check(staves, texts, xml_path):
             below = [st["ys"][0] - t["y"] for st in staves if st["page"] == t["page"] and st["ys"][0] > t["y"]]
             over = [t["y"] - st["ys"][4] for st in staves if st["page"] == t["page"] and st["ys"][4] < t["y"]]
             above = bool(below) and min(below) < 8 * staves[0]["sp"] and (not over or min(below) < min(over))
-        if CHORD_RE.match(tok.replace(" ", "")) and ((t["font"], round(t.get("size", 0))) not in lyric_fonts or above) and staves:
+        if CHORD_RE.match(tok.replace(" ", "")) and ((t["font"], round(t.get("size", 0) * 2) / 2) not in lyric_fonts or above) and staves:
             cand = [i for i, s in enumerate(staves) if s["page"] == t["page"]]
             if cand:
                 i = min(cand, key=lambda i: abs(staves[i]["ys"][0] - t["y"]) + (0 if staves[i]["ys"][0] > t["y"] else 3 * staves[i]["sp"]))
+                if any(st["page"] == t["page"] and t["x"] < st["x0"] - 2 and st["ys"][0] - st["sp"] < t["y"] < st["ys"][4] + 2 * st["sp"] for st in staves):
+                    for w in words(tok):
+                        printed[w] += 1
+                    continue  # a letter beside the staff names the voice (S, A, T, B, C for cantor): not a chord
                 m = re.match(r"^[A-G][#b]?", tok)
                 rt = m.group(0)
                 if len(rt) == 1 and len(tok) == 1:
@@ -395,7 +459,7 @@ def text_check(staves, texts, xml_path):
                         if g["page"] == t["page"] and abs(g["y"] - t["y"]) < 8 and 0 < g["x"] - t["x"] < 14 and {**ACC, **CSYM}[g["cp"]] in (1, -1):
                             rt += "#" if {**ACC, **CSYM}[g["cp"]] == 1 else "b"
                             break
-                chords.append((t["page"], i, t["x"], rt, tok, (t["font"], round(t.get("size", 0)))))
+                chords.append((t["page"], sysno[i], t["x"], rt, tok, (t["font"], round(t.get("size", 0) * 2) / 2)))
                 continue
         for w in words(tok):
             printed[w] += 1
@@ -404,14 +468,14 @@ def text_check(staves, texts, xml_path):
     main_style = collections.Counter(c[5] for c in chords).most_common(1)
     for r in root.iter("rehearsal"):
         txt = (r.text or "").strip()
-        hit = [c for c in chords if c[4] == txt and main_style and c[5] != main_style[0][0]] or [c for c in chords if c[4] == txt]
-        if hit:
+        hit = [c for c in chords if c[4] == txt and main_style and c[5] != main_style[0][0]] or sorted((c for c in chords if c[4] == txt), key=lambda c: c[2])[:1]
+        if hit and len(chords) > len(roots_xml):
             chords.remove(hit[0])
     # a part label such as "C" or "Bb" at the top of the page is not a chord
     for el in list(root.iter("part-name")) + list(root.iter("credit-words")):
         txt = (el.text or "").strip()
-        hit = [c for c in chords if c[4] == txt]
-        if hit and len(chords) > sum(1 for _ in root.iter("harmony")):
+        hit = [c for c in chords if c[4] in (txt, txt.strip("()"))]
+        if hit and len(chords) > len(roots_xml):
             chords.remove(hit[0])
     roots_pdf = [c[3] for c in chords]
     missing = lyr - printed
@@ -463,6 +527,12 @@ def text_check(staves, texts, xml_path):
         if not (cp_ - cx_) and sum((cx_ - cp_).values()) <= 1:
             out["capo_rows"] = True
             return out
+        # or the reading holds one row as chords and the capo row as plain words: the rows differ in type style
+        for sty_ in {c[5] for c in chords}:
+            if [c[3] for c in chords if c[5] == sty_] == roots_xml:
+                out["capo_rows"] = True
+                out["chords_pdf"] = len(roots_xml)
+                return out
     sm = difflib.SequenceMatcher(None, roots_pdf, roots_xml, autojunk=False)
     for op, i1, i2, j1, j2 in sm.get_opcodes():
         if op != "equal":
@@ -546,15 +616,13 @@ def compare(pdf_path, xml_path):
             # the same notes in another order: two voices starting together
             if sorted(a[i1:i2]) == sorted(b[j1:j2]):
                 continue
-            # a tied note keeps the accidental of the note it is tied from, with no accidental drawn
-            if op == "replace" and i2 - i1 == j2 - j1 and all(
-                part["notes"][j1 + q]["tied"] and pdf_seq[i1 + q]["diat"] == part["notes"][j1 + q]["diat"] and pdf_seq[i1 + q]["kind"] == part["notes"][j1 + q]["kind"]
-                for q in range(i2 - i1)):
-                continue
+            # a tied note keeps the accidental of the note it is tied from, with no accidental drawn;
             # a grace note is drawn as a small note, whatever its written value
-            if op == "replace" and i2 - i1 == j2 - j1 and all(
-                part["notes"][j1 + q]["grace"] and pdf_seq[i1 + q]["small"] and pdf_seq[i1 + q]["diat"] == part["notes"][j1 + q]["diat"]
-                and pdf_seq[i1 + q]["alter"] == part["notes"][j1 + q]["alter"] for q in range(i2 - i1)):
+            def same(q):
+                x, y = pdf_seq[i1 + q], part["notes"][j1 + q]
+                return a[i1 + q] == b[j1 + q] or (y["tied"] and x["diat"] == y["diat"] and x["kind"] == y["kind"]) \
+                    or (y["grace"] and x["small"] and x["diat"] == y["diat"] and x["alter"] == y["alter"])
+            if op == "replace" and i2 - i1 == j2 - j1 and all(same(q) for q in range(i2 - i1)):
                 continue
             report["diffs"].append({
                 "part": part["part"], "staff": part["staff"],

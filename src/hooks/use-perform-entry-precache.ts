@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react"
 import { prefetchSetlistPDFs } from "@/lib/prefetch"
 import { logger } from "@/lib/logger"
+import { useLibraryStore } from "@/lib/library-store"
 import type { ChartVersions } from "@/lib/offline/chart-version"
 
 /**
@@ -87,6 +88,21 @@ export function usePerformEntryPrecache(
                     logger.warn("[perform-entry-precache] precache failed:", e)
                 })
                 .finally(() => {
+                    // Then the chart sources, for live view without a connection.
+                    // After the PDFs, so it never competes with them.
+                    try {
+                        const withSource = new Set(
+                            useLibraryStore.getState().allFiles.filter((f) => f.hasSource === true).map((f) => f.id),
+                        )
+                        const sourceIds = ids.filter((id) => withSource.has(id))
+                        if (sourceIds.length > 0) {
+                            void import("@/lib/prefetch-sources")
+                                .then((m) => m.prefetchChartSources(sourceIds))
+                                .catch((e) => logger.warn("[perform-entry-precache] source precache failed:", e))
+                        }
+                    } catch (e) {
+                        logger.warn("[perform-entry-precache] source precache skipped:", e)
+                    }
                     if (cancelled) return
                     if (typeof window === "undefined") return
                     try {
