@@ -91,7 +91,8 @@ export function CreationWizard({ open, onOpenChange, prefilledDate }: CreationWi
         ? toDate(wizard.cloneSource.eventDate ?? wizard.cloneSource.date)
         : null
 
-    const showTemplateField = wizard.mode !== 'clone'
+    // The template list is all services and holidays, so a band is not offered it.
+    const showTemplateField = wizard.mode !== 'clone' && !hideLiturgical
     const showNameField = wizard.mode !== 'clone'
 
     return (

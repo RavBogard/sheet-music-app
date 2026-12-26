@@ -89,9 +89,9 @@ describe("a third tenant's library sections come from its config", () => {
         expect(defaultPickerCollection("testshul")).toBeNull()
     })
 
-    it("crc and BL core-section labels stay CRC Charts", () => {
+    it("crc's core section is CRC Charts, BL's is its own", () => {
         expect(coreSectionLabel("crc")).toBe("CRC Charts")
-        expect(coreSectionLabel("brotherslazaroff")).toBe("CRC Charts")
+        expect(coreSectionLabel("brotherslazaroff")).toBe("Charts")
         expect(librarySections("brotherslazaroff")).toEqual([
             { id: "core", label: "Charts" },
             { id: "uploads", label: "Uploads" },

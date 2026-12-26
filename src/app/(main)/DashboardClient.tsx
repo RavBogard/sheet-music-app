@@ -92,24 +92,24 @@ export default function DashboardClient({ serverGreeting, serverShortName, serve
         return () => clearTimeout(timer)
     }, [setlistsLoaded])
 
+    // v11-04-03: scope the live dashboard subscription to the host's tenant so a
+    // signed-in BL user never sees CRC setlists (mirrors PublicSetlistListing).
+    const org = useOrg()
+
     // Greeting — use server-rendered value initially, recompute client-side for real-time updates.
-    const initialGreeting = serverGreeting || getContextualGreeting(null, undefined, serverShortName || DEFAULT_SHORT_NAME, { t, lang })
+    const initialGreeting = serverGreeting || getContextualGreeting(null, undefined, serverShortName || DEFAULT_SHORT_NAME, { t, lang }, org)
     const [greeting, setGreeting] = useState<Greeting>(initialGreeting)
 
     useEffect(() => {
         const displayName = profile?.displayName || user?.displayName || cachedUser?.displayName
         const firstName = displayName?.split(' ')[0] || null
         const shortName = congregation.shortName || serverShortName || DEFAULT_SHORT_NAME
-        setGreeting(getContextualGreeting(firstName, undefined, shortName, { t, lang }))
-    }, [profile?.displayName, user?.displayName, cachedUser?.displayName, congregation.shortName, serverShortName, t, lang])
+        setGreeting(getContextualGreeting(firstName, undefined, shortName, { t, lang }, org))
+    }, [profile?.displayName, user?.displayName, cachedUser?.displayName, congregation.shortName, serverShortName, t, lang, org])
 
     const setlistService = useMemo(() => {
         return createSetlistService(user?.uid || null, user?.displayName || null)
     }, [user?.uid, user?.displayName])
-
-    // v11-04-03: scope the live dashboard subscription to the host's tenant so a
-    // signed-in BL user never sees CRC setlists (mirrors PublicSetlistListing).
-    const org = useOrg()
 
     const filterUpcoming = useMemo(() => {
         return (setlists: Setlist[]) => {
@@ -266,10 +266,10 @@ export default function DashboardClient({ serverGreeting, serverShortName, serve
         <PageContainer className={cn("flex flex-col gap-3", !shouldAnimate && "dash-no-animate")}>
             {/* Consistency pass: one page container and head row. The brand
                 lives in the shell's top bar only (no second in-page logo); the
-                greeting is the title, the Hebrew date its subtitle. */}
+                greeting is the title, the Hebrew date its subtitle (none for a band). */}
             <PageHeader
                 title={greeting.text}
-                subtitle={greeting.hebrewDate.split(' ').map((part, i, arr) => (
+                subtitle={greeting.hebrewDate === '' ? undefined : greeting.hebrewDate.split(' ').map((part, i, arr) => (
                     <span key={i}>
                         {part}
                         {i < arr.length - 1 && (i === arr.length - 2

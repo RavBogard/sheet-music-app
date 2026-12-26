@@ -14,6 +14,8 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { useT } from "@/i18n/client"
+import { eventWord } from "@/lib/org/vocab"
+import { useOrg } from "@/lib/org/org-context"
 import { useFormat } from "@/i18n/format-client"
 import { DESK_STATUS_KEYS } from "@/lib/monitor/desk-sync-status"
 import { apiFetch } from "@/lib/api-client"
@@ -46,6 +48,7 @@ type ApiBody = { ok: boolean; error?: string; page?: StagePlanPageData; download
 export function StagePlanClient({ initial, canEdit }: { initial: StagePlanPageData; canEdit: boolean }) {
     const t = useT()
     const fmt = useFormat()
+    const word = eventWord(useOrg())
     const [page, setPage] = useState(initial)
     const [view, setView] = useState<StageView>("full")
     const [editing, setEditing] = useState(false)
@@ -67,9 +70,9 @@ export function StagePlanClient({ initial, canEdit }: { initial: StagePlanPageDa
         if (!pv || !drawnPlan) return ""
         return renderStageSvg(pv.room, drawnPlan, {
             view,
-            meta: { layoutName: pv.plan.layoutName, serviceDate: pv.setlist.serviceDate, revision: pv.plan.revision, status: pv.plan.status, asOf: pv.asOf },
+            meta: { layoutName: pv.plan.layoutName, serviceDate: pv.setlist.serviceDate, eventWord: word, revision: pv.plan.revision, status: pv.plan.status, asOf: pv.asOf },
         })
-    }, [pv, drawnPlan, view])
+    }, [pv, drawnPlan, view, word])
 
     async function reload() {
         const res = await apiFetch(base)

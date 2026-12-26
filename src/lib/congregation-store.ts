@@ -15,6 +15,7 @@ import { coerceOrgId, congregationDocId } from "@/lib/org/registry"
 import { peekOrgConfig } from "@/lib/org/config-cache"
 import { codeOrgConfig } from "@/lib/org/config-code"
 import { orgString } from "@/lib/org/strings"
+import { isBandTenant } from "@/lib/org/vocab"
 
 export interface CongregationConfig {
     name: string
@@ -61,7 +62,7 @@ function hostOrg(): string | undefined {
 /**
  * Multi-tenant phase 1: the fallback congregation config for an org, from its
  * tenant config's `congregationDefaults` and the `print.footer` string (CRC's
- * values are the former literals; Brothers Lazaroff is frozen to them). Reads
+ * values are the former literals). Reads
  * the config OrgProvider primed, then the code tables, then CRC.
  */
 export function defaultCongregationConfig(org: string | undefined = hostOrg()): CongregationConfig {
@@ -101,9 +102,14 @@ export const useCongregationStore = create<CongregationStore>()(
                 // primes the tenant config, so a tenant outside the code tables
                 // got CRC's fallback above. If the store still holds that
                 // module-time fallback, swap in the tenant's own defaults (a
-                // no-op for crc and brotherslazaroff, whose values are equal).
+                // no-op for crc). A band visitor's browser may also still hold
+                // CRC's defaults, saved while the band's were the same as CRC's.
                 const tenantDefaults = defaultCongregationConfig()
-                if (get().config === DEFAULT_CONFIG && JSON.stringify(tenantDefaults) !== JSON.stringify(DEFAULT_CONFIG)) {
+                const crcDefaults = codeOrgConfig("crc")!.congregationDefaults
+                const host = hostOrg()
+                const holdsCrcDefaults =
+                    !!host && isBandTenant(host) && get().config.name === crcDefaults.name && tenantDefaults.name !== crcDefaults.name
+                if (holdsCrcDefaults || (get().config === DEFAULT_CONFIG && JSON.stringify(tenantDefaults) !== JSON.stringify(DEFAULT_CONFIG))) {
                     set({ config: tenantDefaults })
                 }
 

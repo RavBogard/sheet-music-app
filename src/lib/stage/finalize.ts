@@ -1,5 +1,6 @@
 import { getAuth } from "firebase-admin/auth"
 import type { OrgId } from "@/lib/org/types"
+import { eventWord } from "@/lib/org/vocab"
 import type { StagePlan, StagePlanSnapshot, StageRoom } from "@/types/stage"
 import { planDiff } from "./derive"
 import { composeStageEmails, sendStageEmails, type SendStageEmailsDeps, type StageEmail } from "./email"
@@ -139,7 +140,7 @@ export async function finalizeAndNotify(db: DB, org: OrgId, uid: string, setlist
     const view = ctx.room ? buildPageView(out.plan, ctx.room, setlist, clock) : null
     const renderPdf = async (v: "facilities" | "sound") => {
         if (!view) return null
-        const r = await renderStageSheetPdf(view, [v], { shareUrl, render: deps.render })
+        const r = await renderStageSheetPdf(view, [v], { shareUrl, eventWord: eventWord(org), render: deps.render })
         return isRenderFailure(r) ? null : r.bytes
     }
     const result = await (deps.send ?? sendStageEmails)(

@@ -228,6 +228,19 @@ describe('createSetlistService', () => {
             expect(new Date(String(body.eventDate)).getDate()).toBe(20)
             expect(body).not.toHaveProperty('rows')
         })
+
+        it("keeps a band's own set name with the new date, and sends no rabbi or service type", async () => {
+            await service.cloneForNextWeek({
+                ...sourceSetlist,
+                orgId: 'brotherslazaroff',
+                name: 'River Room — Mar 13',
+                rabbiSlot: 'randy',
+                templateType: 'friday_night',
+            } as never)
+            const body = createBodies[0]
+            expect(body).toMatchObject({ name: 'River Room — Mar 20', copyFrom: 'source-setlist-id', musicians: sourceSetlist.musicians })
+            for (const field of ['rabbi', 'rabbiSlot', 'templateType', 'serviceType']) expect(body).not.toHaveProperty(field)
+        })
     })
 })
 

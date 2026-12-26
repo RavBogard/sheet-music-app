@@ -10,8 +10,8 @@ import { makeTestOrgConfig } from "@/lib/org/__tests__/test-org-config"
 
 /**
  * Multi-tenant phase 1 golden — the unauthorized page
- * title and the PublicSetlistSkeleton brand. Today all three show CRC text on
- * both hosts; BL is frozen to it.
+ * title and the PublicSetlistSkeleton brand. Each tenant
+ * shows its own name.
  */
 vi.mock("next/headers", async () => (await import("./tenant-mocks")).headersMock())
 vi.mock("@/lib/org/registry", async (orig) => (await import("./tenant-mocks")).registryMock(orig))
@@ -44,7 +44,7 @@ describe("multi-tenant P1 golden: CRC Music page titles and skeleton brand", () 
 
     for (const org of ["crc", "brotherslazaroff"]) {
         it(`${org}: unauthorized title`, async () => {
-            expect(await unauthorizedTitle(org)).toBe("Unauthorized | Central Reform Congregation")
+            expect(await unauthorizedTitle(org)).toBe(org === "crc" ? "Unauthorized | Central Reform Congregation" : "Unauthorized | Brothers Lazaroff")
         })
         it(`${org}: skeleton brand`, async () => {
             const out = await skeletonHeading(org)

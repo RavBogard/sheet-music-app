@@ -7,10 +7,8 @@
  * it reproduces CRC's text exactly. A tenant's `vocabulary.overrides` replace
  * a key outright (still interpolated).
  *
- * Brothers Lazaroff carries overrides that FREEZE the CRC text it sees today on
- * surfaces that were never tenant-aware (emails, SMS, calendar feed, footers…):
- * changing those is a BL-visible change and is listed for Daniel rather than
- * done here. New tenants get their own names from the templates.
+ * Brothers Lazaroff's band wording is in config-code.ts. Its only values still
+ * held to CRC's are the calendar feed's event ids and file name.
  *
  * Phase 7 grows `t()` (Hebrew) on top of this catalogue.
  */
@@ -71,7 +69,7 @@ export const STRING_BASE = {
     /**
      * The core section's name on the surfaces that were never tenant-aware
      * (search overlay toggle, upload / scraper section pickers). Only read
-     * where a tenant overrides it (BL, frozen); everyone else gets their
+     * where a tenant overrides it; everyone else gets their
      * configured core label (picker-scope.ts coreSectionLabel).
      */
     "library.coreSectionLabel": "{abbreviation} Charts",

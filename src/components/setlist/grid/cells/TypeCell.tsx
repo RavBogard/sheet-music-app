@@ -14,6 +14,9 @@ import { useMemo } from 'react'
 import { DirectionalIcon } from '@/components/i18n/DirectionalIcon'
 import { useT } from '@/i18n/client'
 import type { T } from '@/i18n/core'
+import { useOrg } from '@/lib/org/org-context'
+import { isLiturgicalRowType } from '@/lib/org/row-types'
+import { isBandTenant } from '@/lib/org/vocab'
 
 import {
     DropdownCell,
@@ -76,7 +79,14 @@ export type TypeCellProps = Omit<
 
 export function TypeCell(props: TypeCellProps) {
     const t = useT()
-    const options = useMemo(() => typeOptions(t), [t])
+    const band = isBandTenant(useOrg())
+    const current = props.value
+    // A band is not offered prayer or reading rows; a row that already is one
+    // keeps its type in the list, so opening the menu does not lose it.
+    const options = useMemo(
+        () => typeOptions(t).filter((o) => !band || !isLiturgicalRowType(o.value) || o.value === current),
+        [t, band, current],
+    )
     return (
         <DropdownCell
             {...props}

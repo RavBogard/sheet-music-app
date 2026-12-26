@@ -25,10 +25,8 @@ export const DEFAULT_SHORT_NAME = "CRC Music"
 
 /**
  * Multi-tenant phase 1: org-aware drop-in replacements for the two constants
- * above. A tenant whose `seo.baseUrl` is CRC's (crc itself, and Brothers
- * Lazaroff, frozen to the centralreform.live links it has always received)
- * gets BASE_URL exactly, env override included; any other tenant gets
- * https://{its primary host}.
+ * above. crc gets BASE_URL exactly, env override included; any other tenant
+ * gets https://{its primary host}.
  */
 export function baseUrlFor(org: OrgId): string {
     const url = orgString(org, "seo.baseUrl")
@@ -37,8 +35,8 @@ export function baseUrlFor(org: OrgId): string {
 
 /**
  * The congregation short-name fallback for an org (its
- * `congregationDefaults.shortName`): "CRC Music" for crc and, frozen, for
- * Brothers Lazaroff, exactly as DEFAULT_SHORT_NAME.
+ * `congregationDefaults.shortName`): "CRC Music" for crc, exactly as
+ * DEFAULT_SHORT_NAME.
  */
 export function shortNameFor(org: OrgId): string {
     const tenant = peekOrgConfig(org) ?? codeOrgConfig(org)

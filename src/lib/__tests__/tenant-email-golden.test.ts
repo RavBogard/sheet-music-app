@@ -66,21 +66,23 @@ afterEach(() => {
 })
 
 const ORGS = ["crc", "brotherslazaroff"] as const
+/** Brothers Lazaroff has its own files; crc's are the originals. */
+const goldenFile = (name: string, org: string) => `__goldens__/${name}${org === "crc" ? "" : `-${org}`}.golden.txt`
 
-describe("golden: task + scheduling emails render today's text for crc and BL", () => {
+describe("golden: task + scheduling emails render each tenant's text", () => {
     for (const org of ORGS) {
         it(`golden task assignment (${org})`, async () => {
             await sendTaskAssignmentEmail({ ...assignment, org } as typeof assignment)
-            await expect(asText(lastPayload())).toMatchFileSnapshot("__goldens__/email-task-assignment.golden.txt")
+            await expect(asText(lastPayload())).toMatchFileSnapshot(goldenFile("email-task-assignment", org))
         })
         it(`golden task completion (${org})`, async () => {
             await sendTaskCompletionEmail({ ...completion, org } as typeof completion)
-            await expect(asText(lastPayload())).toMatchFileSnapshot("__goldens__/email-task-completion.golden.txt")
+            await expect(asText(lastPayload())).toMatchFileSnapshot(goldenFile("email-task-completion", org))
         })
         for (const status of ["pending", "confirmed", "cancelled"] as const) {
             it(`golden scheduling ${status} (${org})`, async () => {
                 await sendSchedulingEmail({ ...scheduling, status, org } as typeof scheduling & { status: typeof status })
-                await expect(asText(lastPayload())).toMatchFileSnapshot(`__goldens__/email-scheduling-${status}.golden.txt`)
+                await expect(asText(lastPayload())).toMatchFileSnapshot(goldenFile(`email-scheduling-${status}`, org))
             })
         }
     }

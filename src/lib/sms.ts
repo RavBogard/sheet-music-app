@@ -8,6 +8,7 @@
 import { logger } from '@/lib/logger'
 import { DEFAULT_ORG_ID } from '@/lib/org/registry'
 import { orgString } from '@/lib/org/strings'
+import { eventWord } from '@/lib/org/vocab'
 import type { OrgId } from '@/lib/org/types'
 import { primeTenantConfig } from '@/lib/org/org-exists'
 
@@ -133,7 +134,7 @@ export async function sendSchedulingReminderSMS(params: {
     await primeTenantConfig(params.org)
     const venue = orgString(params.org ?? DEFAULT_ORG_ID, 'sms.venueShort')
 
-    const body = `Reminder: ${venue} service "${params.setlistName}" on ${params.eventDate}. You're playing${instrumentText}. Setlist: ${params.scheduleUrl}`
+    const body = `Reminder: ${venue} ${eventWord(params.org ?? DEFAULT_ORG_ID)} "${params.setlistName}" on ${params.eventDate}. You're playing${instrumentText}. Setlist: ${params.scheduleUrl}`
 
     return sendSMS(params.to, body)
 }
@@ -152,7 +153,7 @@ export async function sendSchedulingCancellationSMS(params: {
     const firstName = params.musicianName.split(' ')[0]
     await primeTenantConfig(params.org)
     const venue = orgString(params.org ?? DEFAULT_ORG_ID, 'sms.venueShort')
-    const body = `Hi ${firstName}, your ${venue} service assignment for "${params.setlistName}" on ${params.eventDate} has been cancelled.`
+    const body = `Hi ${firstName}, your ${venue} ${eventWord(params.org ?? DEFAULT_ORG_ID)} assignment for "${params.setlistName}" on ${params.eventDate} has been cancelled.`
 
     return sendSMS(params.to, body)
 }

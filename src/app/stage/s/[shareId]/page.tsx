@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import { StageLists } from "@/components/stage/StageLists"
 import { getT } from "@/i18n/server"
+import { eventWord } from "@/lib/org/vocab"
 import { getFirestore, initAdmin } from "@/lib/firebase-admin"
 import { loadSharedStage } from "@/lib/stage/page-data"
 import { renderStageSvg } from "@/lib/stage/render"
@@ -36,7 +37,7 @@ export default async function SharedStagePage({ params }: { params: Promise<{ sh
     if (!shared) notFound()
     const t = await getT(shared.orgId)
     const v = shared.view
-    const meta = { layoutName: v.plan.layoutName, serviceDate: v.setlist.serviceDate, revision: v.plan.revision, status: v.plan.status, asOf: v.asOf }
+    const meta = { layoutName: v.plan.layoutName, serviceDate: v.setlist.serviceDate, eventWord: eventWord(shared.orgId), revision: v.plan.revision, status: v.plan.status, asOf: v.asOf }
     const line = [
         v.room.name,
         v.plan.layoutName,

@@ -12,6 +12,9 @@ import { useState, type ReactNode } from 'react'
 
 import { DirectionalIcon } from '@/components/i18n/DirectionalIcon'
 import { useT } from '@/i18n/client'
+import { useOrg } from '@/lib/org/org-context'
+import { isLiturgicalRowType } from '@/lib/org/row-types'
+import { isBandTenant } from '@/lib/org/vocab'
 import { cn } from '@/lib/utils'
 
 import { AddRowPlaceholder } from './AddRowPlaceholder'
@@ -123,6 +126,8 @@ export function AddBar({
     disabledReason,
 }: AddBarProps) {
     const t = useT()
+    const org = useOrg()
+    const tiles = isBandTenant(org) ? TILE_SPECS.filter((tile) => !isLiturgicalRowType(tile.type)) : TILE_SPECS
     const [tilesOpen, setTilesOpen] = useState(false)
 
     const closeTiles = () => setTilesOpen(false)
@@ -197,7 +202,7 @@ export function AddBar({
                     aria-label={t('setlistGrid.trackTypeGridAria')}
                     className="grid grid-cols-2 gap-2 p-2"
                 >
-                    {TILE_SPECS.map((tile) => (
+                    {tiles.map((tile) => (
                         <button
                             key={tile.type}
                             type="button"

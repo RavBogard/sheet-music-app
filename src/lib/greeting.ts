@@ -2,6 +2,8 @@ import { DEFAULT_SHORT_NAME } from "@/lib/constants"
 import { isPseudo, type T, type UiLanguage } from "@/i18n/core"
 import { pseudoize } from "@/i18n/pseudo"
 import { plainLang, plainT } from "@/i18n/plain"
+import type { OrgId } from "@/lib/org/types"
+import { isBandTenant } from "@/lib/org/vocab"
 
 /**
  * Contextual greeting generator with Hebrew calendar awareness.
@@ -187,20 +189,23 @@ export interface GreetingI18n {
  * 
  * @param name - User's display name (null for guests)
  * @param date - Override date for testing (defaults to now)
+ * @param org - The tenant. A band gets the time-of-day greeting only: no
+ *   holiday, no Shabbat, and an empty `hebrewDate`.
  */
-export function getContextualGreeting(name: string | null, date?: Date, appName?: string, i18n?: GreetingI18n): Greeting {
+export function getContextualGreeting(name: string | null, date?: Date, appName?: string, i18n?: GreetingI18n, org?: OrgId): Greeting {
     const now = date || new Date()
+    const band = !!org && isBandTenant(org)
     const hDate = getHebrewDate(now)
     const t = i18n?.t ?? plainT()
     const lang = i18n?.lang ?? plainLang()
-    const hebrewDate = hebrewDateDisplay(now, hDate, lang)
+    const hebrewDate = band ? '' : hebrewDateDisplay(now, hDate, lang)
     const withName = (key: string) => {
         const greeting = t(key)
         return name ? t('dashboard.greetingWithName', { greeting, firstName: name }) : greeting
     }
 
     // 1. Check holidays first (highest priority)
-    const holidayGreeting = getHolidayGreeting(hDate)
+    const holidayGreeting = band ? null : getHolidayGreeting(hDate)
     if (holidayGreeting) {
         return {
             text: withName(holidayGreeting),
@@ -211,7 +216,7 @@ export function getContextualGreeting(name: string | null, date?: Date, appName?
     }
 
     // 2. Check Shabbat
-    if (isShabbatTime(now)) {
+    if (!band && isShabbatTime(now)) {
         return {
             text: withName('dashboard.greetingShabbatShalom'),
             hebrewDate,

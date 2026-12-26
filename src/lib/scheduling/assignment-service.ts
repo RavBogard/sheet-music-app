@@ -2,7 +2,7 @@ import "server-only"
 
 import { logger } from "@/lib/logger"
 import { runSetlistTransaction } from "@/lib/setlist-ops"
-import { BASE_URL } from "@/lib/constants"
+import { BASE_URL, baseUrlFor } from "@/lib/constants"
 import { formatEventDate } from "@/lib/firestore-helpers"
 import { detectNewSongs, type TrackRef } from "@/lib/new-song-detector"
 import { sendSchedulingEmail } from "@/lib/email-scheduling"
@@ -14,6 +14,7 @@ import {
 import { sendPushToUsers } from "@/lib/push-send"
 import { rowOrg } from "@/lib/org/membership"
 import type { OrgId } from "@/lib/org/types"
+import { eventWord, isBandTenant } from "@/lib/org/vocab"
 
 /**
  * Shared scheduling service module.
@@ -293,10 +294,10 @@ export async function assignMusiciansService(
     // Notification cascade — runs AFTER each musician's transaction commits.
     // Multi-tenant phase 6: email and SMS only for tenants with
     // `schedulingEmails` on; push and in-app are not email and always run.
-    const baseUrl = BASE_URL
     const outboundByOrg = new Map<string, boolean>()
     for (const { musician, assignmentId, newSongs, org } of created) {
         const isCore = musician.schedulingTier === "core"
+        const baseUrl = isBandTenant(org) ? baseUrlFor(org) : BASE_URL
         if (!outboundByOrg.has(org)) outboundByOrg.set(org, await hasFeature(org, "schedulingEmails"))
         const outbound = outboundByOrg.get(org) === true
 
@@ -566,7 +567,9 @@ export async function unassignAssignmentService(
         }
     }
 
-    const baseUrl = BASE_URL
+    const org = rowOrg(assignment.orgId)
+    const baseUrl = isBandTenant(org) ? baseUrlFor(org) : BASE_URL
+    const event = eventWord(org)
     // v4.3 D05: formatEventDate handles string + {seconds} + Timestamp shapes.
     const eventDateStr = formatEventDate(assignment.eventDate) ?? "TBD"
 
@@ -577,7 +580,7 @@ export async function unassignAssignmentService(
         sendSchedulingEmail({
             to: assignment.musicianEmail,
             recipientName: musicianName,
-            setlistName: assignment.setlistName || "a service",
+            setlistName: assignment.setlistName || `a ${event}`,
             eventDate: eventDateStr,
             instrument: assignment.instrument,
             status: "cancelled",
@@ -596,7 +599,7 @@ export async function unassignAssignmentService(
         sendSchedulingCancellationSMS({
             to: assignment.musicianPhone,
             musicianName,
-            setlistName: assignment.setlistName || "a service",
+            setlistName: assignment.setlistName || `a ${event}`,
             eventDate: eventDateStr,
             org: rowOrg(assignment.orgId),
         }).catch((e) =>
@@ -615,9 +618,9 @@ export async function unassignAssignmentService(
                 .collection("notifications")
             await notifRef.add({
                 type: "scheduling_cancelled",
-                title: "Service assignment cancelled",
+                title: event === "show" ? "Show assignment cancelled" : "Service assignment cancelled",
                 body: `Your assignment for "${
-                    assignment.setlistName || "a service"
+                    assignment.setlistName || `a ${event}`
                 }" has been cancelled`,
                 link: "/schedule",
                 entityId: assignment.setlistId,
@@ -756,7 +759,7 @@ export async function respondToAssignmentService(
                 .doc(assignerUid)
                 .collection("notifications")
             const musicianName = assignment.musicianName || "A musician"
-            const setlistName = assignment.setlistName || "a service"
+            const setlistName = assignment.setlistName || `a ${eventWord(rowOrg(assignment.orgId))}`
             await notifRef.add({
                 type:
                     args.action === "accept"

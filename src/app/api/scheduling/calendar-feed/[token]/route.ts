@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server"
 import { getFirestore } from "@/lib/firebase-admin"
 import { checkRateLimit } from "@/lib/rate-limit"
 import { logger } from "@/lib/logger"
-import { BASE_URL } from "@/lib/constants"
+import { BASE_URL, baseUrlFor } from "@/lib/constants"
 import { peekOrgConfig } from "@/lib/org/config-cache"
 import { codeOrgConfig } from "@/lib/org/config-code"
 import { getOrgConfig } from "@/lib/org/get-org-config"
+import { isBandTenant } from "@/lib/org/vocab"
 import { coerceOrgId } from "@/lib/org/registry"
 import { orgString } from "@/lib/org/strings"
 
@@ -101,7 +102,7 @@ export async function GET(
 
             const instrumentText = a.instrument ? ` (${a.instrument})` : ''
             const statusText = a.status === 'confirmed' ? 'Confirmed' : 'Pending'
-            const baseUrl = BASE_URL
+            const baseUrl = isBandTenant(org) ? baseUrlFor(org) : BASE_URL
 
             const description = [
                 `Status: ${statusText}`,

@@ -1,5 +1,6 @@
 import type { McpServer } from "@/lib/mcp/sdk"
 import type { OrgConfig, OrgFeatures } from "@/lib/org/config-schema"
+import { codeOrgConfig } from "@/lib/org/config-code"
 import { featuresOf, type FeatureKey } from "@/lib/org/features-client"
 import { toolCaller, type ToolAuthSource } from "@/lib/mcp/request-auth"
 import type { OrgId } from "@/lib/org/types"
@@ -85,6 +86,25 @@ export const FEATURE_TOOLS: Readonly<Record<keyof OrgFeatures, readonly string[]
     ],
 }
 
+/**
+ * Tools a band does not get, whatever its features: prayer books and their
+ * pages, a service's learned profile, service start times, and the rabbi's
+ * service sheet. A band drafts a gig with draft_service (basedOnSetlistId) and
+ * prints with generate_gig_packet; neither needs any of these.
+ */
+export const BAND_DROPPED_TOOLS: readonly string[] = [
+    "list_books",
+    "lookup_book_page",
+    "get_service_profile",
+    "reseed_service_profile",
+    "propose_liturgy_bindings",
+    "merge_always_rows_into_template",
+    "propose_service_frame",
+    "reconcile_service",
+    "update_congregation_services",
+    "generate_service_sheet",
+]
+
 /** Tools the tenant's switched-off features remove from its list. */
 export function toolsForDisabledFeatures(features: OrgFeatures): Set<string> {
     const out = new Set<string>()
@@ -97,10 +117,13 @@ export function toolsForDisabledFeatures(features: OrgFeatures): Set<string> {
 /**
  * Tools dropped from `orgId`'s list. Phase 6: the filter applies to every
  * tenant. With no config in hand the compiled config (crc, BL) or the schema
- * defaults decide (features-client featuresOf).
+ * defaults decide (features-client featuresOf). A band also goes without
+ * BAND_DROPPED_TOOLS.
  */
 export function droppedToolsFor(orgId: OrgId, config: OrgConfig | null): Set<string> {
-    return toolsForDisabledFeatures(featuresOf(config, orgId))
+    const out = toolsForDisabledFeatures(featuresOf(config, orgId))
+    if ((config ?? codeOrgConfig(orgId))?.vocabulary.mode === "band") for (const t of BAND_DROPPED_TOOLS) out.add(t)
+    return out
 }
 
 const TOOL_FEATURE: ReadonlyMap<string, FeatureKey> = new Map(

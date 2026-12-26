@@ -107,8 +107,10 @@ describe("golden: notify-band publish SMS", () => {
     it("golden crc setlist", async () => {
         expect(await notify("crc")).toBe(GOLDEN)
     })
-    it("golden brotherslazaroff setlist (frozen CRC text)", async () => {
-        expect(await notify("brotherslazaroff")).toBe(GOLDEN)
+    it("golden brotherslazaroff setlist: its own name and address", async () => {
+        expect(await notify("brotherslazaroff")).toBe(
+            'Brothers Lazaroff: "Friday Night Set" for March 13, 2026 has been published. View it at https://brotherslazaroff.live/perform/setlist/sl-1',
+        )
     })
 })
 

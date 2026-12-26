@@ -7,8 +7,7 @@ import { primeTestOrg } from "@/lib/org/__tests__/test-org-config"
 /**
  * Multi-tenant phase 1 golden — src/lib/constants.ts. The two exports keep
  * today's values; the org-aware helpers are drop-in replacements that return
- * exactly those values for crc and brotherslazaroff (BL has always received
- * CRC's BASE_URL and DEFAULT_SHORT_NAME from these constants).
+ * exactly those values for crc. Brothers Lazaroff gets its own (2026-12-26).
  */
 type Helpers = { baseUrlFor: (org: string) => string; shortNameFor: (org: string) => string }
 
@@ -20,13 +19,17 @@ describe("multi-tenant P1 golden: constants", () => {
         expect(constants.DEFAULT_SHORT_NAME).toBe("CRC Music")
     })
 
-    for (const org of ["crc", "brotherslazaroff"]) {
-        it(`${org}: helpers equal the constants`, () => {
-            const h = constants as unknown as Helpers
-            expect(h.baseUrlFor(org)).toBe(constants.BASE_URL)
-            expect(h.shortNameFor(org)).toBe(constants.DEFAULT_SHORT_NAME)
-        })
-    }
+    it("crc: helpers equal the constants", () => {
+        const h = constants as unknown as Helpers
+        expect(h.baseUrlFor("crc")).toBe(constants.BASE_URL)
+        expect(h.shortNameFor("crc")).toBe(constants.DEFAULT_SHORT_NAME)
+    })
+
+    it("brotherslazaroff: its own address and name", () => {
+        const h = constants as unknown as Helpers
+        expect(h.baseUrlFor("brotherslazaroff")).toBe("https://brotherslazaroff.live")
+        expect(h.shortNameFor("brotherslazaroff")).toBe("Brothers Lazaroff")
+    })
 })
 
 describe("multi-tenant P1: org-aware constants", () => {

@@ -10,6 +10,7 @@ import { DriveFile } from "@/types/models"
 import { useOrg } from "@/lib/org/org-context"
 import { useT } from "@/i18n/client"
 import { coreSectionLabel } from "@/lib/songs/picker-scope"
+import { isBandTenant } from "@/lib/org/vocab"
 // C5D-014: Radix Tabs removed from SearchOverlay — same structural failure
 // as C4-004 on /library: `<Tabs><TabsList><TabsTrigger/>` auto-emits
 // `aria-controls="radix-...-content-{val}"` pointing at TabsContent panels
@@ -118,8 +119,9 @@ export function SearchOverlay({
                     </div>
                 </div>
                 
-                {/* Collection Toggle — plain segmented control; see C5D-014 note on imports. */}
-                <div
+                {/* Collection Toggle — plain segmented control; see C5D-014 note on imports.
+                    A band has the one collection, so nothing to toggle. */}
+                {!isBandTenant(org) && <div
                     role="group"
                     aria-label={t("library.overlay.collectionGroup")}
                     className="w-full max-w-sm mx-auto grid grid-cols-3 gap-1 p-1 rounded-md bg-muted/50"
@@ -145,7 +147,7 @@ export function SearchOverlay({
                             </button>
                         )
                     })}
-                </div>
+                </div>}
             </div>
 
             {/* Results */}

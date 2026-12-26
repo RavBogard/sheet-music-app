@@ -145,3 +145,19 @@ describe('getContextualGreeting (phase 7 i18n)', () => {
         for (const w of r.hebrewDate.split(' ')) expect(w).toMatch(/^⟦.*⟧$/)
     })
 })
+
+describe('getContextualGreeting for a band', () => {
+    // A Saturday morning, a Friday evening, and the first morning of Passover 2026.
+    it.each([
+        ['2026-03-14T10:00:00', 'Good morning, Sam'],
+        ['2026-03-13T19:30:00', 'Good evening, Sam'],
+        ['2026-04-02T10:00:00', 'Good morning, Sam'],
+    ])('%s: the time of day only, and no Hebrew date', (when, text) => {
+        const date = new Date(when)
+        expect(getContextualGreeting('Sam', date, undefined, undefined, 'crc').isSpecial).toBe(true)
+        const r = getContextualGreeting('Sam', date, undefined, undefined, 'brotherslazaroff')
+        expect(r.text).toBe(text)
+        expect(r.isSpecial).toBe(false)
+        expect(r.hebrewDate).toBe('')
+    })
+})

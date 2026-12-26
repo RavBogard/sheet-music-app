@@ -13,8 +13,7 @@ import { isSearchable, requestHostNotSearchable } from '@/lib/org/public-robots'
 // layout.tsx and re-adding it on the auth-gated route groups.
 //
 // Multi-tenant phase 1: the origin is the request tenant's `seo.baseUrl`
-// (https://{host}). Brothers Lazaroff is frozen to https://centralreform.live,
-// which is what both hosts served before.
+// (https://{host}).
 export default async function robots(): Promise<MetadataRoute.Robots> {
     const { orgId } = await requestOrg()
     const BASE_URL = orgString(orgId, 'seo.baseUrl')

@@ -78,8 +78,13 @@ describe("golden: scheduling SMS bodies for crc and BL", () => {
     it("golden crc", async () => {
         expect(await renderAll("crc")).toEqual(GOLDEN)
     })
-    it("golden brotherslazaroff (frozen CRC text)", async () => {
-        expect(await renderAll("brotherslazaroff")).toEqual(GOLDEN)
+    it("golden brotherslazaroff (its own name and event word)", async () => {
+        expect(await renderAll("brotherslazaroff")).toEqual({
+            confirmed: GOLDEN.confirmed.replace("at CRC", "at Brothers Lazaroff"),
+            pending: GOLDEN.pending.replace("at CRC", "at Brothers Lazaroff"),
+            reminder: GOLDEN.reminder.replace("CRC service", "Brothers Lazaroff show"),
+            cancelled: GOLDEN.cancelled.replace("CRC service", "Brothers Lazaroff show"),
+        })
     })
 })
 

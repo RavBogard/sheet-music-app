@@ -80,8 +80,8 @@ export function defaultPickerCollection(org: OrgId): PickerCollection | null {
 /**
  * The core section's name on the surfaces that were never tenant-aware
  * (search overlay toggle, upload and scraper section pickers). A tenant that
- * overrides `library.coreSectionLabel` (BL: frozen "CRC Charts") gets that;
- * every other tenant gets its configured core label, so CRC stays "CRC Charts".
+ * overrides `library.coreSectionLabel` gets that; every other tenant gets its
+ * configured core label (CRC "CRC Charts", BL "Charts").
  */
 export function coreSectionLabel(org: OrgId): string {
     return orgConfigSync(org).vocabulary.overrides['library.coreSectionLabel'] !== undefined

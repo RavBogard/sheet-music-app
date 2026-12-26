@@ -20,7 +20,6 @@ This connection serves Brothers Lazaroff, a band, and no one else. Everything yo
 - "Keep it" (\`standing: true\`, or set_standing_choice) is remembered across gigs.
 - Record each singer's key in \`singerKeys\` on the row (update_track). Never choose a key for anyone.
 - A sub's part: save them with create_contact and a \`transposition\`, then call generate_gig_packet with their \`contactId\`. Nothing is sent; share the link.
-- Ignore the tools for books, page numbers and honors: they are not used here.
 
 ## How to work here
 

@@ -284,8 +284,8 @@ const GEMINI_RESPONSE_SCHEMA: Schema = {
  * are tenant strings (strings-base.ts `ai.systemInstructionLead`,
  * `ai.libraryConventions`), for the chart's own org. CRC's text is
  * byte-for-byte the SYSTEM_INSTRUCTION this module used to hard-code (golden:
- * __tests__/ai-enrichment-prompt.golden.test.ts); BL keeps that same text
- * (frozen). An event with no orgId is a crc chart.
+ * __tests__/ai-enrichment-prompt.golden.test.ts); BL has the
+ * band's own conventions. An event with no orgId is a crc chart.
  */
 export function systemInstructionFor(orgId: OrgId = DEFAULT_ORG_ID): string {
     return orgString(orgId, "ai.systemInstructionLead") + "\n\n" + orgString(orgId, "ai.libraryConventions")

@@ -12,6 +12,7 @@ import { Resend } from 'resend'
 import { logger } from '@/lib/logger'
 import { DEFAULT_ORG_ID } from '@/lib/org/registry'
 import { orgString } from '@/lib/org/strings'
+import { eventWord } from '@/lib/org/vocab'
 import type { OrgId } from '@/lib/org/types'
 import { primeTenantConfig } from '@/lib/org/org-exists'
 
@@ -65,6 +66,9 @@ export async function sendSchedulingEmail(params: SchedulingEmailParams): Promis
     const org = params.org ?? DEFAULT_ORG_ID
     await primeTenantConfig(org)
     const venueName = escapeHtml(orgString(org, 'email.venueName'))
+    const event = eventWord(org)
+    // "at" suits a congregation's building; a band's shows are its own.
+    const upcoming = event === 'show' ? `upcoming ${venueName} show` : `upcoming service at ${venueName}`
 
     try {
         const instrumentText = params.instrument ? ` on <strong>${escapeHtml(params.instrument)}</strong>` : ''
@@ -99,14 +103,14 @@ export async function sendSchedulingEmail(params: SchedulingEmailParams): Promis
       <p style="margin:0 0 16px;color:#333;font-size:15px;">Hi ${escapeHtml(params.recipientName)},</p>
       <p style="margin:0 0 20px;color:#333;font-size:15px;">
         ${isCancelled
-            ? `Your assignment${instrumentText} for an upcoming service at ${venueName} has been cancelled.`
-            : `You've been scheduled${instrumentText} for an upcoming service at ${venueName}.`}
+            ? `Your assignment${instrumentText} for an ${upcoming} has been cancelled.`
+            : `You've been scheduled${instrumentText} for an ${upcoming}.`}
       </p>
 
       <div style="margin:0 0 24px;padding:16px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;">
         <table width="100%" cellpadding="0" cellspacing="0">
           <tr>
-            <td style="padding:4px 0;color:#64748b;font-size:13px;font-weight:600;">SERVICE</td>
+            <td style="padding:4px 0;color:#64748b;font-size:13px;font-weight:600;">${event.toUpperCase()}</td>
             <td style="padding:4px 0;color:#1e293b;font-size:14px;">${escapeHtml(params.setlistName)}</td>
           </tr>
           <tr>
@@ -127,7 +131,7 @@ export async function sendSchedulingEmail(params: SchedulingEmailParams): Promis
       ${(params.newSongs && params.newSongs.length > 0) ? `
       <div style="margin:0 0 24px;padding:16px;background:#fffbeb;border-left:4px solid #f59e0b;border-radius:4px;">
         <p style="margin:0 0 8px;font-size:13px;font-weight:600;color:#92400e;">🎶 New Songs to Learn</p>
-        <p style="margin:0 0 8px;font-size:12px;color:#78350f;">You haven't played these before — give them a listen before the service:</p>
+        <p style="margin:0 0 8px;font-size:12px;color:#78350f;">You haven't played these before — give them a listen before the ${event}:</p>
         <ul style="margin:0;padding-left:18px;">
           ${params.newSongs.map(s => `<li style="font-size:13px;color:#1e293b;padding:2px 0;">${escapeHtml(s.title)}</li>`).join('')}
         </ul>

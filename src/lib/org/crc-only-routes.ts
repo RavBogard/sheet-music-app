@@ -10,11 +10,12 @@
  * - /monitor (and /monitor/admin, /monitor/engineer): the mixer. CRC-only
  *   whatever a tenant's flag says (effectiveFeatures), because config/monitor,
  *   monitor-live/* and the one bridge are CRC's.
+ * - /integrations/beit-mitzvah: the family sharing review for CRC's ceremonies.
  *
  * Feature-flag routes that another tenant may turn on (e.g. /perform) are not
  * here: those stay with their layout check.
  */
-export const CRC_ONLY_ROUTE_ROOTS = ["/help", "/monitor"] as const
+export const CRC_ONLY_ROUTE_ROOTS = ["/help", "/monitor", "/integrations/beit-mitzvah"] as const
 
 /**
  * The pathname as the router would resolve it, for matching only: percent-

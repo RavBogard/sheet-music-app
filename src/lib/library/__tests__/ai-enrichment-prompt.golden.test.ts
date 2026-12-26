@@ -79,7 +79,9 @@ describe('P1 golden: Gemini system instruction', () => {
         expect(await systemInstructionFor(makeEvent({ orgId: 'crc' }))).toBe(CRC_SYSTEM_INSTRUCTION)
     })
 
-    it('a brotherslazaroff chart gets the same CRC prompt it gets today', async () => {
-        expect(await systemInstructionFor(makeEvent({ orgId: 'brotherslazaroff' }))).toBe(CRC_SYSTEM_INSTRUCTION)
+    it("a brotherslazaroff chart gets the band's prompt, with nothing of CRC's", async () => {
+        const prompt = await systemInstructionFor(makeEvent({ orgId: 'brotherslazaroff' }))
+        expect(prompt).toContain('for the Brothers Lazaroff music library')
+        expect(prompt).not.toMatch(/central reform|\bCRC\b|jewish|hebrew|liturg|shabbat|shireinu/i)
     })
 })

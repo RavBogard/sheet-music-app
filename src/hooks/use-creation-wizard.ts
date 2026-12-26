@@ -9,6 +9,7 @@ import type { SetlistTrack, SetlistMusician, DriveFile } from "@/types/models"
 import { toast } from "sonner"
 import { getTemplate, buildSetlistFromTemplate, generateSetlistName, TEMPLATE_LABELS } from "@/lib/liturgical-templates"
 import { useOrg } from "@/lib/org/org-context"
+import { isBandTenant } from "@/lib/org/vocab"
 import { serviceTypeKeysFor, serviceTypeLabel } from "@/lib/org/tenant-lists"
 import { getFullServiceContext, getServiceContext, ServiceType } from "@/lib/liturgical-calendar"
 import { useLibraryStore } from "@/lib/library-store"
@@ -109,6 +110,8 @@ export function useCreationWizard(): UseCreationWizardReturn {
         // Lock in template mode BEFORE the eventDate effect runs so its
         // auto-flip-to-'clone' branch sees the user's stated intent and skips.
         setMode('template')
+        // A band names its own sets: no Shabbat, holiday or parasha name.
+        if (isBandTenant(org)) return
 
         try {
             // Use the user's chosen date for liturgical-context name
@@ -135,6 +138,13 @@ export function useCreationWizard(): UseCreationWizardReturn {
 
     useEffect(() => {
         if (!eventDate) {
+            setCloneSource(null)
+            setCloneSourceLoading(false)
+            return
+        }
+        // A band's Friday or Saturday is a gig date, not a service type: never
+        // switch its new set to a clone of an earlier one.
+        if (isBandTenant(org)) {
             setCloneSource(null)
             setCloneSourceLoading(false)
             return

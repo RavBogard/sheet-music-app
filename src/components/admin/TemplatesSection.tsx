@@ -10,6 +10,7 @@ import { recentSetlistsQuery } from "@/lib/tenant-query"
 import { getDb } from "@/lib/firebase"
 import { getDefaultTemplate, TEMPLATE_LABELS, convertSetlistToTemplate, type TemplateSlot } from "@/lib/liturgical-templates"
 import { useOrg } from "@/lib/org/org-context"
+import { isBandTenant } from "@/lib/org/vocab"
 import { serviceTypeKeysFor, serviceTypeLabel } from "@/lib/org/tenant-lists"
 import { useCustomTemplates } from "@/lib/template-firebase"
 import { TemplateEditor } from "@/app/(main)/manage/templates/TemplateEditor"
@@ -104,7 +105,8 @@ export function TemplatesSection() {
     }
 
     // Multi-tenant phase 1: the tenant's service types (built-in catalogue when it lists none).
-    const templateKeys = serviceTypeKeysFor(org)
+    // Every one of them is a service or a holiday, so a band has none.
+    const templateKeys = isBandTenant(org) ? [] : serviceTypeKeysFor(org)
     const regularKeys = templateKeys.filter(k => TEMPLATE_LABELS[k]?.category === "regular")
     const holidayKeys = templateKeys.filter(k => TEMPLATE_LABELS[k]?.category === "holiday")
 
@@ -114,7 +116,7 @@ export function TemplatesSection() {
                 md; stacked on a phone (list first). */}
             <div className="flex flex-col md:flex-row gap-5 md:gap-6">
                 {/* Sidebar: template list */}
-                <div className="md:w-64 shrink-0 space-y-4">
+                {templateKeys.length > 0 && <div className="md:w-64 shrink-0 space-y-4">
                     <TemplateGroup
                         title={t("admin-templates.regularServices")}
                         keys={regularKeys}
@@ -129,7 +131,7 @@ export function TemplatesSection() {
                         selectedKey={selectedKey}
                         onSelect={setSelectedKey}
                     />
-                </div>
+                </div>}
 
                 {/* Main: editor */}
                 <div className="flex-1 min-w-0 space-y-3">

@@ -4,13 +4,13 @@ exports[`get_congregation_context > golden: brotherslazaroff output apart from t
 {
   "congregation": {
     "coreMusicians": [],
-    "description": "Digital Sheet Music Library for CRC Musicians",
+    "description": "Songs & setlists for the band",
     "features": null,
     "location": "St. Louis, MO",
-    "name": "Central Reform Congregation",
+    "name": "Brothers Lazaroff",
     "rabbis": [],
     "services": null,
-    "shortName": "CRC Music",
+    "shortName": "Brothers Lazaroff",
     "stream": null,
     "usingDefaults": true,
   },

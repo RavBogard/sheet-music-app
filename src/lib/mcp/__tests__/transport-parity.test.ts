@@ -86,7 +86,7 @@ import * as opsRoute from "@/app/api/ops/mcp/route"
 import * as platformRoute from "@/app/api/platform/mcp/route"
 import * as prmRoute from "@/app/.well-known/oauth-protected-resource/route"
 import * as asRoute from "@/app/.well-known/oauth-authorization-server/route"
-import { FEATURE_TOOLS } from "@/lib/mcp/tenant-tools"
+import { BAND_DROPPED_TOOLS, FEATURE_TOOLS } from "@/lib/mcp/tenant-tools"
 import { PARITY_CASES, buildRequest, recordResponse, sha, type ParityCase, type ResponseRecord, type SurfaceKey } from "./helpers/transport-parity"
 
 const FIXTURE = path.join(__dirname, "fixtures", "transport-parity.json")
@@ -160,11 +160,33 @@ describe("transport parity: the routes answer the fixed request set as the v1 st
 
         const unexpected: Diff[] = []
         for (const id of Object.keys(was)) {
-            for (const d of diff(was[id], now[id], `${id} | `)) if (!allowed(d)) unexpected.push(d)
+            for (const d of diff(actsAsBand(id) ? withoutBandDropped(was[id]) : was[id], now[id], `${id} | `)) if (!allowed(d)) unexpected.push(d)
         }
         expect(unexpected).toEqual([])
     })
 })
+
+/** The requests answered as Brothers Lazaroff (its own, and its bearer at crc's address). */
+function actsAsBand(id: string): boolean {
+    return id.startsWith("crc:other-tenant-bearer") || (id.startsWith("bl:") && !id.startsWith("bl:other-tenant-bearer"))
+}
+
+/**
+ * Since 2026-12-26 a band is not listed the congregation-only tools
+ * (BAND_DROPPED_TOOLS), and its guide no longer tells it to ignore them. The
+ * v1 record without those entries and that line is what a band must now get:
+ * every other entry, in the same order.
+ */
+function withoutBandDropped<T>(record: T): T {
+    if (Array.isArray(record)) {
+        return record.filter((v) => !BAND_DROPPED_TOOLS.includes((v as { name?: string } | null)?.name ?? "")).map(withoutBandDropped) as T
+    }
+    if (typeof record === "string") {
+        return record.replace("- Ignore the tools for books, page numbers and honors: they are not used here.\n", "") as T
+    }
+    if (record === null || typeof record !== "object") return record
+    return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, withoutBandDropped(v)])) as T
+}
 
 type Diff = { at: string; from: unknown; to: unknown }
 
@@ -221,6 +243,18 @@ const ALLOWED: Array<{ why: string; match: (d: Diff, id: string, field: string) 
                 return d.from === undefined && e?.code === -32602 && /^Tool \w+ not found$/.test(e.message ?? "")
             }
             return false
+        },
+    },
+    {
+        why:
+            "A band has no prayer-book tools (2026-12-26, BAND_DROPPED_TOOLS), so its two calls to them (list_books, " +
+            "lookup_book_page) answer as any unknown tool does: JSON-RPC -32602, \"Tool X not found\".",
+        match: (d, id, field) => {
+            if (!actsAsBand(id)) return false
+            if (/^body(\/\d+)?\/result$/.test(field)) return d.from !== undefined && d.to === undefined
+            if (!/^body(\/\d+)?\/error$/.test(field)) return false
+            const e = d.to as { code?: number; message?: string } | undefined
+            return d.from === undefined && e?.code === -32602 && /^Tool (list_books|lookup_book_page) not found$/.test(e.message ?? "")
         },
     },
     {

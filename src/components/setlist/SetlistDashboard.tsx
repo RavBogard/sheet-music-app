@@ -16,6 +16,7 @@ import { SetlistSearchButton, SetlistSearchField } from "./SetlistToolbar"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { useCongregation } from "@/lib/congregation-store"
 import { useI18n } from "@/i18n/client"
+import { useOrg } from "@/lib/org/org-context"
 import { useSetlistDashboard, type UseSetlistDashboardProps } from "@/hooks/use-setlist-dashboard"
 import { canEditSetlist } from "@/lib/setlist-permissions"
 import { CreationWizard } from "./wizard/CreationWizard"
@@ -28,6 +29,7 @@ import { cn } from "@/lib/utils"
 export function SetlistDashboard({ serverShortName, ...props }: UseSetlistDashboardProps & { serverShortName?: string }) {
     const congregation = useCongregation()
     const { t, lang } = useI18n()
+    const org = useOrg()
     const [showWizard, setShowWizard] = useState(false)
     const [wizardPrefilledDate, setWizardPrefilledDate] = useState<Date | null>(null)
     const openWizardForDate = useCallback((date: Date) => {
@@ -74,8 +76,9 @@ export function SetlistDashboard({ serverShortName, ...props }: UseSetlistDashbo
             undefined,
             serverShortName || congregation.shortName || DEFAULT_SHORT_NAME,
             { t, lang },
+            org,
         ).text
-    }, [user?.displayName, serverShortName, congregation.shortName, t, lang])
+    }, [user?.displayName, serverShortName, congregation.shortName, t, lang, org])
 
     const renderPastCard = (setlist: (typeof pastOrNoDate)[number], extra?: ReactNode) => (
         <SetlistCard

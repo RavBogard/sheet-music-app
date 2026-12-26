@@ -31,6 +31,8 @@ import { explicitAuthInfo } from "@/lib/mcp/request-auth"
 import { createMcpTransport, withNoStore } from "@/lib/mcp/transport"
 import { titleWordsFor, withAnnotations } from "@/lib/mcp/tool-annotations"
 import type { OrgId } from "@/lib/org/types"
+import { isBandTenant } from "@/lib/org/vocab"
+import { withBandToolText } from "@/lib/mcp/band-tool-text"
 
 /**
  * The MCP handler, built once per surface — audit item (p).
@@ -128,10 +130,12 @@ function createSurfaceHandler(
     const words = titleWordsFor(orgId)
     // A server built for one tenant refuses a caller of another (withTenantPin).
     const pinned = (s: McpServer) => (orgId ? withTenantPin(s, orgId) : s)
+    // A band's list describes gigs, not services (band-tool-text.ts).
+    const described = (s: McpServer) => (orgId && isBandTenant(orgId) ? withBandToolText(s) : s)
     const served = createMcpTransport(
         (rawServer) => {
             const server = withoutTools(
-                withFeatureGates(forSurface(withAnnotations(pinned(withInputValidation(rawServer)), words), surface), hasFeature),
+                withFeatureGates(forSurface(withAnnotations(pinned(withInputValidation(described(rawServer))), words), surface), hasFeature),
                 dropTools,
             )
             registerReadTools(server)

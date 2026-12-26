@@ -31,7 +31,10 @@ vi.mock("@/lib/firebase-admin", () => {
 })
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: vi.fn(async () => null) }))
 vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
-vi.mock("@/lib/constants", () => ({ BASE_URL: "https://centralreform.live" }))
+vi.mock("@/lib/constants", () => ({
+    BASE_URL: "https://centralreform.live",
+    baseUrlFor: (org: string) => (org === "brotherslazaroff" ? "https://brotherslazaroff.live" : "https://centralreform.live"),
+}))
 // The registry does not know the fixture tenant yet; let it through so the
 // testshul case can exercise the x-org-id path.
 vi.mock("@/lib/org/registry", async (orig) => {
@@ -135,9 +138,15 @@ describe("golden: calendar feed for crc and BL", () => {
         expect(body).toBe(GOLDEN_ICS)
         expect(disposition).toBe(GOLDEN_DISPOSITION)
     })
-    it("golden brotherslazaroff host (frozen CRC feed)", async () => {
+    it("golden brotherslazaroff host: its own name and links, the same event ids", async () => {
         const { body, disposition } = await feed("brotherslazaroff")
-        expect(body).toBe(GOLDEN_ICS)
+        // The UIDs keep CRC's domain: a new UID would duplicate every event in a subscribed calendar.
+        const uids = (ics: string) => ics.split("\r\n").filter((l) => l.startsWith("UID:"))
+        expect(uids(body)).toEqual(uids(GOLDEN_ICS))
+        const rest = body.split("\r\n").filter((l) => !l.startsWith("UID:")).join("\r\n")
+        expect(rest).not.toMatch(/CRC|Central Reform|centralreform/)
+        expect(rest).toContain("PRODID:-//Brothers Lazaroff//Musician Schedule//EN")
+        expect(rest).toContain("URL:https://brotherslazaroff.live/setlists/sl-1")
         expect(disposition).toBe(GOLDEN_DISPOSITION)
     })
 })

@@ -60,7 +60,7 @@ vi.mock("@/lib/org/get-org-config", async () => {
 
 import { buildMcpHandler } from "@/lib/mcp/build-handler"
 import { listToolNames, readInitialize } from "./helpers/mcp-rpc"
-import { FEATURE_TOOLS } from "@/lib/mcp/tenant-tools"
+import { BAND_DROPPED_TOOLS, FEATURE_TOOLS } from "@/lib/mcp/tenant-tools"
 import { OPS_TOOLS } from "@/lib/mcp/surfaces"
 import { createTenantDispatcher, tokenOrgOf, type TenantMcpPlan } from "@/lib/mcp/tenant-dispatch"
 import { renderTenantGuide } from "@/lib/mcp/agent-guide"
@@ -171,9 +171,9 @@ describe("per-tenant MCP instructions", () => {
 })
 
 describe("per-tenant MCP tool lists", () => {
-    it("crc lists exactly today's tools; BL loses only its switched-off features' tools (phase 6)", async () => {
+    it("crc lists exactly today's tools; BL loses only its switched-off features' tools (phase 6) and the congregation-only ones", async () => {
         expect((await asTenant("crc")).tools).toEqual(BEFORE.crc)
-        const blOff = new Set([...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS.driveInbox])
+        const blOff = new Set([...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS.driveInbox, ...BAND_DROPPED_TOOLS])
         expect((await asTenant("brotherslazaroff", "www.brotherslazaroff.live")).tools).toEqual(
             BEFORE.brotherslazaroff.filter((t) => !blOff.has(t)),
         )

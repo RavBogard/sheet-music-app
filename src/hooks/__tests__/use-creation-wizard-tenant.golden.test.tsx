@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { renderHook } from "@testing-library/react"
+import { act, renderHook } from "@testing-library/react"
 import type { ReactNode } from "react"
 
 /**
@@ -7,10 +7,11 @@ import type { ReactNode } from "react"
  * creation wizard offers. At e0ad18b4 every tenant got the whole template
  * catalogue, in catalogue order.
  */
+const findLast = vi.hoisted(() => vi.fn().mockResolvedValue(null))
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { uid: "u1" } }) }))
 vi.mock("@/lib/setlist-firebase", () => ({
-    createSetlistService: () => ({ createSetlist: vi.fn(), findLastMatchingService: vi.fn().mockResolvedValue(null), cloneSetlist: vi.fn() }),
+    createSetlistService: () => ({ createSetlist: vi.fn(), findLastMatchingService: findLast, cloneSetlist: vi.fn() }),
 }))
 vi.mock("@/lib/scheduling-firebase", () => ({ assignMusicians: vi.fn() }))
 vi.mock("@/lib/library-store", () => ({ useLibraryStore: { getState: () => ({ allFiles: [] }) } }))
@@ -76,5 +77,40 @@ describe("P1 tenant-driven: creation wizard service types", () => {
             },
         })
         expect(keysFor("testshul", cfg)).toEqual(["shabbat_morning", "friday_night"])
+    })
+})
+
+// ── A band's new set: the date never turns it into a clone, or names it ──
+describe("creation wizard on a Saturday", () => {
+    afterEach(() => {
+        clearPrimedOrgConfigs()
+        findLast.mockReset().mockResolvedValue(null)
+    })
+
+    async function pickSaturday(orgId: string) {
+        findLast.mockResolvedValue({ id: "past", name: "River Room" })
+        const wrapper = ({ children }: { children: ReactNode }) => (
+            <OrgProvider orgId={orgId} config={codeOrgConfig(orgId)}>
+                {children}
+            </OrgProvider>
+        )
+        const { result } = renderHook(() => useCreationWizard(), { wrapper })
+        await act(async () => result.current.setEventDate(new Date(2026, 11, 19)))
+        return result
+    }
+
+    it("band: stays a new set and looks up no earlier service", async () => {
+        const result = await pickSaturday("brotherslazaroff")
+        expect(findLast).not.toHaveBeenCalled()
+        expect(result.current.mode).toBe("idle")
+        expect(result.current.cloneSource).toBeNull()
+        await act(async () => result.current.setSelectedTemplate("shabbat_morning"))
+        expect(result.current.name).toBe("")
+    })
+
+    it("crc: offers the last matching service, as before", async () => {
+        const result = await pickSaturday("crc")
+        expect(findLast).toHaveBeenCalledTimes(1)
+        expect(result.current.mode).toBe("clone")
     })
 })

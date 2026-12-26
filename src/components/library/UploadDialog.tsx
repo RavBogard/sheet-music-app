@@ -12,6 +12,7 @@ import { broadcastCacheInvalidation } from "@/lib/library-cache"
 import { toast } from "sonner"
 import { useOrg } from "@/lib/org/org-context"
 import { coreSectionLabel } from "@/lib/songs/picker-scope"
+import { isBandTenant } from "@/lib/org/vocab"
 import { useT } from "@/i18n/client"
 import { useFormat } from "@/i18n/format-client"
 import { interpolateNodes } from "@/components/i18n/interpolate-nodes"
@@ -469,9 +470,9 @@ export function UploadDialog({ onUploadComplete, setlists = [], onAddToSetlist }
                                     >
                                         <option value="crc">{coreSectionLabel(org)}</option>
                                         {/* i18n-ignore: songbook collection name (data) */}
-                                        <option value="supplemental">Shireinu</option>
+                                        {!isBandTenant(org) && <option value="supplemental">Shireinu</option>}
                                         {/* i18n-ignore: songbook collection name (data) */}
-                                        <option value="nava">Nava Tehilah</option>
+                                        {!isBandTenant(org) && <option value="nava">Nava Tehilah</option>}
                                         <option value="uploads">{t("libraryUpload.sectionUploads")}</option>
                                     </select>
                                 </div>

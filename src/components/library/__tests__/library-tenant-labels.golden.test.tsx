@@ -4,8 +4,8 @@ import type { DriveFile } from "@/types/models"
 
 /**
  * Multi-tenant phase 1 golden (lane 3, surface 1): the "CRC Charts" label and
- * "CRC" badge on the library surfaces that were never tenant-aware. At
- * e0ad18b4 these showed CRC's text to Brothers Lazaroff too; BL keeps it.
+ * "CRC" badge on the library surfaces that were once never tenant-aware.
+ * Since 2026-12-26 Brothers Lazaroff shows its own label and badge.
  */
 
 const libraryState = vi.hoisted(() => ({ allFiles: [] as DriveFile[] }))
@@ -36,6 +36,7 @@ import { ScraperModal } from "../ScraperModal"
 import { LibraryFileRow } from "../LibraryFileRow"
 
 const ORGS = ["crc", "brotherslazaroff"] as const
+const OWN_BADGE = { crc: "CRC", brotherslazaroff: "BL" }
 
 function inOrg(orgId: string, ui: React.ReactNode) {
     return render(
@@ -56,14 +57,21 @@ function optionTexts(select: HTMLSelectElement): Array<[string, string]> {
     return Array.from(select.options).map((o) => [o.value, o.textContent ?? ""])
 }
 
-const GOLDEN_SECTION_OPTIONS: Array<[string, string]> = [
-    ["crc", "CRC Charts"],
-    ["supplemental", "Shireinu"],
-    ["nava", "Nava Tehilah"],
-    ["uploads", "Uploads"],
-]
+/** A band is not offered CRC's two songbooks. */
+const SECTION_OPTIONS: Record<(typeof ORGS)[number], Array<[string, string]>> = {
+    crc: [
+        ["crc", "CRC Charts"],
+        ["supplemental", "Shireinu"],
+        ["nava", "Nava Tehilah"],
+        ["uploads", "Uploads"],
+    ],
+    brotherslazaroff: [
+        ["crc", "Charts"],
+        ["uploads", "Uploads"],
+    ],
+}
 
-describe("P1 golden: never-tenant-aware library labels (crc + brotherslazaroff)", () => {
+describe("P1 golden: library labels (crc + brotherslazaroff)", () => {
     beforeEach(() => {
         clearPrimedOrgConfigs()
         libraryState.allFiles = searchFiles
@@ -76,15 +84,18 @@ describe("P1 golden: never-tenant-aware library labels (crc + brotherslazaroff)"
     for (const org of ORGS) {
         it(`${org}: SearchOverlay collection toggle and row badges`, () => {
             inOrg(org, <SearchOverlay isOpen onClose={() => {}} onSelect={() => {}} />)
-            const group = screen.getByRole("group", { name: "Library collection" })
-            expect(Array.from(group.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
-                "CRC Charts",
-                "Shireinu",
-                "Nava Tehilah",
-            ])
+            const group = screen.queryByRole("group", { name: "Library collection" })
+            // One collection, so a band has no toggle.
+            if (org === "brotherslazaroff") expect(group).toBeNull()
+            else
+                expect(Array.from(group!.querySelectorAll("button")).map((b) => b.textContent)).toEqual([
+                    "CRC Charts",
+                    "Shireinu",
+                    "Nava Tehilah",
+                ])
             const badge = (name: string) => screen.getByText(name).nextElementSibling?.textContent
-            expect(badge("Adon Olam")).toBe("CRC")
-            expect(badge("Barchu")).toBe("CRC")
+            expect(badge("Adon Olam")).toBe(OWN_BADGE[org])
+            expect(badge("Barchu")).toBe(OWN_BADGE[org])
             expect(badge("Kiddush")).toBe("Shireinu")
             expect(badge("Lecha")).toBe("Nava Tehilah")
         })
@@ -95,7 +106,7 @@ describe("P1 golden: never-tenant-aware library labels (crc + brotherslazaroff)"
             const input = document.querySelector('input[type="file"]') as HTMLInputElement
             fireEvent.change(input, { target: { files: [new File(["x"], "song.pdf", { type: "application/pdf" })] } })
             const select = document.getElementById("upload-collection") as HTMLSelectElement
-            expect(optionTexts(select)).toEqual(GOLDEN_SECTION_OPTIONS)
+            expect(optionTexts(select)).toEqual(SECTION_OPTIONS[org])
             expect(select.value).toBe("uploads")
         })
 
@@ -114,7 +125,7 @@ describe("P1 golden: never-tenant-aware library labels (crc + brotherslazaroff)"
                     fireEvent.click(screen.getByRole("button", { name: "Fetch Chart" }))
                 })
                 const select = document.getElementById("scraper-collection") as HTMLSelectElement
-                expect(optionTexts(select)).toEqual(GOLDEN_SECTION_OPTIONS)
+                expect(optionTexts(select)).toEqual(SECTION_OPTIONS[org])
                 expect(select.value).toBe("uploads")
             } finally {
                 vi.unstubAllGlobals()
@@ -128,13 +139,13 @@ describe("P1 golden: never-tenant-aware library labels (crc + brotherslazaroff)"
                     org,
                     <LibraryFileRow item={item} onClick={() => {}} isDigitizing={false} isAdmin={false} getCleanName={(n) => n.replace(/\.pdf$/, "")} />,
                 )
-                const found = ["CRC", "Shireinu", "Nava Tehilah"].filter((t) => screen.queryByText(t) !== null)
+                const found = ["CRC", "BL", "Shireinu", "Nava Tehilah"].filter((t) => screen.queryByText(t) !== null)
                 unmount()
                 return found
             }
-            expect(badges(undefined)).toEqual(["CRC"])
-            expect(badges("core")).toEqual(["CRC"])
-            expect(badges("uploads")).toEqual(["CRC"])
+            expect(badges(undefined)).toEqual([OWN_BADGE[org]])
+            expect(badges("core")).toEqual([OWN_BADGE[org]])
+            expect(badges("uploads")).toEqual([OWN_BADGE[org]])
             expect(badges("supplemental")).toEqual(["Shireinu"])
             expect(badges("nava")).toEqual(["Nava Tehilah"])
         })

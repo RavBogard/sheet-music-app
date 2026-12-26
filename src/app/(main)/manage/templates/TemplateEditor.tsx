@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useAuth } from "@/lib/auth-context"
 import { useOrg } from "@/lib/org/org-context"
+import { isLiturgicalRowType } from "@/lib/org/row-types"
+import { isBandTenant } from "@/lib/org/vocab"
 import { rabbiSlotsFor, serviceTypeLabel } from "@/lib/org/tenant-lists"
 import { saveCustomTemplate, deleteCustomTemplate } from "@/lib/template-firebase"
 import { TEMPLATE_LABELS, type TemplateSlot } from "@/lib/liturgical-templates"
@@ -207,6 +209,7 @@ export function TemplateEditor({ templateKey, defaultSlots, customSlots, importe
                         onMove={(dir) => moveSlot(index, dir)}
                         onRemove={() => removeSlot(index)}
                         onPickSong={() => setPickingSlotIndex(index)}
+                        band={isBandTenant(org)}
                         onlyForHint={rabbiSlotsFor(org)[0]?.key ?? ""}
                     />
                 ))}
@@ -245,6 +248,7 @@ function SlotRow({
     onMove,
     onRemove,
     onPickSong,
+    band,
     onlyForHint,
 }: {
     slot: TemplateSlot
@@ -256,6 +260,8 @@ function SlotRow({
     onMove: (direction: -1 | 1) => void
     onRemove: () => void
     onPickSong: () => void
+    /** A band is offered no prayer or reading slots and no rabbi filter. */
+    band: boolean
     /** A rabbi slot key of this tenant (liturgy.rabbiSlots), for the "Only For" hint. */
     onlyForHint: string
 }) {
@@ -353,7 +359,7 @@ function SlotRow({
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    {SLOT_TYPES.map(type => (
+                                    {SLOT_TYPES.filter(type => !band || !isLiturgicalRowType(type) || type === slot.type).map(type => (
                                         <SelectItem key={type} value={type}>{t(slotTypeKey(type))}</SelectItem>
                                     ))}
                                 </SelectContent>
@@ -440,7 +446,7 @@ function SlotRow({
                                 className="h-8 text-sm"
                             />
                         </div>
-                        <div>
+                        {!band && <div>
                             <label className="text-xs text-muted-foreground mb-1 block">{t("manage-templates.fieldOnlyFor")}</label>
                             <Input
                                 value={slot.onlyFor?.join(", ") ?? ""}
@@ -452,7 +458,7 @@ function SlotRow({
                                 placeholder={t("manage-templates.onlyForPlaceholder", { example: onlyForHint })}
                                 className="h-8 text-sm"
                             />
-                        </div>
+                        </div>}
                     </div>
 
                     <div>

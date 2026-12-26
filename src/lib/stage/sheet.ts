@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger"
 import { getStorage } from "firebase-admin/storage"
 import { renderViaRoute, type RenderFailure, type RenderedChart } from "@/lib/chart-render/render-client"
 import { inputList, monitorList, seatingSummary } from "./derive"
-import { esc, renderStageSvg } from "./render"
+import { esc, eventDateLabel, renderStageSvg, type EventWord } from "./render"
 import { qrSvg } from "./qr"
 import type { StagePageView } from "./view"
 
@@ -35,11 +35,11 @@ const CSS =
     `th{font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:#556072}td.n{font-variant-numeric:tabular-nums;width:3em}` +
     `.cols{display:flex;gap:24px}.cols>div{flex:1}.note{white-space:pre-wrap}`
 
-function metaLine(view: StagePageView): string {
+function metaLine(view: StagePageView, word?: EventWord): string {
     return [
         view.room.name,
         view.plan.layoutName,
-        view.setlist.serviceDate ? `Service ${view.setlist.serviceDate}` : "",
+        view.setlist.serviceDate ? eventDateLabel(view.setlist.serviceDate, word) : "",
         `Revision ${view.plan.revision}`,
         view.plan.status === "draft" ? "DRAFT" : "",
         view.asOf ? `As of ${view.asOf}` : "",
@@ -102,10 +102,11 @@ function notesBlock(view: StagePageView, which: Array<"facilities" | "sound">): 
 }
 
 /** The sheet's HTML: a drawing page per view, then the lists. */
-export function stageSheetHtml(view: StagePageView, which: Array<"facilities" | "sound">, opts: { shareUrl?: string | null } = {}): string {
+export function stageSheetHtml(view: StagePageView, which: Array<"facilities" | "sound">, opts: { shareUrl?: string | null; eventWord?: EventWord } = {}): string {
     const meta = {
         layoutName: view.plan.layoutName,
         serviceDate: view.setlist.serviceDate,
+        eventWord: opts.eventWord,
         revision: view.plan.revision,
         status: view.plan.status,
         asOf: view.asOf,
@@ -124,7 +125,7 @@ export function stageSheetHtml(view: StagePageView, which: Array<"facilities" | 
     const sound = which.includes("sound")
     const facilities = which.includes("facilities")
     const lists =
-        `<section class="page"><h1>${esc(view.setlist.name || "Stage plan")}</h1><p class="meta">${esc(metaLine(view))}</p>` +
+        `<section class="page"><h1>${esc(view.setlist.name || "Stage plan")}</h1><p class="meta">${esc(metaLine(view, opts.eventWord))}</p>` +
         `<div class="cols">` +
         (sound ? `<div><h2>Input list</h2>${inputTable(view)}<h2>Monitor mixes</h2>${monitorTable(view)}</div>` : "") +
         (facilities ? `<div>${facilitiesTables(view)}</div>` : "") +
@@ -136,7 +137,7 @@ export type PdfRenderFn = (html: string) => Promise<RenderedChart | RenderFailur
 
 const defaultRender: PdfRenderFn = (html) => renderViaRoute(html, "pdf")
 
-export async function renderStageSheetPdf(view: StagePageView, which: Array<"facilities" | "sound">, opts: { shareUrl?: string | null; render?: PdfRenderFn } = {}) {
+export async function renderStageSheetPdf(view: StagePageView, which: Array<"facilities" | "sound">, opts: { shareUrl?: string | null; eventWord?: EventWord; render?: PdfRenderFn } = {}) {
     return (opts.render ?? defaultRender)(stageSheetHtml(view, which, opts))
 }
 

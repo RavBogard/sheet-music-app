@@ -13,6 +13,8 @@ import { DirectionalIcon } from "@/components/i18n/DirectionalIcon"
 import { apiFetch } from "@/lib/api-client"
 import type { ResolvedStructure } from "@/lib/setlist-import/resolve"
 import type { Setlist } from "@/types/models"
+import { useOrg } from "@/lib/org/org-context"
+import { isBandTenant } from "@/lib/org/vocab"
 import { suggestServiceDate, inferServiceType, toDateInputValue, SERVICE_TYPE_LABELS } from "@/lib/setlist-import/interview-defaults"
 
 type ServiceTemplateType = NonNullable<Setlist['templateType']>
@@ -88,6 +90,8 @@ export function ImporterModal({ open, onOpenChange, onComplete }: ImporterModalP
     const [interviewDate, setInterviewDate] = useState("")
     const [interviewServiceType, setInterviewServiceType] = useState<NonNullable<Setlist['templateType']>>('other')
     const [interviewRabbi, setInterviewRabbi] = useState("")
+    // A band sees no service type and no rabbi; its import is stored as "other".
+    const band = isBandTenant(useOrg())
     const [isCommitting, setIsCommitting] = useState(false)
 
     // Reset state on open
@@ -204,7 +208,7 @@ export function ImporterModal({ open, onOpenChange, onComplete }: ImporterModalP
             setDocFileName(docFile.name)
             setInterviewName(docFile.name.replace(/\.[^.]+$/, '').trim() || t("importer.defaultSetlistName"))
             setInterviewDate(suggestedDate ? toDateInputValue(suggestedDate) : '')
-            setInterviewServiceType(inferServiceType(inferredText))
+            setInterviewServiceType(band ? 'other' : inferServiceType(inferredText))
             setInterviewRabbi('')
             setStep('interview')
         } catch (err: unknown) {
@@ -665,7 +669,7 @@ export function ImporterModal({ open, onOpenChange, onComplete }: ImporterModalP
                                     </p>
                                 </div>
 
-                                <div className="space-y-2">
+                                {!band && <><div className="space-y-2">
                                     <Label htmlFor="interview-service-type" className="text-sm font-semibold flex items-center gap-2">
                                         <ListMusic className="h-4 w-4 text-brand" />
                                         {t("importer.serviceTypeLabel")}
@@ -697,7 +701,7 @@ export function ImporterModal({ open, onOpenChange, onComplete }: ImporterModalP
                                         placeholder={t("importer.rabbiPlaceholder")}
                                         className="bg-muted/50 border-border"
                                     />
-                                </div>
+                                </div></>}
                             </div>
 
                             <div className="p-4 border-t border-border bg-background flex items-center justify-between shrink-0 shadow-[0_-10px_30px_#00000033]">
@@ -729,10 +733,10 @@ export function ImporterModal({ open, onOpenChange, onComplete }: ImporterModalP
                                         {fmt.pattern(new Date(interviewDate + 'T00:00:00'), 'PPP')}
                                     </span>
                                 )}
-                                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                                {!band && <span className="flex items-center gap-1 text-xs text-muted-foreground">
                                     <ListMusic className="h-3.5 w-3.5" />
                                     {t(SERVICE_TYPE_KEYS[interviewServiceType])}
-                                </span>
+                                </span>}
                                 {interviewRabbi && (
                                     <span className="flex items-center gap-1 text-xs text-muted-foreground">
                                         <User className="h-3.5 w-3.5" />

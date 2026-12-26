@@ -37,11 +37,13 @@ describe("P1 golden: TemplateEditor rabbi-slot hint", () => {
         clearPrimedOrgConfigs()
     })
 
-    for (const org of ["crc", "brotherslazaroff"]) {
-        it(`${org}: "e.g., daniel_karen"`, () => {
-            expect(onlyForPlaceholder(org)).toBe("e.g., daniel_karen")
-        })
-    }
+    it('crc: "e.g., daniel_karen"', () => {
+        expect(onlyForPlaceholder("crc")).toBe("e.g., daniel_karen")
+    })
+
+    it("brotherslazaroff: a band has no rabbi filter at all", () => {
+        expect(() => onlyForPlaceholder("brotherslazaroff")).toThrow(/Only For/)
+    })
 })
 
 // ── Multi-tenant phase 1 (lane 3): the hint names the tenant's own slot ──

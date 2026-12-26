@@ -22,7 +22,7 @@ export function MusicianProfileSettings() {
     // before phase 7; they keep that, and every other tenant gets its own name.
     const org = useOrg()
     const orgConfig = useOrgConfig()
-    const scheduleOwner = org === "crc" || org === "brotherslazaroff" ? "CRC" : (orgConfig?.branding.shortName ?? "")
+    const scheduleOwner = org === "crc" ? "CRC" : (orgConfig?.branding.shortName ?? "")
     // Multi-tenant phase 6: the Email toggle is for scheduling emails.
     const schedulingEmailsOn = useFeature("schedulingEmails")
     const [profile, setProfile] = useState<MusicianProfile>({})

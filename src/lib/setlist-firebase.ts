@@ -12,6 +12,8 @@ import type { OrgId } from "@/lib/org/types";
 import { recentSetlistsQuery } from "@/lib/tenant-query";
 import { coerceOrgId, DEFAULT_ORG_ID } from "@/lib/org/registry";
 import { rowOrg } from "@/lib/org/membership";
+import { isBandTenant } from "@/lib/org/vocab";
+import { bandCloneName } from "@/lib/band-set-name";
 import { ROW_FIELDS } from "@/lib/setlist-ops-client/fields";
 
 /**
@@ -389,8 +391,13 @@ export function createSetlistService(userId: string | null, userName?: string | 
         // (key, bpm, vocal lead) from the source setlist.
         async cloneSetlist(source: Setlist, targetDate: Date): Promise<string> {
             try {
-                const context = await getFullServiceContext(targetDate, rowOrg(source.orgId))
-                const name = generateSetlistName(context)
+                // A band's clone keeps its own name with the new date, and
+                // carries no service type, parasha or rabbi.
+                const org = rowOrg(source.orgId)
+                const band = isBandTenant(org)
+                const name = band
+                    ? bandCloneName(source.name, targetDate)
+                    : generateSetlistName(await getFullServiceContext(targetDate, org))
 
                 // The server copies the source's rows verbatim (key, bpm, Vocal
                 // Lead, notes …) and keeps the source's tenant; the clone
@@ -398,10 +405,10 @@ export function createSetlistService(userId: string | null, userName?: string | 
                 const id = await createOnServer({
                     name,
                     eventDate: targetDate.toISOString(),
-                    ...(source.rabbi ? { rabbi: source.rabbi } : {}),
+                    ...(source.rabbi && !band ? { rabbi: source.rabbi } : {}),
                     // The source's stored slot carries through (it can differ
                     // from the one its rabbi's name would imply).
-                    ...(typeof (source as { rabbiSlot?: unknown }).rabbiSlot === "string"
+                    ...(!band && typeof (source as { rabbiSlot?: unknown }).rabbiSlot === "string"
                         ? { rabbiSlot: (source as { rabbiSlot: string }).rabbiSlot }
                         : {}),
                     musicians: source.musicians || [],

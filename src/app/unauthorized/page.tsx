@@ -3,7 +3,7 @@ import { UnauthorizedState } from "@/components/ui/unauthorized-state"
 import { requestOrg } from "@/lib/org/request-org"
 import { orgString } from "@/lib/org/strings"
 
-// Multi-tenant phase 1: tenant title (BL frozen to the CRC text).
+// Multi-tenant phase 1: tenant title.
 export async function generateMetadata(): Promise<Metadata> {
     return { title: orgString((await requestOrg()).orgId, "page.unauthorizedTitle") }
 }

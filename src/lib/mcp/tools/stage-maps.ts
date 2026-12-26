@@ -4,6 +4,7 @@ import { assertEditor } from "@/lib/mcp/server-tracks-write"
 import { readMembershipRole } from "@/lib/org/access"
 import { getOrgConfig } from "@/lib/org/get-org-config"
 import type { OrgId } from "@/lib/org/types"
+import { eventWord } from "@/lib/org/vocab"
 import { previewDigest } from "@/lib/mcp/confirm-token"
 import { renderViaRoute, type RenderFailure, type RenderedChart } from "@/lib/chart-render/render-client"
 import { confirmed, shown, freshPreviewHint, type ConfirmArgs } from "./confirm-actions"
@@ -301,6 +302,7 @@ export async function previewStageMap(uid: string, args: PreviewArgs, org: OrgId
         meta = {
             layoutName: plan.layoutName,
             serviceDate: fmt(setlist?.eventDate ?? setlist?.date, t.timeZone, false),
+            eventWord: eventWord(org),
             revision: plan.revision,
             status: plan.status,
             asOf: fmt(plan.updatedAt, t.timeZone, true),

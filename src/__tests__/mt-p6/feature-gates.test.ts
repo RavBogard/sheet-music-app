@@ -252,7 +252,7 @@ describe("crons skip a tenant with the flag off", () => {
 
 describe("MCP: tools dropped, and refused at the handler", () => {
     it("each flag off drops exactly its tools from the throwaway tenant's list", async () => {
-        const { droppedToolsFor, FEATURE_TOOLS } = await import("@/lib/mcp/tenant-tools")
+        const { BAND_DROPPED_TOOLS, droppedToolsFor, FEATURE_TOOLS } = await import("@/lib/mcp/tenant-tools")
         // mixer is crc-only, so it is dropped for throwaway even with its flag on.
         expect(droppedToolsFor("throwaway", throwaway())).toEqual(new Set(FEATURE_TOOLS.mixer))
         for (const key of ["driveInbox", "notifyBand"] as const) {
@@ -263,7 +263,7 @@ describe("MCP: tools dropped, and refused at the handler", () => {
         const recorders = new Set(FEATURE_TOOLS.serviceRecordings)
         expect(droppedToolsFor("crc", codeOrgConfig("crc"))).toEqual(recorders)
         expect(droppedToolsFor("brotherslazaroff", codeOrgConfig("brotherslazaroff"))).toEqual(
-            new Set([...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS.driveInbox, ...recorders]),
+            new Set([...FEATURE_TOOLS.mixer, ...FEATURE_TOOLS.driveInbox, ...recorders, ...BAND_DROPPED_TOOLS]),
         )
         // Switched on explicitly, both tenants keep the recorder tools.
         for (const id of ["crc", "brotherslazaroff"] as const) {

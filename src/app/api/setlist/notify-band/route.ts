@@ -44,6 +44,8 @@ import { sendSMS } from '@/lib/sms'
 import { rowOrg } from '@/lib/org/membership'
 import { requireFeature } from '@/lib/org/features'
 import { orgString } from '@/lib/org/strings'
+import { isBandTenant } from '@/lib/org/vocab'
+import { baseUrlFor } from '@/lib/constants'
 import { logger } from '@/lib/logger'
 import { maintainSetlist } from '@/lib/setlist-ops'
 import { revalidatePath } from 'next/cache'
@@ -273,7 +275,6 @@ export const POST = createApiHandler(
         }
 
         // Determine base URL and publisher name
-        const origin = process.env.NEXT_PUBLIC_BASE_URL || 'https://centralreform.live'
         // Use publisher's displayName from Firestore (respects custom names)
         const publisherDoc = await db.collection('users').doc(ctx.auth.uid).get()
         const publisherName = publisherDoc.data()?.displayName || ctx.auth.email?.split('@')[0] || 'A band member'
@@ -287,6 +288,8 @@ export const POST = createApiHandler(
 
         // v11.4-02 (D8 item 4): brand the email by the setlist's own org.
         const org = rowOrg(setlist.orgId)
+        // A band's links open its own site.
+        const origin = isBandTenant(org) ? baseUrlFor(org) : process.env.NEXT_PUBLIC_BASE_URL || 'https://centralreform.live'
         const emailPromise = emailRecipients.length > 0
             ? emailAllMembers(
                 emailRecipients, setlistId, setlistName, eventDateStr,

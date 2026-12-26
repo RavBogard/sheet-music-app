@@ -98,7 +98,7 @@ const TOKEN: Record<Surface, string> = { crc: "crl_live_crc", bl: "crl_live_bl",
 const SURFACES: Surface[] = ["crc", "bl", "ops", "platform"]
 const READ: Record<Surface, { name: string; arguments: Record<string, unknown> }> = {
     crc: { name: "list_books", arguments: {} },
-    bl: { name: "list_books", arguments: {} },
+    bl: { name: "list_templates", arguments: {} },
     ops: { name: "get_ai_config", arguments: {} },
     platform: { name: "list_tenants", arguments: {} },
 }
@@ -265,7 +265,7 @@ describe("2026-07-28 client: server/discover, tools/list, tools/call on every su
         })
 
         it(`${s}: a bad call gets the validation_error envelope`, async () => {
-            const bad = { crc: "lookup_book_page", bl: "lookup_book_page", ops: "dump_collection_size", platform: "get_tenant" }[s]
+            const bad = { crc: "lookup_book_page", bl: "get_template", ops: "dump_collection_size", platform: "get_tenant" }[s]
             const r = resultOf((await send({ surface: s, method: "tools/call", params: { name: bad, arguments: {} } })).msgs)
             expect(r.isError).toBe(true)
             expect((envelopeText(r).error as { machine_code: string }).machine_code).toBe("validation_error")

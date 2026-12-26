@@ -1,6 +1,7 @@
 import { isRenderFailure } from "@/lib/chart-render/render-client"
 import { logger } from "@/lib/logger"
 import type { OrgId } from "@/lib/org/types"
+import { eventWord } from "@/lib/org/vocab"
 import { buildPageView, shareUrlFor, tenantClock } from "./page-data"
 import { renderStageSheetPdf, sheetViews, storeStageSheet, type PdfRenderFn, type SheetView, type StoredSheet } from "./sheet"
 import * as store from "./store"
@@ -28,7 +29,7 @@ export async function generateStageSheetFor(db: DB, org: OrgId, uid: string, set
     const [room, setlist, clock] = await Promise.all([store.getRoom(db, org, plan.roomId), store.loadSetlistBrief(db, org, setlistId), tenantClock(org)])
     if (!room) return { ok: false, code: "room_missing", message: `The plan's room '${plan.roomId}' is gone.` }
     const page = buildPageView(plan, room, setlist, clock)
-    const rendered = await renderStageSheetPdf(page, sheetViews(view), { shareUrl: shareUrlFor(plan.shareId, clock), render: deps.render })
+    const rendered = await renderStageSheetPdf(page, sheetViews(view), { shareUrl: shareUrlFor(plan.shareId, clock), eventWord: eventWord(org), render: deps.render })
     if (isRenderFailure(rendered)) return { ok: false, code: "render_failed", message: `The sheet could not be drawn (${rendered.machineCode}). Try again in a minute.` }
     try {
         const stored = await (deps.store ?? storeStageSheet)(org, setlistId, rendered.bytes, {
@@ -54,6 +55,6 @@ export async function stagePageForPacket(db: DB, org: OrgId, setlistId: string, 
     if (!plan) return null
     const [room, setlist, clock] = await Promise.all([store.getRoom(db, org, plan.roomId), store.loadSetlistBrief(db, org, setlistId), tenantClock(org)])
     if (!room) return null
-    const rendered = await renderStageSheetPdf(buildPageView(plan, room, setlist, clock), ["sound"], { shareUrl: shareUrlFor(plan.shareId, clock), render: deps.render })
+    const rendered = await renderStageSheetPdf(buildPageView(plan, room, setlist, clock), ["sound"], { shareUrl: shareUrlFor(plan.shareId, clock), eventWord: eventWord(org), render: deps.render })
     return isRenderFailure(rendered) ? null : rendered.bytes
 }

@@ -37,7 +37,7 @@ export default async function DashboardPage() {
     // fall back to the per-org congregation doc, then the default.
     const shortName = branding.shortName || (config?.shortName as string) || DEFAULT_SHORT_NAME
     const firstName = user?.displayName?.split(" ")[0] || null
-    const greeting = getContextualGreeting(firstName, undefined, shortName, { t: i18n.t, lang: i18n.lang })
+    const greeting = getContextualGreeting(firstName, undefined, shortName, { t: i18n.t, lang: i18n.lang }, orgId)
 
     return (
         <DashboardClient

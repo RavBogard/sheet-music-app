@@ -10,7 +10,7 @@ import { isSearchable, requestHostNotSearchable } from "@/lib/org/public-robots"
 // destination) and was previously missing here (C5B-005).
 //
 // Multi-tenant phase 1: the origin is the request tenant's `seo.baseUrl`
-// (https://{host}); Brothers Lazaroff is frozen to https://centralreform.live.
+// (https://{host}).
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const { orgId } = await requestOrg()
     // A tenant that stays out of search engines offers no list of pages either.

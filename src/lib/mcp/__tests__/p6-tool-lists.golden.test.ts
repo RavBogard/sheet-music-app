@@ -37,6 +37,7 @@ vi.mock("@/lib/org/get-org-config", async () => {
 })
 
 import { buildMcpHandler } from "@/lib/mcp/build-handler"
+import { BAND_DROPPED_TOOLS } from "@/lib/mcp/tenant-tools"
 import { listToolNames } from "./helpers/mcp-rpc"
 
 /** The tools phase 6 removes from BL's authoring list, by feature. */
@@ -94,9 +95,10 @@ describe("phase 6 golden: MCP tool lists", () => {
         expect(now.ops).toEqual(golden.ops)
         // Phase 6: BL = today's list minus ONLY the tools of the features BL
         // does not use (P6-BL-FLAGS.md): mixer (its 16 authoring tools) and
-        // driveInbox. Nothing else may differ.
-        const blDropped = new Set(BL_DROPPED_P6)
+        // driveInbox. Since 2026-12-26 also minus the congregation-only tools a
+        // band does not get (BAND_DROPPED_TOOLS). Nothing else may differ.
+        const blDropped = new Set([...BL_DROPPED_P6, ...BAND_DROPPED_TOOLS])
         expect(now.brotherslazaroff).toEqual(golden.brotherslazaroff.filter((t) => !blDropped.has(t)))
-        for (const t of BL_DROPPED_P6) expect(golden.brotherslazaroff, t).toContain(t)
+        for (const t of blDropped) expect(golden.brotherslazaroff, t).toContain(t)
     })
 })

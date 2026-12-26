@@ -77,7 +77,7 @@ const CRC_LITERALS: Record<StringKey, string> = {
 If you're not sure of a field, return null / [] — do NOT guess.`,
 }
 
-/** BL's vocab.ts OVERRIDES at a1de9bda; every other key is CRC's text (never tenant-aware). */
+/** BL's own text; every other key is CRC's (the calendar feed's ids only). */
 const BL_VOCAB_LITERALS: Partial<Record<StringKey, string>> = {
     setlist: "set",
     editSetlistDetails: "Edit set details",
@@ -103,6 +103,35 @@ const BL_VOCAB_LITERALS: Partial<Record<StringKey, string>> = {
     "og.alt": "Brothers Lazaroff — Digital Sheet Music Library",
     "og.monogram": "BL",
     "og.title": "Brothers Lazaroff",
+    // De-congregation pass (2026-12-26): the keys BL had frozen to CRC's text.
+    "email.notificationFromName": "Brothers Lazaroff",
+    "email.notificationFooter": "Brothers Lazaroff",
+    "email.venueName": "Brothers Lazaroff",
+    "sms.venueShort": "Brothers Lazaroff",
+    "sms.publishPrefix": "Brothers Lazaroff",
+    "feed.productName": "Brothers Lazaroff",
+    "feed.calendarNamePrefix": "Brothers Lazaroff",
+    "feed.location": "",
+    "page.unauthorizedTitle": "Unauthorized | Brothers Lazaroff",
+    "page.skeletonBrand": "Brothers Lazaroff",
+    "profile.scheduleName": "your Brothers Lazaroff schedule",
+    "seo.baseUrl": "https://brotherslazaroff.live",
+    "library.ownBadge": "BL",
+    "library.coreSectionLabel": "BL Charts",
+    "ai.systemInstructionLead": CRC_LITERALS["ai.systemInstructionLead"].replace("Central Reform Congregation", "Brothers Lazaroff"),
+    "ai.libraryConventions": `Library naming conventions (Brothers Lazaroff music library):
+
+- The band's own songs and covers.
+- Common naming: "Title" or "Title (Arranger)".
+- One song can have several charts: by arranger, key or instrument. Keep them
+  as separate charts.
+- Collections:
+    - core: the charts the band uses.
+    - uploads: provisional landing zone; everything starts here.
+- Tags are short, kebab-case, optional. Examples:
+  "ballad", "opener", "acoustic".
+
+If you're not sure of a field, return null / [] — do NOT guess.`,
 }
 
 describe("multi-tenant P1: code-table configs reproduce today's strings", () => {
@@ -127,10 +156,12 @@ describe("multi-tenant P1: code-table configs reproduce today's strings", () => 
         })
     }
 
-    it("every non-vocab key is frozen for BL", () => {
-        const vocab = new Set(Object.keys(BL_VOCAB_LITERALS))
-        const nonVocab = (Object.keys(STRING_BASE) as StringKey[]).filter((k) => !vocab.has(k))
-        expect([...BL_FROZEN_CRC_KEYS].sort()).toEqual(nonVocab.sort())
+    it("only the calendar feed's ids are frozen for BL", () => {
+        const own = new Set(Object.keys(BL_VOCAB_LITERALS))
+        const frozen = (Object.keys(STRING_BASE) as StringKey[]).filter((k) => !own.has(k))
+        expect([...BL_FROZEN_CRC_KEYS].sort()).toEqual(frozen.sort())
+        // Changing one of these would duplicate every event in a subscribed calendar.
+        expect(frozen.sort()).toEqual(["feed.filePrefix", "feed.uidDomain", "feed.uidPrefix"])
     })
 
     it("an unknown org has no code config", () => {

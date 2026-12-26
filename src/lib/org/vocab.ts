@@ -30,6 +30,11 @@ export function isBandTenant(orgId: OrgId): boolean {
     return hidesLiturgicalFields(orgId)
 }
 
+/** The word for what a setlist is for: "show" for a band, "service" otherwise. */
+export function eventWord(orgId: OrgId): "show" | "service" {
+    return isBandTenant(orgId) ? "show" : "service"
+}
+
 export type VocabKey =Extract<
     StringKey,
     | "setlist"

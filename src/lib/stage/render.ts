@@ -39,9 +39,18 @@ const MARGIN_X = 60
 const TITLE_H = 72
 const AUDIENCE_H = 56
 
+export type EventWord = "service" | "show"
+
+/** "Service Dec 12", or "Show Dec 12" for a band. */
+export function eventDateLabel(date: string, word: EventWord = "service"): string {
+    return `${word === "show" ? "Show" : "Service"} ${date}`
+}
+
 export interface StageRenderMeta {
     layoutName?: string
     serviceDate?: string
+    /** What the date is of; "service" unless the tenant says otherwise (vocab.ts eventWord). */
+    eventWord?: EventWord
     revision?: number
     /** Human "as of" text; the caller formats it in the tenant's time zone. */
     asOf?: string
@@ -272,7 +281,7 @@ export function renderStageSvg(room: Pick<StageRoom, "name" | "canvas" | "base" 
 
     const titleLeft = [room.name, meta.layoutName].filter(Boolean).join(" · ")
     const titleRight = [
-        meta.serviceDate ? `Service ${meta.serviceDate}` : "",
+        meta.serviceDate ? eventDateLabel(meta.serviceDate, meta.eventWord) : "",
         meta.revision !== undefined ? `Revision ${meta.revision}` : "",
         meta.status === "draft" ? "DRAFT" : "",
         meta.asOf ? `As of ${meta.asOf}` : "",
