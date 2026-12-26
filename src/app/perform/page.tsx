@@ -1,3 +1,4 @@
+import { publicRobots } from "@/lib/org/public-robots"
 import { Suspense } from "react"
 import { PublicSetlistListing } from "@/components/performance/PublicSetlistListing"
 import { PublicSetlistSkeleton } from "@/components/performance/PublicSetlistSkeleton"
@@ -22,7 +23,7 @@ export async function generateMetadata() {
     const org = (await requestOrg()).orgId
     return {
         title: label(org, "publicListingTitle"),
-        robots: { index: true, follow: true },
+        robots: await publicRobots(),
     }
 }
 

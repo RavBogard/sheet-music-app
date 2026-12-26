@@ -50,10 +50,12 @@ describe("multi-tenant P1 golden: robots + sitemap", () => {
         expect(out.sitemap).toEqual(SITEMAP("https://centralreform.live"))
     })
 
-    it("brotherslazaroff → https://centralreform.live (frozen)", async () => {
+    // The band's site stays out of search engines: no list of pages, and crawling
+    // left open so a crawler can read each page's "noindex" tag and drop the page.
+    it("brotherslazaroff → nothing to index", async () => {
         const out = await run("brotherslazaroff")
-        expect(out.robots).toEqual(ROBOTS("https://centralreform.live"))
-        expect(out.sitemap).toEqual(SITEMAP("https://centralreform.live"))
+        expect(out.robots).toEqual({ rules: { userAgent: "*", allow: "/" } })
+        expect(out.sitemap).toEqual([])
     })
 })
 

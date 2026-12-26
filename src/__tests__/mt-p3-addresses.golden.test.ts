@@ -206,7 +206,18 @@ describe("golden: OAuth authorization-server metadata", () => {
 describe("golden: robots.txt and sitemap.xml (not proxied; x-org-id absent)", () => {
     beforeEach(() => headerStore.clear())
 
-    it.each([[null], ["crc"], ["brotherslazaroff"]])("x-org-id=%s", async (org) => {
+    // The band's site stays out of search engines: it offers no list of pages.
+    it("x-org-id=brotherslazaroff, or the band's address with no x-org-id: nothing to index", async () => {
+        headerStore.set("x-org-id", "brotherslazaroff")
+        expect(await robots()).toEqual({ rules: { userAgent: "*", allow: "/" } })
+        expect(await sitemap()).toEqual([])
+        headerStore.clear()
+        headerStore.set("host", "www.brotherslazaroff.live")
+        expect(await robots()).toEqual({ rules: { userAgent: "*", allow: "/" } })
+        expect(await sitemap()).toEqual([])
+    })
+
+    it.each([[null], ["crc"]])("x-org-id=%s", async (org) => {
         if (org) headerStore.set("x-org-id", org)
         const r = await robots()
         expect(r.sitemap).toBe("https://centralreform.live/sitemap.xml")

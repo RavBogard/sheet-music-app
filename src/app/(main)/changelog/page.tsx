@@ -1,3 +1,4 @@
+import { publicRobots } from "@/lib/org/public-robots"
 import type { Metadata } from "next"
 import { requestOrg } from "@/lib/org/request-org"
 import { getI18n } from "@/i18n/server"
@@ -11,7 +12,7 @@ export async function generateMetadata(): Promise<Metadata> {
     const { t } = await getI18n()
     return {
         title: config && !config.legal.useCrcText ? t("changelog.title") : "Changelog | CentralReform.live",
-        robots: { index: true, follow: true },
+        robots: await publicRobots(),
     }
 }
 

@@ -1,3 +1,4 @@
+import { publicRobots } from "@/lib/org/public-robots"
 import { requestOrg } from "@/lib/org/request-org"
 import { getT } from "@/i18n/server"
 import type { Metadata } from "next"
@@ -13,7 +14,7 @@ export async function generateMetadata(): Promise<Metadata> {
     const t = await getT()
     return {
         title: t("privacy.title"),
-        robots: { index: true, follow: true },
+        robots: await publicRobots(),
     }
 }
 

@@ -2,6 +2,7 @@ import { MetadataRoute } from 'next'
 import { requestOrg } from '@/lib/org/request-org'
 import { orgString } from '@/lib/org/strings'
 import { archivePublicOn } from '@/lib/archive/public-seo'
+import { isSearchable, requestHostNotSearchable } from '@/lib/org/public-robots'
 
 // C5D-007: the prior `disallow: '/'` blanket-blocked every URL, including
 // the 5 legal/marketing pages we explicitly list in sitemap.ts and which
@@ -17,6 +18,11 @@ import { archivePublicOn } from '@/lib/archive/public-seo'
 export default async function robots(): Promise<MetadataRoute.Robots> {
     const { orgId } = await requestOrg()
     const BASE_URL = orgString(orgId, 'seo.baseUrl')
+    if (!isSearchable(orgId) || (await requestHostNotSearchable())) {
+        // Crawling stays allowed on purpose: a crawler has to fetch a page to read
+        // its "noindex" tag, which is what takes the page out of search results.
+        return { rules: { userAgent: '*', allow: '/' } }
+    }
     // Service recording D1: open the Archive to search engines only where it is public.
     const archive = (await archivePublicOn(orgId).catch(() => false)) ? ['/archive'] : []
     return {

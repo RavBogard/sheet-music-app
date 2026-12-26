@@ -1,3 +1,4 @@
+import { publicRobots } from "@/lib/org/public-robots"
 import { requestOrg } from "@/lib/org/request-org"
 import { getT } from "@/i18n/server"
 import type { T } from "@/i18n/core"
@@ -12,7 +13,7 @@ export async function generateMetadata(): Promise<Metadata> {
     const t = await getT()
     return {
         title: config && !config.legal.useCrcText ? t("accessibility.title") : t("accessibility.metaTitleCrc"),
-        robots: { index: true, follow: true },
+        robots: await publicRobots(),
     }
 }
 

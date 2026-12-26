@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next"
 import { requestOrg } from "@/lib/org/request-org"
 import { orgString } from "@/lib/org/strings"
 import { archiveSitemapEntries } from "@/lib/archive/public-seo"
+import { isSearchable, requestHostNotSearchable } from "@/lib/org/public-robots"
 
 // Public, unauthenticated surfaces. The rest of the app gates behind
 // auth and is intentionally absent from the sitemap. `/perform` is the
@@ -12,6 +13,8 @@ import { archiveSitemapEntries } from "@/lib/archive/public-seo"
 // (https://{host}); Brothers Lazaroff is frozen to https://centralreform.live.
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     const { orgId } = await requestOrg()
+    // A tenant that stays out of search engines offers no list of pages either.
+    if (!isSearchable(orgId) || (await requestHostNotSearchable())) return []
     const BASE_URL = orgString(orgId, "seo.baseUrl")
     const now = new Date()
     // Service recording D1: the public Archive, only where it is public (feature on, released automatically).

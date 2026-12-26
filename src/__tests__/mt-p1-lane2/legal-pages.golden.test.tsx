@@ -58,7 +58,8 @@ describe("multi-tenant P1 golden: legal pages + changelog (CRC text on both host
             expect(crc.html).toMatchSnapshot()
 
             const bl = await load(page, "brotherslazaroff")
-            expect(bl.metadata).toEqual(crc.metadata)
+            // Same text, but the band's site is kept out of search engines.
+            expect(bl.metadata).toEqual({ ...crc.metadata, robots: { index: false, follow: false } })
             expect(bl.html).toBe(crc.html)
         })
     }
