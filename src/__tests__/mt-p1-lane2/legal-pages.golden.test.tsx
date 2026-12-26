@@ -53,13 +53,12 @@ describe("multi-tenant P1 golden: legal pages + changelog (CRC text on both host
         it(`/${page}: crc text, and brotherslazaroff renders the same bytes`, async () => {
             const crc = await load(page, "crc")
             expect(crc.metadata.title).toBe(TITLES[page])
-            expect(crc.metadata.robots).toEqual({ index: true, follow: true })
+            expect(crc.metadata.robots).toEqual({ index: false, follow: false })
             if (page !== "changelog") expect(crc.html).toContain("music@centralreform.live")
             expect(crc.html).toMatchSnapshot()
 
             const bl = await load(page, "brotherslazaroff")
-            // Same text, but the band's site is kept out of search engines.
-            expect(bl.metadata).toEqual({ ...crc.metadata, robots: { index: false, follow: false } })
+            expect(bl.metadata).toEqual(crc.metadata)
             expect(bl.html).toBe(crc.html)
         })
     }

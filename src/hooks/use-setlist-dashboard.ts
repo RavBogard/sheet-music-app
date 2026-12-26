@@ -6,6 +6,7 @@ import { createSetlistService, Setlist } from "@/lib/setlist-firebase"
 import { SERVICE_TYPE_LABEL_KEYS } from "@/components/setlist/SetlistCards"
 import { useAuth } from "@/lib/auth-context"
 import { useOrg } from "@/lib/org/org-context"
+import { isBandTenant } from "@/lib/org/vocab"
 import { apiFetch } from "@/lib/api-client"
 import { useOffline } from "@/hooks/use-offline"
 import { fetchTracksForSetlistClient } from "@/lib/client-tracks"
@@ -403,8 +404,10 @@ export function useSetlistDashboard({
         return [...dated, ...undated]
     })()
 
+    // A Saturday with no setlist is a service to plan at a congregation. A band
+    // has no weekly service, so it gets no such prompt.
     const placeholders: { date: Date }[] = []
-    if (user) {
+    if (user && !isBandTenant(org)) {
         for (let i = 0; i < 7; i++) {
             const d = new Date(today)
             d.setDate(today.getDate() + i)

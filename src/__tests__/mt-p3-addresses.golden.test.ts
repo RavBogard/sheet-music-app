@@ -217,18 +217,10 @@ describe("golden: robots.txt and sitemap.xml (not proxied; x-org-id absent)", ()
         expect(await sitemap()).toEqual([])
     })
 
-    it.each([[null], ["crc"]])("x-org-id=%s", async (org) => {
+    // Neither .live site is ever indexed (Daniel, 2026-12-26).
+    it.each([[null], ["crc"]])("x-org-id=%s: nothing to index", async (org) => {
         if (org) headerStore.set("x-org-id", org)
-        const r = await robots()
-        expect(r.sitemap).toBe("https://centralreform.live/sitemap.xml")
-        const s = await sitemap()
-        expect(s.map((e) => e.url)).toEqual([
-            "https://centralreform.live/",
-            "https://centralreform.live/perform",
-            "https://centralreform.live/privacy",
-            "https://centralreform.live/terms",
-            "https://centralreform.live/sms-consent",
-            "https://centralreform.live/changelog",
-        ])
+        expect(await robots()).toEqual({ rules: { userAgent: "*", allow: "/" } })
+        expect(await sitemap()).toEqual([])
     })
 })

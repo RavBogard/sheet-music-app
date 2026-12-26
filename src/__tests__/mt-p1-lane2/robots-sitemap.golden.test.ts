@@ -44,10 +44,11 @@ async function run(org: string) {
 describe("multi-tenant P1 golden: robots + sitemap", () => {
     beforeEach(() => clearPrimedOrgConfigs())
 
-    it("crc → https://centralreform.live", async () => {
+    it("crc → nothing to index", async () => {
+        // Neither .live site is ever indexed (Daniel, 2026-12-26).
         const out = await run("crc")
-        expect(out.robots).toEqual(ROBOTS("https://centralreform.live"))
-        expect(out.sitemap).toEqual(SITEMAP("https://centralreform.live"))
+        expect(out.robots).toEqual({ rules: { userAgent: "*", allow: "/" } })
+        expect(out.sitemap).toEqual([])
     })
 
     // The band's site stays out of search engines: no list of pages, and crawling

@@ -119,19 +119,17 @@ describe("crc (auto): public, no sign-in", () => {
         expect(body).not.toMatch(/Members only|No public copy/)
     })
 
-    it("sitemap lists the archive and its public services, and robots allows it", async () => {
-        const urls = (await sitemap()).map((e) => e.url)
-        expect(urls.some((u) => u.endsWith("/archive"))).toBe(true)
-        expect(urls.some((u) => u.endsWith(`/archive/s/${ids.crc.service}`))).toBe(true)
-        for (const bad of [ids.crc.held, ids.crc.unreleased, ids.crc.membersOnly, ids.brotherslazaroff.service]) expect(urls.join("\n")).not.toContain(bad)
-        const allow = (await robots()).rules as { allow: string[] }
-        expect(allow.allow).toContain("/archive")
+    // The archive is open to visitors, but neither .live site is ever indexed
+    // (Daniel, 2026-12-26): no sitemap entries, and nothing singled out in robots.
+    it("the public archive is not offered to search engines", async () => {
+        expect(await sitemap()).toEqual([])
+        expect((await robots()).rules).toEqual({ userAgent: "*", allow: "/" })
     })
 
     it("sitemap and robots say nothing about the archive while the flag is off", async () => {
         h.flags = {}
         expect((await sitemap()).some((e) => e.url.includes("/archive"))).toBe(false)
-        expect(((await robots()).rules as { allow: string[] }).allow).not.toContain("/archive")
+        expect(JSON.stringify((await robots()).rules)).not.toContain("/archive")
     })
 })
 
